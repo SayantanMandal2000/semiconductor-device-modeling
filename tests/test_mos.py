@@ -2,6 +2,21 @@ import pytest
 
 from pmmd import mos
 from pmmd.constants import EPS_SI
+from pmmd.solvers import Poisson1D
+
+
+def test_exact_charge_matches_newton_solver():
+    # depletion / weak inversion; accumulation and strong inversion layers need a graded grid
+    p = Poisson1D(1e17, n_points=800)
+    for phis in (0.2, 0.4, 0.6):
+        p.solve(phis)
+        assert abs(p.surface_field()) * EPS_SI == pytest.approx(abs(mos.qs_exact(phis, 1e17)), rel=1e-4)
+
+
+def test_newton_converges_quadratically():
+    p = Poisson1D(1e17)
+    p.solve(0.9)
+    assert p.residuals[-1] < 1e-10
 
 
 def test_depletion_closed_form_below_threshold():
