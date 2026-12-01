@@ -15,7 +15,7 @@ dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
 [project.optional-dependencies]
 dev = ["pytest>=7", "pyyaml", "nbstripout", "pre-commit", "ruff"]
 notebooks = ["jupyterlab", "nbconvert", "nbclient", "ipykernel"]
-docs = ["jupyter-book>=1.0"]
+docs = ["jupyter-book>=1.0,<2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
