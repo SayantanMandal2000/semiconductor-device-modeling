@@ -1,0 +1,139 @@
+"""2D nonlinear Poisson solver for a planar bulk n-MOSFET cross-section (lengths in cm).
+
+Finite-volume discretisation on a non-uniform tensor grid with face-averaged
+permittivity, so displacement continuity at Si/SiO2 holds by construction.
+Electron quasi-Fermi level is tied to the source before the barrier top and to
+the drain after it; the barrier position is iterated in an outer loop.
+Used for DIBL, threshold roll-off and the natural-length comparison (book Ch. 19-20).
+"""
+from __future__ import annotations
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+from scipy.special import erfc
+
+from ..constants import EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
+
+VT = KB_EV * 300.0
+NI = NI_SI_300
+
+
+def _grid(segs):
+    pts = [segs[0][0]]
+    for a, b, h in segs:
+        n = max(1, int(round((b - a) / h)))
+        pts += list(np.linspace(a, b, n + 1)[1:])
+    return np.array(pts)
+
+
+class MOS2D:
+    """Planar n-MOSFET: gate length L, oxide tox (relative permittivity kdiel), body Na,
+    Gaussian-edged n+ source/drain of depth xj and doping Nsd. Potentials are referenced
+    to the intrinsic level with the source quasi-Fermi level at 0; a midgap gate is assumed."""
+
+    def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
+                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6):
+        s = self
+        s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
+        s.xs, s.xd = lsd, lsd + L
+        hc = 0.5e-7 if L < 100e-7 else 1e-7
+        s.x = _grid([(0, s.xs - 10e-7, 2e-7), (s.xs - 10e-7, s.xd + 10e-7, hc), (s.xd + 10e-7, s.xd + lsd, 2e-7)])
+        ys = _grid([(0, 5e-7, 0.25e-7), (5e-7, 30e-7, 1e-7), (30e-7, depth, 4e-7)])
+        s.y = np.concatenate([np.linspace(-tox, 0, ny_ox), ys[1:]])
+        s.X, s.Y = np.meshgrid(s.x, s.y, indexing="ij")
+        s.si = s.Y > -1e-12
+        nd = Nsd * 0.25 * (erfc((s.X - s.xs) / sig) * erfc((s.Y - xj) / sig)
+                           + erfc((s.xd - s.X) / sig) * erfc((s.Y - xj) / sig))
+        s.net = np.where(s.si, nd - Na, 0.0)
+        ed = kdiel * EPS0
+        s.eps = np.where(s.Y > 1e-12, EPS_SI, np.where(s.Y < -1e-12, ed, 0.5 * (EPS_SI + ed)))
+        s.ov = ov
+        s.nx, s.ny = len(s.x), len(s.y)
+        s._build()
+
+    def _build(self):
+        s = self
+        x, y, nx, ny = s.x, s.y, s.nx, s.ny
+        idx = lambda i, j: i * ny + j
+        hx, hy = np.diff(x), np.diff(y)
+        wx = np.zeros(nx); wx[:-1] += hx / 2; wx[1:] += hx / 2
+        wy = np.zeros(ny); wy[:-1] += hy / 2; wy[1:] += hy / 2
+        ex = 0.5 * (s.eps[:-1, :] + s.eps[1:, :]); ey = 0.5 * (s.eps[:, :-1] + s.eps[:, 1:])
+        I, J = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
+        rows, cols, vals = [], [], []
+        for c, a, b in [(ex * wy[None, :] / hx[:, None], idx(I[:-1], J[:-1]), idx(I[1:], J[1:])),
+                        (ey * wx[:, None] / hy[None, :], idx(I[:, :-1], J[:, :-1]), idx(I[:, 1:], J[:, 1:]))]:
+            c, a, b = c.ravel(), a.ravel(), b.ravel()
+            rows += [a, b, a, b]; cols += [b, a, a, b]; vals += [c, c, -c, -c]
+        s.A = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                            shape=(nx * ny, nx * ny))
+        vf = np.where(s.Y > 1e-12, 1.0, 0.0)
+        j0 = int(np.argmin(np.abs(y))); s.j0 = j0
+        vf[:, j0] = (y[j0 + 1] - y[j0]) / 2 / wy[j0]
+        s.vol = wx[:, None] * wy[None, :] * vf
+
+    @staticmethod
+    def _eq(net, phi):
+        return phi + VT * np.arcsinh(net / (2 * NI))
+
+    def _solve(self, VG, VDS, phin, psi0, tol=1e-9, maxit=80):
+        s = self
+        nx, ny = s.nx, s.ny
+        dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
+        gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
+        dmask[gate, 0] = True; dval[gate, 0] = VG + EG_SI_300 / 2
+        jsi = np.where(s.Y[0] > -1e-12)[0]
+        dmask[0, jsi] = True; dval[0, jsi] = s._eq(s.net[0, jsi], 0.0)
+        dmask[-1, jsi] = True; dval[-1, jsi] = s._eq(s.net[-1, jsi], VDS)
+        dmask[:, -1] = True; dval[:, -1] = s._eq(s.net[:, -1], 0.0)
+        if psi0 is None:
+            psi = np.where(s.si, s._eq(s.net, phin), 0.0)
+            for i in range(nx):
+                jo = np.where(~s.si[i])[0]
+                top = dval[i, 0] if dmask[i, 0] else psi[i, jo[-1] + 1]
+                psi[i, jo] = np.linspace(top, psi[i, jo[-1] + 1], len(jo) + 1)[:-1]
+        else:
+            psi = psi0.copy()
+        psi[dmask] = dval[dmask]
+        free = ~dmask.ravel()
+        it = 0
+        for it in range(maxit):  # noqa: B007
+            n = NI * np.exp((psi - phin) / VT); p = NI * np.exp(-psi / VT)
+            F = s.A @ psi.ravel() + (Q * (p - n + s.net) * s.vol).ravel()
+            Jm = (s.A + sp.diags((-Q * (n + p) / VT * s.vol).ravel())).tocsr()[free][:, free]
+            d = spla.spsolve(Jm.tocsc(), -F[free])
+            dm = np.max(np.abs(d))
+            if dm > 0.3:
+                d *= 0.3 / dm
+            pf = psi.ravel().copy(); pf[free] += d; psi = pf.reshape(nx, ny)
+            if dm < tol:
+                break
+        s.psi, s.phin, s.its = psi, phin, it
+        return psi
+
+    def solve(self, VG, VDS, psi0=None, outer=4):
+        """Solve for gate voltage VG and drain bias VDS (V); returns psi on the (x, y) grid."""
+        s = self
+        xb = getattr(s, "xb", 0.5 * (s.xs + s.xd)); psi = psi0
+        for _ in range(outer):
+            psi = s._solve(VG, VDS, np.where(s.X > xb, VDS, 0.0), psi)
+            xn = s.barrier()[0]
+            if abs(xn - xb) < 0.6e-7:
+                break
+            xb = xn
+        s.xb = xb; s.VG, s.VDS = VG, VDS
+        return psi
+
+    def surface(self):
+        """(x, surface potential) along the Si/SiO2 interface."""
+        return self.x, self.psi[:, self.j0]
+
+    def barrier(self):
+        """(x of the surface-potential minimum in the channel, psi_min, electron sheet density there)."""
+        s = self
+        m = (s.x >= s.xs) & (s.x <= s.xd)
+        k = np.argmin(s.psi[m, s.j0]); ik = np.where(m)[0][k]
+        jsi = s.Y[ik] >= -1e-12
+        ns = np.trapezoid(NI * np.exp((s.psi[ik, jsi] - s.phin[ik, jsi]) / VT), s.y[jsi])
+        return s.x[ik], s.psi[ik, s.j0], ns
