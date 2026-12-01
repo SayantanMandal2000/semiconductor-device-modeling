@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pmmd"
+version = "0.1.0"
+description = "Physics and Modeling of Microelectronic Devices (MEL G631): analytical models, numerical solvers, notebooks and derivations book"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Class of Physics and Modeling of Microelectronic Devices (MEL G631)" }]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pyyaml", "nbstripout", "pre-commit", "ruff"]
+notebooks = ["jupyterlab", "nbconvert", "nbclient", "ipykernel"]
+docs = ["jupyter-book>=1.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"pmmd.plotting" = ["*.mplstyle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: 2D solver tests (deselect with -m 'not slow')"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E702", "E731", "E741"]   # compact numerical code: semicolons, lambdas, l/I names

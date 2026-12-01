@@ -1,0 +1,15 @@
+name: pmmd
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - numpy>=1.26
+  - scipy>=1.11
+  - matplotlib>=3.8
+  - pyyaml
+  - pytest
+  - jupyterlab
+  - nbclient
+  - nbformat
+  - pip
+  - pip:
+      - -e .[dev,docs]
