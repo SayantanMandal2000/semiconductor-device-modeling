@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pmmd"
-version = "0.1.0"
+version = "0.2.0"
 description = "Physics and Modeling of Microelectronic Devices (MEL G631): analytical models, numerical solvers, notebooks and derivations book"
 readme = "README.md"
 requires-python = ">=3.10"
