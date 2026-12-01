@@ -12,7 +12,7 @@ sphinx:
       tex:
         macros: {}
 repository:
-  url: https://github.com/OWNER/pmmd
+  url: https://github.com/SayantanMandal2000/semiconductor-device-modeling
   path_to_book: docs
   branch: main
 html:

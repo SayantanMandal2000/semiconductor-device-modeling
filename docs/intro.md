@@ -6,7 +6,7 @@ and 4 cover the 2020, 2021 and 2022 mid- and end-semester examinations.
 
 Each notebook gives a derivation step by step, then checks it numerically and plots it.
 The full typeset version, with mathematical appendices, is the PDF in the
-[latest release](https://github.com/OWNER/pmmd/releases/latest).
+[latest release](https://github.com/SayantanMandal2000/semiconductor-device-modeling/releases/latest).
 
 ```{tableofcontents}
 ```

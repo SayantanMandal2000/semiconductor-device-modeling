@@ -6,5 +6,5 @@ authors:
 version: 1.0.0
 date-released: 2026-12-01
 license: MIT
-repository-code: "https://github.com/OWNER/pmmd"
+repository-code: "https://github.com/SayantanMandal2000/semiconductor-device-modeling"
 keywords: [semiconductor devices, MOSFET, FinFET, short-channel effects, device modeling, Poisson solver]

@@ -1,7 +1,7 @@
 # PMMD: Physics and Modeling of Microelectronic Devices
 
-[![tests](https://github.com/OWNER/pmmd/actions/workflows/tests.yml/badge.svg)](https://github.com/OWNER/pmmd/actions/workflows/tests.yml)
-[![book](https://img.shields.io/badge/book-PDF-blue)](https://github.com/OWNER/pmmd/releases/latest)
+[![tests](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml/badge.svg)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml)
+[![book](https://img.shields.io/badge/book-PDF-blue)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/releases/latest)
 [![license](https://img.shields.io/badge/code-MIT-green)](LICENSE)
 [![text](https://img.shields.io/badge/text-CC%20BY%204.0-lightgrey)](LICENSE)
 
@@ -19,8 +19,8 @@ also covers the 2020–2022 mid- and end-semester examinations.
 ## Quick start
 
 ```bash
-git clone https://github.com/OWNER/pmmd.git
-cd pmmd
+git clone https://github.com/SayantanMandal2000/semiconductor-device-modeling.git
+cd semiconductor-device-modeling
 python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
 pip install -e ".[dev,notebooks]"
 pytest                                               # 40 tests, about 1 s
