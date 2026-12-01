@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this material, please cite it as below."
+title: "PMMD: Physics and Modeling of Microelectronic Devices — derivations, models and notebooks"
+authors:
+  - name: "Class of Physics and Modeling of Microelectronic Devices (MEL G631)"
+version: 1.0.0
+date-released: 2026-12-01
+license: MIT
+repository-code: "https://github.com/OWNER/pmmd"
+keywords: [semiconductor devices, MOSFET, FinFET, short-channel effects, device modeling, Poisson solver]
