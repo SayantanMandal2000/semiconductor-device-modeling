@@ -1,0 +1,20 @@
+title: Physics and Modeling of Microelectronic Devices
+author: Class of Physics and Modeling of Microelectronic Devices (MEL G631)
+copyright: "2026"
+only_build_toc_files: true
+execute:
+  execute_notebooks: "off"     # notebooks are executed beforehand by scripts/run_notebooks.py
+parse:
+  myst_enable_extensions: [dollarmath, amsmath]
+sphinx:
+  config:
+    mathjax3_config:
+      tex:
+        macros: {}
+repository:
+  url: https://github.com/OWNER/pmmd
+  path_to_book: docs
+  branch: main
+html:
+  use_repository_button: true
+  use_issues_button: true
