@@ -1,0 +1,32 @@
+# IEEE-style figures for pmmd (use: plt.style.use("pmmd.plotting.ieee") or pmmd.plotting.ieee.use())
+font.family: TeX Gyre Termes, STIXGeneral, DejaVu Serif
+mathtext.fontset: stix
+font.size: 8
+axes.titlesize: 8
+axes.labelsize: 8
+xtick.labelsize: 7
+ytick.labelsize: 7
+legend.fontsize: 6.5
+axes.linewidth: 0.6
+lines.linewidth: 1.0
+lines.markersize: 3.5
+xtick.direction: in
+ytick.direction: in
+xtick.top: True
+ytick.right: True
+xtick.major.size: 3
+ytick.major.size: 3
+xtick.minor.size: 1.5
+ytick.minor.size: 1.5
+xtick.major.width: 0.5
+ytick.major.width: 0.5
+axes.grid: False
+legend.frameon: True
+legend.edgecolor: black
+legend.fancybox: False
+legend.framealpha: 1.0
+legend.handlelength: 2.2
+axes.prop_cycle: (cycler(color=["000000", "0047AB", "C1121F", "2A7F3E", "E07A00", "6A3D9A"]) + cycler(linestyle=["-", "--", "-.", ":", "-", "--"]))
+savefig.dpi: 300
+savefig.bbox: tight
+savefig.pad_inches: 0.03
