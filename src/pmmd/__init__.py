@@ -6,4 +6,4 @@ potentials in V, charges per area in C/cm^2, unless a docstring says otherwise.
 """
 __version__ = "0.1.0"
 
-from . import constants, junctions, materials, mos, statistics, transport  # noqa: F401
+from . import constants, junctions, materials, mos, mosfet, statistics, transport  # noqa: F401
