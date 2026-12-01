@@ -1,0 +1,605 @@
+% =====================================================================
+\chapter{Notation, Constants and Conventions}\label{app:notation}
+% =====================================================================
+
+\section{Physical constants}
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Symbol & Quantity & Value (Parts I--IV) & Value (exam papers)\\
+\midrule
+$q$ & elementary charge & $1.602\times10^{-19}$ C & $1.6\times10^{-19}$ C\\
+$k$ & Boltzmann constant & $1.381\times10^{-23}$ J/K & $1.38\times10^{-23}$ J/K\\
+$h,\ \hbar$ & Planck constant & $6.626\times10^{-34}$, $1.055\times10^{-34}$ J\,s & $6.6\times10^{-34}$ J\,s\\
+$m_0$ & free-electron mass & $9.109\times10^{-31}$ kg & $9.1\times10^{-31}$ kg\\
+$\varepsilon_0$ & vacuum permittivity & $8.854\times10^{-14}$ F/cm & $8.85\times10^{-14}$ F/cm\\
+$\varepsilon_{si}$ & Si permittivity & $11.7\varepsilon_0$ & $11.7\varepsilon_0$\\
+$\varepsilon_{ox}$ & SiO$_2$ permittivity & $3.9\varepsilon_0$ & $3.9\varepsilon_0$\\
+$\varepsilon_{HfO_2}$ & HfO$_2$ permittivity & $22\varepsilon_0$ & $22\varepsilon_0$\\
+$\phi_t=kT/q$ & thermal voltage (300 K) & 25.85 mV & 26 mV\\
+$n_i$ & Si intrinsic density (300 K) & $1.0\times10^{10}$ cm$^{-3}$ & $1.4$ or $1.45\times10^{10}$ cm$^{-3}$\\
+$E_g$ & Si band gap (300 K) & 1.12 eV & 1.12 eV\\
+$\chi_{si}$ & Si electron affinity & 4.05 eV & 4.05 eV\\
+$v_{sat}$ & electron saturation velocity & $10^{7}$ cm/s & ---\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Principal symbols}
+
+\begin{longtable}{@{}p{0.2\textwidth}p{0.74\textwidth}@{}}
+\toprule
+Symbol & Meaning\\
+\midrule\endhead
+$E_c,\ E_v,\ E_i,\ E_F$ & conduction-band edge, valence-band edge, intrinsic level, Fermi level\\
+$\eta=(E_F-E_c)/kT$ & reduced Fermi level (degeneracy parameter)\\
+$N_c,\ N_v$ & effective densities of states of the conduction and valence bands\\
+$g(E)$ & density of states per unit energy per unit volume (or area, or length)\\
+$f(E)$ & occupation probability (Fermi--Dirac unless stated)\\
+$N_a,\ N_d$ & acceptor and donor concentrations\\
+$\phi_f=\phi_t\ln(N_a/n_i)$ & bulk Fermi potential of a p-type substrate\\
+$\phi_s,\ \psi_s$ & surface potential (band bending), measured from the neutral bulk\\
+$\phi_{bi},\ V_{bi}$ & built-in potential of a junction\\
+$V_{fb},\ \phi_{ms}$ & flat-band voltage, metal--semiconductor work-function difference\\
+$C_{ox}=\varepsilon_{ox}/t_{ox}$ & oxide capacitance per unit area\\
+$C_{dep},\ C_{dm}$ & depletion capacitance per unit area (at $\phi_s$; at threshold)\\
+$W_{dep},\ W_{dm}$ & depletion width; maximum depletion width at threshold\\
+$\gamma=\sqrt{2\varepsilon_{si}qN_a}/C_{ox}$ & body-effect coefficient\\
+$m=1+C_{dm}/C_{ox}$ & body-effect (bulk-charge) factor; $m-1$ is the body sensitivity\\
+$V_t,\ V_{ov}=V_{GS}-V_t$ & threshold voltage; gate overdrive\\
+$Q_{inv},\ Q_{dep},\ Q_s$ & inversion, depletion and total semiconductor charge per unit area\\
+$V(x)$ & channel quasi-Fermi potential (0 at source, $V_{DS}$ at drain)\\
+$L_D=\sqrt{\varepsilon_{si}\phi_t/qN}$ & extrinsic Debye length\\
+$\lambda,\ L_n$ & natural (scale) length of short-channel electrostatics\\
+$\kappa,\ \alpha$ & dimensional and field scaling factors (generalised scaling)\\
+$F$ & electric field (the notes write $F$ rather than $E$ to avoid confusion with energy)\\
+\bottomrule
+\end{longtable}
+
+\section{Sign conventions}
+
+\begin{itemize}
+\item \textbf{Potentials.} In MOS chapters $\phi$ is measured from the neutral bulk, so $\phi>0$ bends the bands down (depletion/inversion of a p-substrate). In the 2D device chapters $\phi$ is referenced to the intrinsic level, so the n$^+$ contacts sit at $V_{bi}=\phi_t\ln(N_{D}/n_i)$.
+\item \textbf{Charges.} Electron (inversion) and ionised-acceptor (depletion) charges are negative; capacitances are always reported as positive magnitudes $|dQ/dV|$.
+\item \textbf{Currents.} The drain current $I_D$ is positive flowing into the drain of an n-MOSFET. For electrons, $J_n=qn\mu_nF+qD_n\,dn/dx$, so with $F=-d\phi/dx$ the drift term is positive along the field.
+\item \textbf{Scaling.} A quantity that scales as $\kappa^a\alpha^b$ is written with its exponents; ``scales by $1/\kappa$'' means it becomes $\kappa$ times smaller.
+\end{itemize}
+
+% =====================================================================
+\chapter{Series, Special Functions and Calculus Tools}\label{app:calculus}
+% =====================================================================
+
+Almost every compact formula in device physics is an approximation obtained by expanding something small. This chapter collects the expansions, special functions and integration techniques that the lecture notes use without comment.
+
+\section{Taylor and binomial expansions}
+
+For a function analytic at $x_0$,
+\begin{equation}
+f(x_0+x)=f(x_0)+f'(x_0)\,x+\frac{f''(x_0)}{2!}x^2+\cdots+\frac{f^{(n)}(x_0)}{n!}x^n+R_n,\qquad R_n=\frac{f^{(n+1)}(\xi)}{(n+1)!}x^{n+1}
+\end{equation}
+for some $\xi$ between $x_0$ and $x_0+x$ (Lagrange remainder). The remainder tells us how good a truncation is: the first omitted term is the error estimate.
+
+The four expansions used repeatedly are
+\begin{align}
+(1+x)^{p}&=1+px+\frac{p(p-1)}{2}x^2+\cdots, &\sqrt{1+x}&\approx1+\frac{x}{2}-\frac{x^2}{8},\label{eq:binom}\\
+e^{x}&=1+x+\frac{x^2}{2}+\cdots, &\ln(1+x)&=x-\frac{x^2}{2}+\cdots .
+\end{align}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\textwidth]{figs/app_series.png}
+\caption{(a) $\sqrt{1+x}$ and its first- and second-order binomial approximations. (b) Relative error of the first-order truncations: about 1~\% is reached at $x\approx0.3$ for $\sqrt{1+x}$, $x\approx0.14$ for $e^x$ and $x\approx0.02$ for $\ln(1+x)$.}
+\label{fig:app-series}
+\end{figure}
+
+\subsection*{Where the expansions are used}
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.66\textwidth}@{}}
+\toprule
+Result & Expansion and small parameter\\
+\midrule\endhead
+Body-effect factor $m$ (Ch.~\ref{c13-three-terminal-mos-gated-diode-electrostatics-body-effect-and-temperature-sensitivity-of-v_t}--\ref{c14-four-terminal-mos-mosfet-iv-characteristics-charge-sheet-and-gradual-channel-modelling}) & $\sqrt{2\phi_f+V}=\sqrt{2\phi_f}\sqrt{1+V/2\phi_f}\approx\sqrt{2\phi_f}\,(1+V/4\phi_f)$, small parameter $V/2\phi_f$. Inserting into $Q_{inv}=-C_{ox}(V_{GS}-V_{fb}-2\phi_f-V)+\sqrt{2\varepsilon_{si}qN_a(2\phi_f+V)}$ gives $Q_{inv}=-C_{ox}(V_{ov}-mV)$ with $m=1+\gamma/(2\sqrt{2\phi_f})=1+C_{dm}/C_{ox}$. The error grows as $(V/2\phi_f)^2/8$, which is why the $m$-model slightly misestimates $I_{Dsat}$ at high drive.\\
+Long-channel limit of velocity saturation & $\sqrt{1+\xi}\approx1+\xi/2$ with $\xi=2V_{ov}/(mF_cL)$ turns $V_{Dsat}=\frac{2V_{ov}/m}{1+\sqrt{1+\xi}}$ into $V_{ov}/m$.\\
+Subthreshold charge (Ch.~\ref{c16-mosfet-subthreshold-conduction-diffusion-current-the-body-factor-m-and-the-60-mvdecade-limit}) & In $Q_s\propto[\phi_s/\phi_t-1+e^{-2\phi_f/\phi_t}e^{\phi_s/\phi_t}]^{1/2}$ the electron term is small below $2\phi_f$: $\sqrt{A+\delta}\approx\sqrt A+\delta/(2\sqrt A)$ separates $Q_{dep}$ and $Q_{sub}\propto e^{(\phi_s-2\phi_f)/\phi_t}$.\\
+Gate voltage near threshold & $V_{GS}=V_{fb}+\phi_s+\gamma\sqrt{\phi_s}$ expanded about $2\phi_f$ gives $V_{GS}-V_t=m(\phi_s-2\phi_f)$, the origin of $SS=m\phi_t\ln10$.\\
+Yau roll-off, $r_j\ll W_{dm}$ & $r_j(\sqrt{1+2W_{dm}/r_j}-1)\to\sqrt{2r_jW_{dm}}$: not a Taylor series but the leading asymptotic term when the argument is \emph{large}.\\
+Diode, narrow/wide base & $\tanh z\approx z$ ($z\ll1$) and $\tanh z\to1$ ($z\gg1$) select the base width or the diffusion length.\\
+\bottomrule
+\end{longtable}
+
+\section{Quadratic equations: rationalised roots and choosing the physical root}\label{app:quadratic}
+
+Several saturation and surface-potential results come from a quadratic $ax^2+bx+c=0$. The textbook root $x=(-b+\sqrt{b^2-4ac})/2a$ is \emph{numerically} and \emph{physically} awkward when $4ac\ll b^2$: two nearly equal numbers are subtracted, and the limit $a\to0$ is not visible. Multiplying numerator and denominator by the conjugate gives the equivalent
+\begin{equation}
+x=\frac{-b+\sqrt{b^2-4ac}}{2a}=\frac{-2c}{\,b+\sqrt{b^2-4ac}\,}.\label{eq:rationalised}
+\end{equation}
+
+\textbf{Example: velocity saturation.} $\partial I_D/\partial V_{DS}=0$ gives $\frac{am}{2}V^2+mV-V_{ov}=0$ with $a=\mu/(Lv_{sat})$. Equation~\eqref{eq:rationalised} gives directly
+$V_{Dsat}=\dfrac{2V_{ov}/m}{1+\sqrt{1+2aV_{ov}/m}}$,
+whose $a\to0$ (long-channel) limit $V_{ov}/m$ can be read off at once. The other root is negative and unphysical.
+
+\textbf{Example: surface potential versus gate voltage.} $V_{gb}-V_{fb}=\phi_s+\gamma\sqrt{\phi_s}$ is quadratic in $u=\sqrt{\phi_s}$. Only $u\ge0$ is allowed, which selects
+$\phi_s=\big(-\tfrac\gamma2+\sqrt{\tfrac{\gamma^2}{4}+V_{gb}-V_{fb}}\big)^2$.
+
+\textbf{Rule for choosing the root.} Take the limit in which the answer is known (long channel, $\gamma\to0$, zero bias) and keep the root that reproduces it.
+
+\section{Logarithmic derivatives and power-law bookkeeping}
+
+For $y\propto x^{p}$, $d\ln y/d\ln x=p$. The logarithmic derivative is used throughout as a \emph{local exponent}:
+\begin{itemize}
+\item the $\alpha$-power law $I_{Dsat}\propto V_{ov}^{\alpha}$ with $\alpha=d\ln I_{Dsat}/d\ln V_{ov}$ falling from 2 to 1 under velocity saturation;
+\item temperature coefficients $\frac{1}{y}\frac{dy}{dT}=\frac{d\ln y}{dT}$, e.g.\ $\frac{1}{n_i}\frac{dn_i}{dT}=\frac{1}{2T}\big(3+\frac{E_g}{kT}\big)$ from $\ln n_i=\text{const}+\tfrac32\ln T-E_g/2kT$;
+\item sensitivities: $\delta y/y\approx(d\ln y/d\ln x)\,\delta x/x$.
+\end{itemize}
+In scaling theory every quantity is a product of powers of $\kappa$ and $\alpha$, so its scaling factor is found by adding exponents. For example, $P=IV$ with $I\propto\alpha^2/\kappa$ and $V\propto\alpha/\kappa$ gives $P\propto\alpha^3/\kappa^2$.
+
+\section{Integrals}
+
+\subsection{Substitution: the saturation channel charge}
+With $u^2=1-x/L$, $2u\,du=-dx/L$:
+\begin{equation}
+\int_0^{L_g}\sqrt{1-\frac xL}\,dx=2L\int_{\sqrt{1-L_g/L}}^{1}u^2\,du=\frac{2L}{3}\Big[1-\Big(1-\frac{L_g}{L}\Big)^{3/2}\Big].
+\end{equation}
+For $L_g=L$ this gives the $\frac23$ of $C_{gs}=\frac23WLC_{ox}$.
+
+\subsection{The Gamma function}
+\begin{equation}
+\Gamma(s)=\int_0^\infty u^{s-1}e^{-u}\,du,\qquad \Gamma(s+1)=s\,\Gamma(s),\qquad \Gamma(1)=1,\qquad \Gamma(\tfrac12)=\sqrt\pi .
+\end{equation}
+The recursion follows from integration by parts. $\Gamma(\frac12)=\sqrt\pi$ follows from the Gaussian integral: with $u=t^2$, $\Gamma(\frac12)=2\int_0^\infty e^{-t^2}dt$, and
+\begin{equation}
+\Big(\int_{-\infty}^{\infty}e^{-t^2}dt\Big)^2=\int_0^{2\pi}\!\!\int_0^\infty e^{-r^2}r\,dr\,d\theta=\pi .
+\end{equation}
+Hence $\Gamma(\frac32)=\frac{\sqrt\pi}{2}$ and $\Gamma(\frac52)=\frac{3\sqrt\pi}{4}$. These are the integrals behind carrier statistics:
+\begin{equation}
+\int_0^\infty\sqrt{u}\,e^{-u}\,du=\frac{\sqrt\pi}{2},\qquad\frac{\int_0^\infty u^{3/2}e^{-u}du}{\int_0^\infty u^{1/2}e^{-u}du}=\frac{\Gamma(5/2)}{\Gamma(3/2)}=\frac32,
+\end{equation}
+the second being the average kinetic energy $\frac32kT$ of non-degenerate electrons. More generally the surface area of the unit sphere in $d$ dimensions, $S_d=2\pi^{d/2}/\Gamma(d/2)$, appears in the $d$-dimensional density of states.
+
+\subsection{Differentiation under the integral sign}
+For $Q(V)=\int_{a(V)}^{b(V)}q(x,V)\,dx$ (Leibniz rule),
+\begin{equation}
+\frac{dQ}{dV}=q(b,V)\,b'(V)-q(a,V)\,a'(V)+\int_{a}^{b}\frac{\partial q}{\partial V}dx .
+\end{equation}
+This is how terminal capacitances are obtained from integrated channel charges when the integration limits (pinch-off point, depletion edge) move with bias.
+
+\section{Hyperbolic functions and two-point boundary-value problems}\label{app:sinh}
+
+The identities used are
+$\cosh^2z-\sinh^2z=1$, $\frac{d}{dz}\sinh z=\cosh z$, $\frac{d}{dz}\cosh z=\sinh z$, and for $z\gg1$, $\sinh z\approx\cosh z\approx e^{z}/2$, $\tanh z\to1$.
+
+\subsection{The canonical solution}
+The equation $u''=u/\lambda^2$ on $0\le x\le L$ with $u(0)=a$, $u(L)=b$ has the solution
+\begin{equation}
+u(x)=\frac{b\sinh(x/\lambda)+a\sinh((L-x)/\lambda)}{\sinh(L/\lambda)} .\label{eq:sinhsol}
+\end{equation}
+Each term satisfies the ODE, the first vanishes at $x=0$ and equals $b$ at $L$, and the second does the reverse, so the boundary conditions are met by construction. This is the form used for minority carriers in a finite diode base, for the FinFET surface potential and for the short-channel barrier.
+
+\subsection{The minimum of $u$: barrier height and its sensitivity}
+For $a,b>0$ and $L\gg\lambda$, replace the sinh's by exponentials:
+$u\approx a\,e^{-x/\lambda}+b\,e^{-(L-x)/\lambda}$. Setting $u'=0$ makes the two terms equal, and since their product is $ab\,e^{-L/\lambda}$, each equals $\sqrt{ab}\,e^{-L/2\lambda}$:
+\begin{equation}
+u_{min}\approx2\sqrt{ab}\,e^{-L/2\lambda},\qquad x_{min}=\frac L2+\frac\lambda2\ln\frac ab .\label{eq:umin}
+\end{equation}
+In a MOSFET, $u$ is the surface potential measured from its long-channel value. Then:
+\begin{itemize}
+\item $a$ is the source end and $b=a+V_{DS}$ the drain end.
+\item The barrier lowering is $u_{min}$.
+\item DIBL is $\partial u_{min}/\partial V_{DS}=\sqrt{a/b}\,e^{-L/2\lambda}$.
+\end{itemize}
+Both decay as $e^{-L/2\lambda}$, which is why $L/\lambda$ is the figure of merit for short-channel control.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\textwidth]{figs/app_sinh.png}
+\caption{(a) Solutions of $u''=u/\lambda^2$ between fixed end values for three lengths. (b) The minimum compared with the asymptotic formula $2\sqrt{ab}\,e^{-L/2\lambda}$ of eq.~\eqref{eq:umin}; the two agree to better than 1~\% once $L>4\lambda$.}
+\end{figure}
+
+% =====================================================================
+\chapter{Differential Equations of Device Physics}\label{app:ode}
+% =====================================================================
+
+\section{First-order linear equations}
+$y'+p(x)\,y=g(x)$ is solved with the integrating factor $\mu(x)=e^{\int p\,dx}$: $(\mu y)'=\mu g$.
+
+\textbf{Zero-current carrier profile.} $J_n=qn\mu_nF+qD_n\,n'=0$ with the Einstein relation $D_n/\mu_n=\phi_t$ gives $n'=-(F/\phi_t)n$, so $n=n(0)\,e^{-Fx/\phi_t}$: the Boltzmann relation $n\propto e^{\phi/\phi_t}$ for a uniform field.
+
+\textbf{Charge-control equation.} $dQ/dt=i(t)-Q/\tau$ (stored minority charge with lifetime $\tau$) has the solution $Q(t)=Q(0)e^{-t/\tau}+\int_0^ti(t')e^{-(t-t')/\tau}dt'$, used for switching and reverse recovery.
+
+\section{Second-order linear equations with constant coefficients}
+
+$Ay''+By'+Cy=0$ has solutions $e^{rx}$ with $Ar^2+Br+C=0$.
+
+\textbf{Diffusion with recombination.} $D\,\Delta n''-\Delta n/\tau=0$ gives $r=\pm1/L_n$ with $L_n=\sqrt{D\tau}$, and hence the $e^{\mp x/L_n}$ and $\sinh/\cosh$ profiles of the diode.
+
+\textbf{Drift, diffusion and recombination.} $D\,n''+\mu Fn'-\Delta n/\tau=0$ gives
+\begin{equation}
+r=-\frac{F}{2\phi_t}\pm\sqrt{\Big(\frac{F}{2\phi_t}\Big)^2+\frac1{L_n^2}} .
+\end{equation}
+The decaying root has decay length $\lambda$ with $1/\lambda=F/2\phi_t+\sqrt{(F/2\phi_t)^2+L_n^{-2}}$. It tends to $\phi_t/F$ (drift-dominated, no recombination) or to $L_n$ (diffusion-dominated). This is the general form of mid-semester 2022 Q7.
+
+\textbf{Linearised Poisson (screening).} A small potential perturbation in a doped semiconductor obeys $\phi''=\phi/L_D^2$ with $L_D=\sqrt{\varepsilon\phi_t/qN}$, the Debye length. It is obtained by expanding $\rho(\phi)$ to first order in $\phi/\phi_t$. It is the shortest length over which the semiconductor can screen a potential change.
+
+\section{The first-integral method for Poisson's equation}\label{app:firstintegral}
+
+Poisson's equation in one dimension, $\phi''=-\rho(\phi)/\varepsilon$, is \emph{autonomous}: $y$ does not appear explicitly. Multiplying by $2\phi'$ and using $\frac{d}{dy}(\phi')^2=2\phi'\phi''$:
+\begin{equation}
+\frac{d}{dy}\big(\phi'\big)^2=-\frac{2}{\varepsilon}\rho(\phi)\frac{d\phi}{dy}\quad\Longrightarrow\quad F^2(\phi)=-\frac{2}{\varepsilon}\int_{0}^{\phi}\rho(\phi')\,d\phi' ,\label{eq:firstintegral}
+\end{equation}
+where the bulk ($\phi=0$, $F=0$) is the lower limit. The field is obtained as a function of the \emph{potential}, without solving for $\phi(y)$. Gauss's law then gives the total charge $Q_s=-\varepsilon F_s$.
+
+\textbf{MOS capacitor.} For a p-substrate,
+\[
+\rho=q\big[N_a(e^{-\phi/\phi_t}-1)-\tfrac{n_i^2}{N_a}(e^{\phi/\phi_t}-1)\big] .
+\]
+Integrating term by term gives
+\begin{equation}
+F_s^2=\frac{2qN_a\phi_t}{\varepsilon_{si}}\Big[\Big(e^{-\phi_s/\phi_t}+\frac{\phi_s}{\phi_t}-1\Big)+e^{-2\phi_f/\phi_t}\Big(e^{\phi_s/\phi_t}-\frac{\phi_s}{\phi_t}-1\Big)\Big] ,
+\end{equation}
+the exact charge expression of Chapters~\ref{c11-two-terminal-mos-electrostatics-the-exact-surface-field-and-semiconductor-charge} and Part~V.
+
+The same method, with $\rho=-qN_a$ only (depletion approximation), gives $F^2=2qN_a\phi/\varepsilon$ and hence $W=\sqrt{2\varepsilon\phi/qN_a}$. Comparing the two shows exactly what the depletion approximation discards: the ``$-1$'' (the mobile-hole tail), which shifts $\phi_s$ to $\phi_s-\phi_t$.
+
+\section{Separation of variables for channel current}\label{app:gca}
+
+In a long channel, current continuity ($dI/dx=0$ in steady state with no generation) and the gradual-channel approximation give
+$I=W\mu\,|Q_{inv}(V)|\,dV/dx$. Because $I$ is constant, the variables separate:
+\begin{equation}
+\int_0^L I\,dx=I\,L=\int_0^{V_{DS}}W\mu\,|Q_{inv}(V)|\,dV .
+\end{equation}
+Every long-channel I--V model is this integral with a different $Q_{inv}(V)$: square law ($m$-model), bulk-charge (3/2 powers) or charge-sheet (exact). The same idea extends to:
+\begin{itemize}
+\item velocity saturation: $dx=\big[\mu W|Q|/I-\mu/v_{sat}\big]dV$;
+\item subthreshold diffusion: $|Q|\propto e^{-V/\phi_t}$;
+\item the general-$n$ velocity--field law: invert $v(F)$ numerically and integrate $dx=dV/F(V)$.
+\end{itemize}
+The channel profile $V(x)$ follows from the indefinite integral, e.g.\ $V_{ov}V-\frac m2V^2=\frac xL(V_{ov}V_{DS}-\frac m2V_{DS}^2)$.
+
+% =====================================================================
+\chapter{Two-Dimensional Electrostatics: Modes and Scale Lengths}\label{app:2d}
+% =====================================================================
+
+\section{Why short-channel effects decay exponentially}
+
+In the depleted channel region of a MOSFET in subthreshold, Poisson's equation is linear: $\nabla^2\phi=qN_a/\varepsilon_{si}$ (or 0 in an undoped body and in the oxide). Write the solution as the long-channel potential plus a correction that satisfies Laplace's equation. That correction can be expanded in separable modes,
+\begin{equation}
+\phi_1(x,y)=\sum_n Y_n(y)\big[A_ne^{-k_nx}+B_ne^{-k_n(L-x)}\big],\qquad Y_n''=-k_n^2Y_n ,
+\end{equation}
+because $\partial_x^2e^{-kx}=k^2e^{-kx}$ must be cancelled by $\partial_y^2Y=-k^2Y$. The $y$-dependence is therefore sinusoidal, in the silicon \emph{and} in the oxide. The source and drain disturbances decay into the channel as $e^{-k_nx}$, and for $x$ more than about one scale length only the lowest mode survives. Its decay length $\lambda=1/k_1$ is the \textbf{natural length}.
+
+\section{Mode matching: the Frank--Taur scale length}\label{app:franktaur}
+
+Consider the symmetric double gate: silicon for $|y|<t_{si}/2$ and oxide of thickness $t_{ox}$ on each side, with the gates held at fixed potential, so the correction vanishes there. By symmetry the lowest mode is even:
+\begin{equation}
+Y(y)=\begin{cases}A\cos(ky), & |y|<t_{si}/2,\\ C\sin\!\big(k(t_{si}/2+t_{ox}-|y|)\big), & t_{si}/2<|y|<t_{si}/2+t_{ox}.\end{cases}
+\end{equation}
+The oxide form vanishes at the gate. At the interface the potential and the normal displacement $\varepsilon\,\partial_y\phi$ must be continuous:
+\begin{align}
+A\cos(kt_{si}/2)&=C\sin(kt_{ox}),\\
+\varepsilon_{si}A\,k\sin(kt_{si}/2)&=\varepsilon_{ox}C\,k\cos(kt_{ox}).
+\end{align}
+Dividing the second equation by the first eliminates $A$ and $C$:
+\begin{equation}
+\boxed{\varepsilon_{si}\tan\Big(\frac{kt_{si}}{2}\Big)\tan(kt_{ox})=\varepsilon_{ox}},\qquad \lambda=\frac1k .
+\end{equation}
+Frank and Taur write $k=\pi/\ell$, so the decay is $e^{-\pi x/\ell}$ and $\lambda=\ell/\pi$. For a single gate with a non-conducting back surface (thick buried oxide), $\cos(ky)$ is replaced by $\cos(k(t_{si}-y))$ and $t_{si}/2$ by $t_{si}$.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\textwidth]{figs/app_franktaur.png}
+\caption{(a) Graphical solution of the Frank--Taur condition for $t_{si}=9$~nm and $t_{ox}=1.5$~nm SiO$_2$: $\ell=16.6$~nm, so $\lambda=5.28$~nm. (b) The corresponding lowest mode. The slope changes at each interface by the ratio $\varepsilon_{si}/\varepsilon_{ox}=3$, as displacement continuity requires (verified numerically to machine precision in the script).}
+\end{figure}
+
+\section{The parabolic approximation is the small-angle limit}
+
+When both arguments are small, $\tan z\approx z$, and the Frank--Taur condition becomes
+\begin{equation}
+\varepsilon_{si}\frac{kt_{si}}{2}\,kt_{ox}=\varepsilon_{ox}\quad\Longrightarrow\quad \lambda=\frac1k=\sqrt{\frac{\varepsilon_{si}t_{si}t_{ox}}{2\varepsilon_{ox}}}=L_n ,
+\end{equation}
+which is exactly the natural length of the parabolic (Young/Suzuki) model used in the FinFET notes. This explains three observations of Chapter~\ref{c22-d-electrostatics-of-the-double-gate-mosfet-finfet-parabolic-model-natural-length-and-short-channel-control}:
+\begin{enumerate}
+\item The parabolic model has the correct \emph{dependence} on $t_{si}$ and $t_{ox}$ ($\lambda\propto\sqrt{t_{si}t_{ox}}$).
+\item It always \emph{underestimates} $\lambda$. Because $\tan z>z$, the exact $k$ is smaller and $\lambda$ larger; for 9~nm/1.5~nm, $L_n=4.50$~nm versus $\lambda=5.28$~nm.
+\item The error grows for thick fins and thin oxides, where $kt_{si}/2$ is no longer small.
+\end{enumerate}
+The same small-angle argument for a single gate gives $\sqrt{\varepsilon_{si}t_{si}t_{ox}/\varepsilon_{ox}}$, and for bulk (with $t_{si}\to W_{dm}$) the familiar $\lambda\approx\sqrt{3t_{ox}W_{dm}}$, using $\varepsilon_{si}/\varepsilon_{ox}\approx3$.
+
+\section{From the scale length to SS and DIBL}
+
+With the long-channel surface potential $\phi_\infty$ and end values $a=V_{bi}-\phi_\infty$ and $b=a+V_{DS}$, the minimum of eq.~\eqref{eq:umin} gives the barrier
+$\phi_{min}=\phi_\infty+2\sqrt{ab}\,e^{-L/2\lambda}$. Then:
+\begin{itemize}
+\item $\partial\phi_{min}/\partial V_{GS}=1-(\sqrt{b/a}+\sqrt{a/b})\,e^{-L/2\lambda}$, using $\partial a/\partial V_{GS}=\partial b/\partial V_{GS}=-1$;
+\item $SS=\phi_t\ln10/(\partial\phi_{min}/\partial V_{GS})$, which at small $V_{DS}$ is $\approx59.6/(1-2e^{-L/2\lambda})$~mV/dec;
+\item DIBL $\approx\sqrt{a/b}\,e^{-L/2\lambda}$ divided by the same gate factor.
+\end{itemize}
+Chapter~\ref{c22-d-electrostatics-of-the-double-gate-mosfet-finfet-parabolic-model-natural-length-and-short-channel-control} shows that 35 two-dimensional simulations with different $t_{si}$, $t_{ox}$ and $L$ collapse onto this single curve when plotted against $L/\lambda_{FT}$.
+
+% =====================================================================
+\chapter{Statistical Mechanics and Quantum Tools}\label{app:stat}
+% =====================================================================
+
+\section{Counting states in $k$-space}
+Periodic boundary conditions on a cube of side $L$ allow $\mathbf k=(2\pi/L)(n_x,n_y,n_z)$: one state per $(2\pi/L)^d$ of $k$-space in $d$ dimensions, times 2 for spin. The number of states in a shell of radius $k$ and thickness $dk$ per unit volume is
+\begin{equation}
+g(k)\,dk=\frac{2\,S_dk^{d-1}}{(2\pi)^d}dk,\qquad S_d=\frac{2\pi^{d/2}}{\Gamma(d/2)} .
+\end{equation}
+With $E=\hbar^2k^2/2m$ this becomes $g_d(E)\propto E^{d/2-1}$: $\sqrt E$ in 3D, a constant in 2D and $1/\sqrt E$ in 1D. In 1D the two points $\pm k$ both count ($S_1=2$), a factor the notes drop.
+
+\section{The Fermi--Dirac distribution from the grand canonical ensemble}
+A single-particle state of energy $E$ in contact with a reservoir at temperature $T$ and chemical potential $\mu$ (the Fermi level) can hold $N=0$ or 1 fermion. Its grand partition function is $\mathcal Z=1+e^{-(E-\mu)/kT}$, so
+\begin{equation}
+\langle N\rangle=\frac{e^{-(E-\mu)/kT}}{1+e^{-(E-\mu)/kT}}=\frac{1}{1+e^{(E-\mu)/kT}}=f(E).
+\end{equation}
+For bosons $N=0,1,2,\dots$ and the geometric series gives $1/(e^{(E-\mu)/kT}-1)$. Both tend to the Maxwell--Boltzmann factor $e^{-(E-\mu)/kT}$ when $E-\mu\gg kT$. Since $f(\mu+\Delta)=1-f(\mu-\Delta)$, the occupation $\Delta$ above $E_F$ equals the vacancy $\Delta$ below it at every temperature (mid-semester 2021 Q1).
+
+\section{Effective density of states and Fermi--Dirac integrals}
+\begin{gather}
+n=\int_{E_c}^\infty g_{3D}(E)f(E)\,dE=N_c\,\mathcal F_{1/2}(\eta),\qquad N_c=2\Big(\frac{2\pi m^*kT}{h^2}\Big)^{3/2},\\
+\mathcal F_{j}(\eta)=\frac{1}{\Gamma(j+1)}\int_0^\infty\frac{u^{j}\,du}{1+e^{u-\eta}} .
+\end{gather}
+\begin{itemize}
+\item Non-degenerate ($\eta\ll-1$): $\mathcal F_{1/2}\to e^\eta$, giving $n=N_ce^{-(E_c-E_F)/kT}$. The $\Gamma(3/2)=\sqrt\pi/2$ of the previous chapter is what turns the integral into the prefactor of $N_c$.
+\item Degenerate ($\eta\gg1$): $\mathcal F_{1/2}\to\frac{4}{3\sqrt\pi}\eta^{3/2}$, the 0~K result $n\propto(E_F-E_c)^{3/2}$, whose free-electron form gives the Fermi energy $E_F=\frac{h^2}{8m}(3n/\pi)^{2/3}$ of the examination chapters.
+\item In between, the Joyce--Dixon series $\eta\approx\ln r+r/\sqrt8-(3/16-\sqrt3/9)r^2$ with $r=n/N_c$ inverts the relation accurately up to $r\approx5$.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\textwidth]{figs/app_fermi.png}
+\caption{(a) $\mathcal F_{1/2}(\eta)$ with its Boltzmann and fully degenerate limits. The Boltzmann form overestimates $n$ by 10~\% already at $\eta\approx-1.3$. (b) Inverting $n(\eta)$: the logarithm fails above $n\approx N_c/10$; the two-term Joyce--Dixon series is accurate to $n\approx5N_c$.}
+\end{figure}
+
+\section{Average energies}
+With $u=(E-E_c)/kT$, the mean kinetic energy is a ratio of moments of the distribution:
+\begin{itemize}
+\item non-degenerate: $\langle KE\rangle=kT\,\Gamma(5/2)/\Gamma(3/2)=\frac32kT$ (equipartition);
+\item degenerate at 0~K: $\langle KE\rangle=\frac{\int_0^{E_F}u^{3/2}du}{\int_0^{E_F}u^{1/2}du}=\frac35(E_F-E_c)$;
+\item general: $\langle KE\rangle/kT=\frac32\mathcal F_{3/2}(\eta)/\mathcal F_{1/2}(\eta)$, interpolating smoothly between the two.
+\end{itemize}
+
+\section{The Einstein relation}
+In equilibrium $J_n=0$ and $n=n_0e^{\phi/\phi_t}$, so $n'=n\phi'/\phi_t=-nF/\phi_t$. Substituting into $qn\mu F+qDn'=0$ gives $D/\mu=\phi_t=kT/q$ (non-degenerate). For degenerate carriers, $D/\mu=\frac{n}{q\,dn/dE_F}$, which exceeds $kT/q$.
+
+\section{Particle in a box}
+For an infinite well of width $L$, $\psi_n=\sqrt{2/L}\sin(n\pi x/L)$ and $E_n=n^2h^2/8mL^2$. In a cubic box, $E=\frac{h^2}{8mL^2}(n_x^2+n_y^2+n_z^2)$, with degeneracies from the permutations: 1, 3, 3, 3, 1, 6, \dots\ for sums 3, 6, 9, 11, 12, 14, \dots
+
+Quantisation is observable only when the level spacing exceeds $kT$:
+\begin{itemize}
+\item an electron in a box of a few nanometres: observable;
+\item a 10~g ball in a 10~cm box: $E_1\sim10^{-45}$~eV, so the quantum number at any everyday energy is $\sim10^{28}$ and the spectrum is a continuum (the correspondence principle).
+\end{itemize}
+
+\section{Tunnelling: the WKB approximation}
+Under a barrier where $E<U(x)$, the wavefunction decays as $\exp\!\big(-\int\kappa\,dx\big)$ with $\kappa(x)=\sqrt{2m(U-E)}/\hbar$, so
+\begin{equation}
+T\approx\exp\Big(-2\int_{x_1}^{x_2}\kappa(x)\,dx\Big).
+\end{equation}
+\begin{itemize}
+\item \textbf{Triangular barrier} (field emission through a Schottky barrier at high doping, Fowler--Nordheim tunnelling through an oxide): $U-E=\Phi-qFx$, giving
+\[
+T\approx\exp\Big(-\frac{4\sqrt{2m}\,\Phi^{3/2}}{3q\hbar F}\Big) .
+\]
+\item \textbf{Parabolic barrier} of a depleted Schottky contact: the doping enters through $E_{00}=\frac{q\hbar}{2}\sqrt{N_d/(m^*\varepsilon_s)}$, which separates thermionic emission ($E_{00}\ll kT$), thermionic-field emission and field emission ($E_{00}\gg kT$).
+\end{itemize}
+The current is a sum over energies of supply $\times$ transmission (the Tsu--Esaki form).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.7\textwidth]{figs/app_wkb.png}
+\caption{WKB versus the exact transmission of a 1~eV, 1~nm rectangular barrier. The exponent $e^{-2\kappa a}$ is exact; the WKB prefactor (taken as 1) misses the factor $16E(U_0-E)/U_0^2$, which matters by at most an order of magnitude and is irrelevant on the many-decade scale of tunnelling currents.}
+\end{figure}
+
+% =====================================================================
+\chapter{Electrostatic and Capacitance Tools}\label{app:electro}
+% =====================================================================
+
+\section{Gauss's law and displacement continuity}
+In one dimension, $dD/dy=\rho$ with $D=\varepsilon F$. Integrating across a layer gives the jump $D_2-D_1=$ the enclosed sheet charge. At a charge-free interface ($\mathrm{Si/SiO_2}$, ignoring interface traps) $\varepsilon_{si}F_{si}=\varepsilon_{ox}F_{ox}$.
+
+This single relation yields:
+\begin{itemize}
+\item the potential balance $V_{gb}=V_{fb}+\phi_s-Q_s/C_{ox}$;
+\item the gate boundary condition of the FinFET model, $\varepsilon_{si}\partial_y\phi=-C_{ox}(V_{GS}-V_{fb}-\phi_s)$;
+\item the rule that the semiconductor charge is $Q_s=-\varepsilon_{si}F_s$.
+\end{itemize}
+In a double gate, Gauss's law across the whole fin gives $Q_s=\varepsilon_{si}[F_y(t_{si})-F_y(0)]=-2C_{ox}(V_{GS}-V_{fb}-\phi_s)$. The quantity $\varepsilon_{si}F_y(y)$ alone is a displacement, not a charge (end-semester 2021 Q2c).
+
+\section{The depletion approximation and its error}
+Setting $\rho=-qN_a$ in the depleted region and $0$ beyond gives $W=\sqrt{2\varepsilon\phi/qN_a}$ and a triangular field (abrupt junction) or a parabolic one (linearly graded, $\rho=qax$, $W=(12\varepsilon\phi/qa)^{1/3}$). Comparing with the first integral (Appendix~\ref{app:firstintegral}), the exact depletion-region charge is $\sqrt{2\varepsilon qN_a(\phi-\phi_t)}$: the depletion approximation overestimates the band bending absorbed by the dopants by about one $\phi_t$. The transition from depleted to neutral occurs over a few Debye lengths.
+
+\section{Capacitances}
+\begin{itemize}
+\item \textbf{Definition.} Small-signal capacitance is $C=|dQ/dV|$ at fixed other terminal voltages.
+\item \textbf{Composition.} Elements in series add as reciprocals; elements sharing the same potential add directly. Hence $1/C_{gb}=1/C_{ox}+1/(C_{inv}+C_{dep})$.
+\item \textbf{Inversion charge.} Differentiating $Q_{si}=Q_{inv}+Q_{dep}$ along the common variable $\phi_s$ gives
+\[
+dQ_{inv}/dV_{gb}=C_{ox}C_{inv}/(C_{ox}+C_{inv}+C_{dep}) .
+\]
+\item \textbf{High-frequency C--V.} At high frequency the inversion charge cannot follow the signal (it is supplied by slow thermal generation). $C_{inv}$ is therefore omitted, and the curve saturates at $(1/C_{ox}+W_{dm}/\varepsilon_{si})^{-1}$.
+\end{itemize}
+
+\textbf{Charge partition (Ward--Dutton).} In a four-terminal MOSFET the channel charge must be assigned to the source and drain so that charge is conserved. The linear partition $Q_D=W\int_0^L\frac xL\,Q_{inv}\,dx$ follows from the quasi-static continuity equation. In saturation it gives the 40/60 split and the non-reciprocal capacitances $C_{gd}\neq C_{dg}$.
+
+\section{Charge-sharing geometry}
+Model the source/drain junction as a quarter-cylinder of radius $r_j$ centred at A on the surface, with a depletion edge of radius $r_j+W_j$. The gate-controlled trapezoid has a bottom edge at depth $W_{dm}$ where it meets that edge, at lateral distance $\sqrt{(r_j+W_j)^2-W_{dm}^2}$ from A. Hence
+\[
+\frac{L-L'}2=\sqrt{(r_j+W_j)^2-W_{dm}^2}-r_j ,
+\]
+which reduces to Yau's $r_j(\sqrt{1+2W_{dm}/r_j}-1)$ when $W_j=W_{dm}$. The fraction of depletion charge controlled by the gate is $(L+L')/2L$. The model is meaningful only while $L'>0$; once the two triangles meet, the full 2D solution of Appendix~\ref{app:2d} is needed.
+
+% =====================================================================
+\chapter{Numerical Methods}\label{app:numerics}
+% =====================================================================
+
+Every analytical result in the book was tested numerically. This chapter describes the methods, their accuracy and the verification strategy.
+
+\section{Finite-volume discretisation of Poisson's equation}
+For $\nabla\cdot(\varepsilon\nabla\phi)=-\rho$ on a rectangular grid with spacing $h$, integrate over the control volume around node $(i,j)$ and apply the divergence theorem:
+\begin{equation}
+\sum_{\text{faces}}\varepsilon_f\frac{\phi_{nb}-\phi_{ij}}{h}\,h=-\rho_{ij}h^2 .
+\end{equation}
+\begin{itemize}
+\item \textbf{Face permittivity.} $\varepsilon_f$ is evaluated at the face midpoint. On a silicon/oxide interface the control volume is half silicon and half oxide, so the weight is the average. This automatically enforces displacement continuity, which is why the solver needs no explicit interface condition.
+\item \textbf{Boundary conditions.} Dirichlet nodes (gates, ohmic contacts) carry fixed values. A zero normal field (oxide ends) is imposed simply by omitting the missing face.
+\item \textbf{Solution.} The resulting matrix is sparse, symmetric and diagonally dominant. It is factored once (sparse LU) and reused for every bias, which makes bias sweeps cheap.
+\end{itemize}
+
+\section{Nonlinear Poisson: Newton's method}
+With mobile charge $\rho(\phi)=q[p(\phi)-n(\phi)-N_a+N_d]$ the equations are nonlinear: $\mathbf R(\boldsymbol\phi)=\mathbf A\boldsymbol\phi+h^2\boldsymbol\rho(\boldsymbol\phi)=0$. Newton's method solves $\mathbf J\,\delta\boldsymbol\phi=-\mathbf R$ with Jacobian $\mathbf J=\mathbf A+h^2\,\mathrm{diag}(\partial\rho/\partial\phi)$, where $\partial\rho/\partial\phi=-q(p+n)/\phi_t$.
+\begin{itemize}
+\item \textbf{Damping.} The update is limited to a few $\phi_t$ per iteration, because carrier densities are exponential in $\phi$ and an undamped step can overflow.
+\item \textbf{Convergence.} Close to the solution convergence is quadratic: the residual roughly squares each iteration.
+\item \textbf{Two-dimensional devices.} The electron quasi-Fermi level is tied to the source up to the barrier top and to the drain beyond it. The barrier location is iterated in an outer loop.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\textwidth]{figs/app_newton.png}
+\caption{(a) Damped Newton iterations for the one-dimensional MOS problem in accumulation, depletion and strong inversion: after a few damped steps the residual falls quadratically to machine precision. (b) The surface field from the finite-difference solution converges to the exact first-integral value (Appendix~\ref{app:firstintegral}) as $h^2$ (fitted slope 2.000), confirming second-order accuracy.}
+\end{figure}
+
+\section{Root finding}
+\begin{itemize}
+\item \textbf{Brent's method} (bracketing, superlinear) is used whenever a sign change can be guaranteed: $V_{Dsat}$ from $L^*(V)=L$, the Frank--Taur root, the equal-$g_m$ body factor and threshold voltages at constant current.
+\item \textbf{Secant iteration} on $\ln(n_s/n_T)$ is used for constant-charge threshold extraction, where the logarithm makes the function nearly linear.
+\item \textbf{Brackets} are chosen from physics: $0<V_{Dsat}<V_{ov}/m$, $t_{si}<\ell<\infty$, and so on.
+\end{itemize}
+
+\section{Quadrature and differentiation}
+\begin{itemize}
+\item \textbf{Smooth integrals} (Fermi--Dirac integrals, channel-length integrals) use adaptive Gauss--Kronrod quadrature with relative tolerance $10^{-10}$. Endpoint singularities such as $1/F\to0$ at the drain under velocity saturation are integrable and handled by the adaptive rule.
+\item \textbf{Tabulated profiles} use the trapezoid rule, cumulative for $x(V)$.
+\item \textbf{Derivatives.} Central differences have $O(h^2)$ error. The step is chosen to balance truncation against round-off: $h\sim10^{-3}$--$10^{-4}$ V for $g_m$ and $dQ/dV$.
+\end{itemize}
+
+\section{Parameter extraction and data collapse}
+\begin{itemize}
+\item \textbf{Exponential decay lengths} are extracted by straight-line fits of $\ln|\phi-\phi_\infty|$ in a window that starts after faster modes have died out (from $3\lambda$ to $6\lambda$).
+\item \textbf{Subthreshold swing} is computed as the inverse slope of $\log_{10}I_D$ over a small $V_{GS}$ step.
+\item \textbf{Data collapse.} To judge whether a scale length is the right one, the rms scatter of $\ln(SS-59)$ about a smooth fit is compared for different normalisations. Using $\lambda_{FT}$ reduces it three-fold compared with the parabolic $L_n$.
+\end{itemize}
+
+\section{Verification strategy}
+Each result was accepted only after passing at least one independent test:
+\begin{enumerate}
+\item \textbf{Limits.} Known special cases: long channel, zero bias, Boltzmann statistics, $W_j=W_{dm}$.
+\item \textbf{Independent computation.} A different method for the same quantity: state counting vs.\ DOS formula; numerical channel solver vs.\ closed-form I--V; brute-force derivative vs.\ capacitance formula; 2D Poisson vs.\ 1D reduced model.
+\item \textbf{Conservation.} Current continuity along the channel ($v\cdot Q$ constant), charge neutrality, displacement continuity.
+\item \textbf{Convergence.} Grid refinement (Fig.~\ref{fig:app-series} and the Newton figure above) and tolerance changes.
+\end{enumerate}
+The \emph{Computed output} blocks in every chapter print the numbers from these tests next to the analytical or official values.
+
+% =====================================================================
+\chapter{Consolidated Corrections}\label{app:errata}
+% =====================================================================
+
+\section{Lecture notes}
+Each chapter of Parts I--IV ends with a table of corrections and remarks on the corresponding handwritten lecture. They are listed here for quick reference.
+
+\begin{longtable}{@{}p{0.55\textwidth}r@{}}
+\toprule
+Chapter & Page\\
+\midrule\endhead
+Density of states & \pageref{c02-corrections-to-the-handwritten-notes}\\
+Free-carrier statistics & \pageref{c03-corrections-to-the-handwritten-notes}\\
+Extrinsic semiconductors & \pageref{c04-corrections-to-the-handwritten-notes}\\
+Carrier transport & \pageref{c05-corrections-to-the-handwritten-notes}\\
+Generation and recombination & \pageref{c06-corrections-to-the-handwritten-notes}\\
+Homojunction electrostatics & \pageref{c07-corrections-to-the-handwritten-notes}\\
+p--n junction transport & \pageref{c08-corrections-to-the-handwritten-notes}\\
+Metal--semiconductor junctions & \pageref{c09-corrections-and-remarks-on-the-notes}\\
+Two-terminal MOS structure & \pageref{c10-corrections-to-the-handwritten-notes}\\
+Exact MOS electrostatics & \pageref{c11-corrections-and-remarks-on-the-notes}\\
+MOS capacitances and C--V & \pageref{c12-corrections-and-remarks-on-the-notes}\\
+Three-terminal MOS & \pageref{c13-corrections-and-remarks-on-the-notes}\\
+MOSFET I--V (charge sheet, GCA) & \pageref{c14-corrections-and-remarks-on-the-notes}\\
+MOSFET I--V (alternative approaches) & \pageref{c15-corrections-and-remarks-on-the-notes}\\
+Subthreshold conduction & \pageref{c16-corrections-and-remarks-on-the-notes}\\
+MOSFET intrinsic capacitances & \pageref{c17-corrections-and-remarks-on-the-notes}\\
+Scaling theory & \pageref{c18-corrections-and-remarks-on-the-notes}\\
+Short-channel effects & \pageref{c19-corrections-and-remarks-on-the-notes}\\
+$V_t$ roll-off and parasitics & \pageref{c20-corrections-and-remarks-on-the-notes}\\
+Velocity saturation & \pageref{c21-corrections-and-remarks-on-the-notes}\\
+FinFET electrostatics & \pageref{c22-corrections-and-remarks-on-the-notes}\\
+\bottomrule
+\end{longtable}
+
+\section{Official examination solutions}
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.12\textwidth}>{\raggedright\arraybackslash}p{0.07\textwidth}>{\raggedright\arraybackslash}p{0.21\textwidth}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}@{}}
+\toprule
+Paper & Q & Official & Correct & Cause\\
+\midrule\endhead
+2020 mid & 1(a) & $t_{soi}\le30.1$ µm & 301 nm & $3.01\times10^{-5}$ cm read as µm\\
+2020 mid & 2(a) & $W_{dm}=8.875$ µm & 88.75 nm & same unit slip\\
+2020 mid & 2(b,c) & $N_a$ from $\phi_f$ & --- & inconsistent with $C_{min}$ (implies 0.16 µF/cm$^2$)\\
+2020 mid & 7(b) & $C$ falls 20~\% & 20~\% (p-i-n) or 50~\% (lower doping) & model not stated\\
+2020 end & 1(a) & $-0.3647$ V & $-36.5$ mV & $r_j/L=0.1$ factor dropped\\
+2020 end & 2(b) & GBW $\times17.86$ & $\times7$ ($\alpha\kappa$) & intrinsic gain mixed with $R_L$-limited bandwidth\\
+2020 end & 3(b) & $V_{ds}=2V_{ov}/m$ & $V_{ov}/m$ & official condition gives negative channel charge\\
+2020 end & 4(c) & 0.415 V & 0.415 V linear; $\approx0.54$ V exact & linear extrapolation over 473 K\\
+2020 end & 6 & 0.122 mA & 0.122 mA & valid only approximately: injection level 0.46\\
+2021 mid & 9(b) & $\lambda=110$ nm & 11 nm & $E_1$ written as $10^{-18}$ J instead of $10^{-17}$ J\\
+2021 end & 2(b) & $\phi_s(0)=0$, $\phi_s(L)=V_{DS}$ & $V_{bi}$, $V_{bi}+V_{DS}$ & no source barrier without $V_{bi}$\\
+2021 end & 2(c) & $Q_s=-C_{ox}(1-2y/t_{si})G$ & $-2C_{ox}(V_{GS}-V_{fb}-\phi_s)$ & official expression is $\varepsilon_{si}F_y$, not a charge\\
+2021 end & 4(b) & $+0.2$ V & 0.22 V linear; 0.16 V exact & slope rounded; linear model crude at 10 K\\
+2021 end & 5(c) & $W'_{dm}$ formula & algebra correct & no physical solution in its own validity range\\
+2021 end & 6(c) & $-30.3$~\%, $-90.2$~\% & $-32.6$~\%, $-96.2$~\% & BOX treated as silicon; $t_{ox}$ not given\\
+2022 mid & 2 & 5.55~\%/K & 5.06~\%/K with $\mu\propto T^{-3/2}$ & mobility temperature dependence ignored\\
+2022 mid & 7 & $e^{-xF/\phi_t}$ & adds recombination term & valid only for $\tau\to\infty$\\
+\bottomrule
+\end{longtable}
+
+\section{Recurring error patterns}
+The same few mistakes account for most corrections.
+\begin{enumerate}
+\item \textbf{Unit conversions} (cm vs.\ µm vs.\ nm): always carry units through the last line.
+\item \textbf{Dropped geometric factors} ($r_j/L$, the factor 2 for $\pm k$ in 1D, both gates in a double gate).
+\item \textbf{Sign slips in chain-rule derivatives} of expressions containing $-\phi_s$ (the FinFET lateral field).
+\item \textbf{Boundary conditions without built-in potentials.}
+\item \textbf{Approximations used outside their range} (linear temperature extrapolation, $V(L/2)\approx V_{DS}/2$, low-level injection).
+\item \textbf{Unstated modelling choices} that change the answer (how a field is halved; whether $\lambda$ scales with $L$).
+\end{enumerate}
+A useful habit is to check every result in a limit where the answer is known before trusting it.
+
+% =====================================================================
+\chapter{Reproducing the Results}\label{app:repro}
+% =====================================================================
+
+Every chapter of this book was generated from a Jupyter notebook. Running the notebook reproduces the derivation text, the \emph{Computed output} blocks and the figures exactly. Each notebook is also exported as a standalone Python script.
+
+\begin{longtable}{@{}p{0.08\textwidth}p{0.42\textwidth}p{0.44\textwidth}@{}}
+\toprule
+Ch. & Topic & Notebook / script\\
+\midrule\endhead
+1 & Occupation statistics & \texttt{statistical\_distributions}\\
+2 & Density of states & \texttt{density\_of\_states}\\
+3 & Free-carrier statistics & \texttt{free\_carrier\_statistics}\\
+4 & Extrinsic semiconductors & \texttt{extrinsic\_semiconductors}\\
+5 & Carrier transport & \texttt{carrier\_transport}\\
+6 & Generation and recombination & \texttt{generation\_recombination}\\
+7 & Homojunction electrostatics & \texttt{homojunction\_electrostatics}\\
+8 & p--n junction transport & \texttt{pn\_junction\_transport}\\
+9 & Metal--semiconductor junctions & \texttt{metal\_semiconductor}\\
+10 & Two-terminal MOS structure & \texttt{mos\_capacitor}\\
+11 & Exact MOS electrostatics & \texttt{mos\_electrostatics}\\
+12 & MOS capacitances and C--V & \texttt{mos\_capacitances}\\
+13 & Three-terminal MOS & \texttt{mos3t\_electrostatics}\\
+14 & MOSFET I--V (charge sheet, GCA) & \texttt{mosfet\_iv}\\
+15 & MOSFET I--V (alternative approaches) & \texttt{mosfet\_iv\_approaches}\\
+16 & Subthreshold conduction & \texttt{mosfet\_subthreshold}\\
+17 & MOSFET intrinsic capacitances & \texttt{mosfet\_capacitances}\\
+18 & Scaling theory & \texttt{scaling\_theory}\\
+19 & Short-channel effects & \texttt{short\_channel\_effects}\\
+20 & $V_t$ roll-off and parasitics & \texttt{vt\_rolloff\_parasitics}\\
+21 & Velocity saturation & \texttt{velocity\_saturation}\\
+22 & FinFET electrostatics & \texttt{finfet\_electrostatics}\\
+23 & Mid-semester 2020 and 2021 & \texttt{pmmd\_midsem\_2020\_2021\_derivations}\\
+24 & End-semester 2020 & \texttt{pmmd\_2020\_endsem\_derivations}\\
+25 & End-semester 2021 & \texttt{pmmd\_2021\_endsem\_derivations}\\
+26 & End- and mid-semester 2022 & \texttt{pmmd\_2022\_exam\_derivations}\\
+App. & Mathematical-methods figures & \texttt{appendix\_figs.py}\\
+\bottomrule
+\end{longtable}
+
+\section*{Running the code}
+The notebooks need only Python~3 with \texttt{numpy} ($\ge$ 2.0, for \texttt{np.trapezoid}), \texttt{scipy} and \texttt{matplotlib}. Use ``Restart \& Run All'' in Jupyter, or \texttt{python <name>.py}. Most notebooks run in seconds. The two-dimensional solvers (Chapters 19, 20 and 22) take from tens of seconds to a few minutes.
+
+\section*{Rebuilding the book}
+The book itself is generated by \texttt{extract.py}, which converts each notebook's text, printed output and figures into a chapter via Pandoc, and \texttt{make\_main.py}, which assembles the parts. The result is compiled with XeLaTeX. Changing a notebook and rebuilding updates the corresponding chapter automatically.
