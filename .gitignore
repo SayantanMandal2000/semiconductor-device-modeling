@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# LaTeX build products (the PDF is attached to GitHub Releases, not committed)
+book/*.aux
+book/*.log
+book/*.toc
+book/*.lof
+book/*.lot
+book/*.out
+book/*.pdf
+book/figs
+book/chapters/*.md
+
+# Jupyter Book
+docs/_build/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+docs/notebooks/
