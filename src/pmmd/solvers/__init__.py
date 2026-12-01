@@ -7,3 +7,4 @@
 Book: Appendix G (numerical methods).
 """
 from .poisson1d import Poisson1D  # noqa: F401
+from .poisson2d_bulk import MOS2D  # noqa: F401
