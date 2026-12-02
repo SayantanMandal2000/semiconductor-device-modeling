@@ -1,20 +1,68 @@
 name: tests
 on:
   push:
-    branches: [main]
+    branches: [main, mosfet]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write            # test report check run (JUnit)
+
 jobs:
   pytest:
+    name: pytest (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: pytest -v
+
+      - name: Install package and test tools
+        run: pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check src tests
+
+      - name: Run tests (live log of every check and solver step)
+        run: pytest -o log_cli=true --color=yes
+
+      - name: Job summary (validation table)
+        if: always()
+        run: |
+          if [ -f test-results/summary.md ]; then
+            cat test-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No test summary was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload logs, JUnit report and plots
+        id: artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-py${{ matrix.python-version }}
+          path: test-results/
+          retention-days: 30
+
+      - name: Link to the artifact
+        if: always() && steps.artifact.outputs.artifact-url != ''
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "📦 **Logs, JUnit XML and plots:** [test-results-py${{ matrix.python-version }}](${{ steps.artifact.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test report (per-test results)
+        if: always()
+        uses: dorny/test-reporter@v1
+        with:
+          name: test report (Python ${{ matrix.python-version }})
+          path: test-results/junit/*.xml
+          reporter: java-junit
+          fail-on-error: false

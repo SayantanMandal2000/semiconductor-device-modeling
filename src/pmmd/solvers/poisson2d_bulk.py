@@ -33,11 +33,12 @@ class MOS2D:
     to the intrinsic level with the source quasi-Fermi level at 0; a midgap gate is assumed."""
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
-                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6):
+                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None):
         s = self
         s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
         s.xs, s.xd = lsd, lsd + L
-        hc = 0.5e-7 if L < 100e-7 else 1e-7
+        if hc is None:
+            hc = 0.5e-7 if L < 100e-7 else 1e-7
         s.x = _grid([(0, s.xs - 10e-7, 2e-7), (s.xs - 10e-7, s.xd + 10e-7, hc), (s.xd + 10e-7, s.xd + lsd, 2e-7)])
         ys = _grid([(0, 5e-7, 0.25e-7), (5e-7, 30e-7, 1e-7), (30e-7, depth, 4e-7)])
         s.y = np.concatenate([np.linspace(-tox, 0, ny_ox), ys[1:]])

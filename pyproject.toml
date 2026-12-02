@@ -26,6 +26,17 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: 2D solver tests (deselect with -m 'not slow')"]
+addopts = "-v -ra --strict-markers --durations=10"
+junit_family = "xunit2"
+junit_suite_name = "pmmd"
+junit_logging = "system-out"
+log_level = "INFO"
+log_file_level = "INFO"
+log_file_format = "%(asctime)s.%(msecs)03d %(levelname)-7s %(name)-18s %(message)s"
+log_file_date_format = "%Y-%m-%d %H:%M:%S"
+log_cli_level = "INFO"
+log_cli_format = "%(asctime)s %(levelname)-7s %(message)s"
+log_cli_date_format = "%H:%M:%S"
 
 [tool.ruff]
 line-length = 120
