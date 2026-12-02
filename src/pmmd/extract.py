@@ -39,25 +39,38 @@ def subthreshold_swing(vgs, id_, i_low: float | None = None, i_high: float | Non
                        decades: float = 2.0) -> float:
     """Subthreshold swing (V/decade): least-squares slope of log10(I_D) versus V_GS.
 
-    The fit window is [i_low, i_high]. By default it starts at the lowest current and spans
-    ``decades`` decades, which keeps it inside the exponential region of a normal transfer
-    curve; with a coarse V_GS step it is widened to the lowest three points.
+    The fit window is [i_low, i_high]. Non-positive currents (numerical noise around zero
+    in simulations) are always ignored. By default the window starts 10x above the lowest
+    positive current, clear of the noise floor, and spans ``decades`` decades; with a coarse
+    V_GS step it is widened to the lowest three usable points.
     """
     vgs, id_ = _sorted(vgs, id_)
-    lg = np.log10(np.maximum(id_, 1e-300))
+    pos = id_ > 0
+    if pos.sum() < 2:
+        raise ValueError("fewer than two positive current values")
+    lg = np.log10(np.where(pos, id_, 1.0))
     auto = i_high is None
     if i_low is None:
-        i_low = float(np.min(id_[id_ > 0]))
+        i_low = 10 * float(np.min(id_[pos]))
     if auto:
         i_high = i_low * 10 ** decades
-    m = (id_ >= i_low) & (id_ <= i_high)
+    m = pos & (id_ >= i_low) & (id_ <= i_high)
     if auto and m.sum() < 3:
-        m = np.zeros_like(m)
-        m[np.argsort(id_)[:3]] = True
+        cand = np.where(pos & (id_ >= i_low / 10))[0]
+        m = np.zeros_like(pos)
+        m[cand[np.argsort(id_[cand])[:3]]] = True
     if m.sum() < 2:
         raise ValueError(f"fewer than two points between I = {i_low:.3g} and {i_high:.3g}; "
                          "extend the V_GS range downwards or use a finer step")
     return float(1.0 / np.polyfit(vgs[m], lg[m], 1)[0])
+
+
+def _ss_near_threshold(vgs, id_, i_crit):
+    """SS in [i_crit/1000, i_crit/10] (below V_t, above the noise floor); default window if too few points."""
+    try:
+        return subthreshold_swing(vgs, id_, i_crit / 1000, i_crit / 10)
+    except ValueError:
+        return subthreshold_swing(vgs, id_)
 
 
 def dibl(vt_lin: float, vt_sat: float, vds_lin: float, vds_sat: float) -> float:
@@ -95,7 +108,7 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
     i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
     gm = transconductance(vgs, id_sat)
     out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
-               ss_lin=subthreshold_swing(vgs, id_lin), ss_sat=subthreshold_swing(vgs, id_sat),
+               ss_lin=_ss_near_threshold(vgs, id_lin, i_crit), ss_sat=_ss_near_threshold(vgs, id_sat, i_crit),
                dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
                gm_max=float(gm.max()))
     if vds is not None and id_out is not None:

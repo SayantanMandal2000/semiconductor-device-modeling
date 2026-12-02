@@ -1,0 +1,78 @@
+# pmmd-sim testbench
+
+A regression testbench for the `pmmd-sim` command-line tool, organised like a hardware
+verification regression: a list of **test cases** (`cases.yaml`), a **runner** (`run_tb.py`)
+that executes the real command for each case, **checks** against golden values and
+physical limits, and a **pass/fail report**.
+
+The unit tests in `tests/` check functions from inside Python; this testbench checks the
+tool from the outside, exactly as a user runs it: arguments, exit codes, messages, output
+files and the numbers in them.
+
+## Running
+
+```bash
+python tb/run_tb.py                       # smoke cases (~15 s)
+python tb/run_tb.py --tag regression -j 4 # full regression, 4 cases in parallel (~7-14 min)
+python tb/run_tb.py --tag all -j 4        # everything
+python tb/run_tb.py --tag physics -j 2    # one category
+python tb/run_tb.py --case extract_L100   # one case (repeat --case for more)
+python tb/run_tb.py --list                # list the cases
+```
+`make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
+
+## Cases (51 cases, 290 checks)
+
+| Category tag | Cases | What they cover |
+|---|---|---|
+| `cli` | 14 | version and help (every command); rejection of bad units, ranges, options, commands and missing arguments; error exit codes; single-point and negative voltage ranges; nested `--out`; `--no-plot`; `0.1um` = `100nm` |
+| `device` | 12 | **golden figures of merit** (V_t,lin, V_t,sat, SS, DIBL, I_on, I_off) for a device matrix: L = 400, 200, 100, 60, 40 nm; t_ox = 1.5, 3 nm; N_a = 5e17, 2e18; x_j = 10, 35 nm; mu0 = 150 |
+| `physics` | 15 | invariants and trends: current ∝ mu0 at low field; no v_sat effect at low field; I_D(V_DS = 0) = 0; output family monotonic and ordered; exponential subthreshold; equilibrium symmetry and drain-side potential; sweeps of L, t_ox, N_a, v_sat, mu0 with the expected trends; long-channel SS = m V_T ln10; cross-device comparisons (DIBL vs L, t_ox, N_a, x_j; V_t shift = SS·log10 2 for half the mobility) |
+| `numerics` | 7 | grid convergence (normal vs fast grid); independence of the bias path; bit-identical repeated runs; every bias point converges |
+| `consistency` | 3 | idvg = extract I_on; idvd = idvg at the same bias; sweep row = extract |
+
+Run tags: `smoke` (15 cases, ~20 s) on every push, `regression` (36 cases, ~14 min on 2 cores,
+~7 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
+
+Every case that extracts a subthreshold swing also checks the physical limit
+**SS ≥ 59.5 mV/dec** (room-temperature thermionic limit).
+
+**Cross-case checks** (`compare`) relate results of different cases, for example
+"DIBL at 60 nm is at least twice DIBL at 100 nm". They run after all cases have finished
+and are reported as SKIP when the other case was not part of the run.
+
+## Output (`tb-results/`, ignored by git)
+
+```
+tb-results/<tag>_<time>/
+├── tb.log            every case, command, check and verdict
+├── junit.xml         JUnit report
+├── report.md         summary table (and failure details)
+└── <case>/           that case's CSV, PNG, run.log, stdout.txt, stderr.txt
+```
+
+## Adding a case
+
+Append to `cases.yaml`:
+
+```yaml
+  - id: extract_L60
+    tags: [regression]
+    description: figures of merit at L = 60 nm
+    args: ["extract", "--L", "60nm", "--vg-step", "0.1"]
+    checks:
+      - exit_code: 0
+      - fom: {quantity: dibl, expected: 60, abs: 10}
+      - fom: {quantity: ss_lin, min: 59.5}
+```
+
+Check types are listed at the top of `cases.yaml`. Golden values come from a reviewed
+run; when a deliberate model change moves them, update the value and say why in the
+commit message.
+
+## In CI
+
+The **testbench** workflow runs the smoke cases on every push to `mosfet` and on pull
+requests, and the full regression on manual runs (*Actions → testbench → Run workflow*),
+weekly, and on `mosfet-v*` tags. Each run shows the case table in the job summary and
+uploads `tb-results/` (logs, CSVs, plots) as an artifact.

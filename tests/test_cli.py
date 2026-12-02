@@ -24,6 +24,15 @@ def test_length_and_voltage_parsing(check):
         cli.length("10furlong")
 
 
+def test_negative_voltage_values_are_accepted():
+    j = cli._join_negative_values
+    assert j(["idvg", "--vgs", "-0.2:1.2:0.05"]) == ["idvg", "--vgs=-0.2:1.2:0.05"]
+    assert j(["idvg", "--vgs", "-.5,0,0.5", "--vds", "0.05"]) == ["idvg", "--vgs=-.5,0,0.5", "--vds", "0.05"]
+    assert j(["idvg", "--vgs", "0:1:0.1", "--no-plot"]) == ["idvg", "--vgs", "0:1:0.1", "--no-plot"]
+    a = cli.build_parser().parse_args(j(["idvg", "--vgs", "-0.2:0.0:0.1"]))
+    assert np.allclose(a.vgs, [-0.2, -0.1, 0.0])
+
+
 def test_help_and_version(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--version"])

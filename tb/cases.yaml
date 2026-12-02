@@ -1,0 +1,1884 @@
+# pmmd-sim regression testbench: test cases
+#
+# Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
+# Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
+# Category tags:        cli | device | physics | numerics | consistency
+#                       (e.g. `--tag physics` or `--tag device,numerics`)
+#
+# Check types
+#   exit_code: N                                     process exit status
+#   stdout_contains / stderr_contains: "text"
+#   files: [name, ...]                               files that must exist in the case folder
+#   files_absent: [name, ...] / file_not_contains: {file, text}
+#   csv_rows: {file, rows}                           number of data rows
+#   csv_monotonic: {file, column, direction}         increasing | decreasing
+#   csv_value: {file, column, row, expected, rel|abs}   row: index (negative from the end)
+#   fom: {quantity, expected, rel|abs | min, max}    from figures_of_merit.csv
+#   csv_columns_order: {file, columns, row}          values increase across the listed columns
+#   compare: {a: REF, b: REF, op: ratio|diff, expected, rel|abs | min, max}
+#            REF = {case?, fom} or {case?, file, column, row}; without `case` = this case.
+#            Evaluated after all cases have run; SKIP if the other case was not selected.
+#   csv_trend: {file, x, y, direction}               y increases/decreases as x increases
+#   csv_range: {file, column, min, max}              every value of a column within bounds
+#   npz_keys: {file, keys}                           arrays stored in an .npz file
+#
+# Golden values: DD2D on the default device (t_ox = 2 nm, N_a = 1e18, x_j = 20 nm,
+# mu0 = 300, v_sat = 1e7, grid fast) at pmmd 1.0.0.
+
+cases:
+- id: cli_version
+  tags:
+  - smoke
+  - cli
+  description: version flag prints the program name
+  args:
+  - --version
+  checks:
+  - exit_code: 0
+  - stdout_contains: pmmd-sim
+- id: cli_help_all_commands
+  tags:
+  - smoke
+  - cli
+  description: every subcommand has working help
+  args:
+  - --help
+  checks:
+  - exit_code: 0
+  - stdout_contains: idvg
+  - stdout_contains: idvd
+  - stdout_contains: extract
+  - stdout_contains: sweep
+  - stdout_contains: maps
+- id: err_bad_length_unit
+  tags:
+  - smoke
+  - cli
+  description: unknown length unit is rejected with a clear message
+  args:
+  - idvg
+  - --L
+  - 10furlong
+  checks:
+  - exit_code: 2
+  - stderr_contains: not a length
+- id: err_bad_voltage_range
+  tags:
+  - smoke
+  - cli
+  description: malformed start:stop:step range is rejected
+  args:
+  - idvg
+  - --vgs
+  - 0:1
+  checks:
+  - exit_code: 2
+  - stderr_contains: start:stop:step
+- id: err_bad_grid
+  tags:
+  - smoke
+  - cli
+  description: invalid grid choice is rejected
+  args:
+  - idvg
+  - --grid
+  - ultra
+  checks:
+  - exit_code: 2
+  - stderr_contains: invalid choice
+- id: err_icrit_out_of_range
+  tags:
+  - smoke
+  - cli
+  description: V_t criterion outside the simulated current range returns exit code 2
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.5'
+  - --icrit
+  - 1e9
+  checks:
+  - exit_code: 2
+  - stderr_contains: outside the simulated current range
+- id: idvg_L100_linear
+  tags:
+  - smoke
+  - physics
+  description: transfer curve at V_DS = 50 mV, L = 100 nm
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.0:0.25
+  - --vds
+  - '0.05'
+  checks:
+  - exit_code: 0
+  - files:
+    - idvg.csv
+    - idvg.png
+    - run.log
+  - csv_rows:
+      file: idvg.csv
+      rows: 5
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      direction: increasing
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      row: -1
+      expected: 181.4
+      rel: 0.02
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      row: 0
+      expected: 0.002439
+      rel: 0.05
+- id: idvd_L100_vg1
+  tags:
+  - smoke
+  - physics
+  description: output curve at V_GS = 1 V, L = 100 nm, low V_DS
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - 0.1:0.3:0.1
+  checks:
+  - exit_code: 0
+  - files:
+    - idvd.csv
+    - idvd.png
+    - run.log
+  - csv_rows:
+      file: idvd.csv
+      rows: 3
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      direction: increasing
+  - csv_value:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      row: 0
+      expected: 338.5
+      rel: 0.02
+  - csv_value:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      row: -1
+      expected: 661.7
+      rel: 0.02
+- id: idvg_no_plot
+  tags:
+  - smoke
+  - cli
+  description: --no-plot writes data but no PNG
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0.5,1.0
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - files:
+    - idvg.csv
+    - run.log
+  - files_absent:
+    - idvg.png
+- id: cli_help_each_command
+  tags:
+  - smoke
+  - cli
+  description: help of a subcommand lists its device options
+  args:
+  - extract
+  - --help
+  checks:
+  - exit_code: 0
+  - stdout_contains: --icrit
+  - stdout_contains: --grid
+  - stdout_contains: --vsat
+- id: err_unknown_command
+  tags:
+  - smoke
+  - cli
+  description: unknown subcommand is rejected
+  args:
+  - simulate
+  checks:
+  - exit_code: 2
+  - stderr_contains: invalid choice
+- id: err_sweep_missing_values
+  tags:
+  - smoke
+  - cli
+  description: sweep without --values is rejected
+  args:
+  - sweep
+  - --param
+  - L
+  checks:
+  - exit_code: 2
+  - stderr_contains: --values
+- id: err_sweep_bad_param
+  tags:
+  - smoke
+  - cli
+  description: sweep of an unsupported parameter is rejected
+  args:
+  - sweep
+  - --param
+  - W
+  - --values
+  - 1um
+  checks:
+  - exit_code: 2
+  - stderr_contains: invalid choice
+- id: cli_single_point
+  tags:
+  - smoke
+  - cli
+  description: single-value voltage lists work
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.05'
+  checks:
+  - exit_code: 0
+  - csv_rows:
+      file: idvg.csv
+      rows: 1
+- id: cli_negative_voltage_range
+  tags:
+  - smoke
+  - cli
+  description: voltage ranges starting below zero are accepted (--vgs -0.2:0.2:0.2)
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - -0.2:0.2:0.2
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_rows:
+      file: idvg.csv
+      rows: 3
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      direction: increasing
+- id: cli_nested_out_dir
+  tags:
+  - smoke
+  - cli
+  description: --out creates nested folders
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0.5,1.0
+  - --vds
+  - '0.05'
+  - --out
+  - deep/nested/run
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - files:
+    - deep/nested/run/idvg.csv
+    - deep/nested/run/run.log
+- id: dev_L400
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: long channel, L = 400 nm'
+  args:
+  - extract
+  - --L
+  - 400nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.2046
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1977
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 71.34
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 7.25
+      abs: 2.0
+  - fom:
+      quantity: i_on
+      expected: 254.1
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.0001702
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+  - fom:
+      quantity: ss_lin
+      expected: 69.7
+      rel: 0.05
+  - fom:
+      quantity: dibl
+      max: 10
+- id: dev_L200
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: L = 200 nm'
+  args:
+  - extract
+  - --L
+  - 200nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.1729
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1648
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 71.4
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 8.47
+      abs: 2.0
+  - fom:
+      quantity: i_on
+      expected: 455.1
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.0004932
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_L100
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: reference device, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.1172
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.0946
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 72.2
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 23.82
+      abs: 2.4
+  - fom:
+      quantity: i_on
+      expected: 738.5
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.004782
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+  - compare:
+      a:
+        case: dev_L400
+        fom: dibl
+      b:
+        case: dev_L100
+        fom: dibl
+      op: ratio
+      max: 0.5
+  - compare:
+      a:
+        case: dev_L60
+        fom: dibl
+      b:
+        case: dev_L100
+        fom: dibl
+      op: ratio
+      min: 2.0
+  - compare:
+      a:
+        case: dev_L400
+        fom: vt_lin
+      b:
+        case: dev_L100
+        fom: vt_lin
+      op: diff
+      min: 0.0
+  - compare:
+      a:
+        case: dev_L60
+        fom: i_off
+      b:
+        case: dev_L100
+        fom: i_off
+      op: ratio
+      min: 10
+  - compare:
+      a:
+        case: dev_L200
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      max: 1.0
+  - compare:
+      a:
+        case: dev_tox15
+        fom: ss_lin
+      b:
+        case: dev_tox3
+        fom: ss_lin
+      op: ratio
+      max: 1.0
+  - compare:
+      a:
+        case: dev_tox15
+        fom: dibl
+      b:
+        case: dev_tox3
+        fom: dibl
+      op: ratio
+      max: 1.0
+  - compare:
+      a:
+        case: dev_tox3
+        fom: vt_lin
+      b:
+        case: dev_tox15
+        fom: vt_lin
+      op: diff
+      min: 0.1
+  - compare:
+      a:
+        case: dev_Na2e18
+        fom: vt_lin
+      b:
+        case: dev_Na5e17
+        fom: vt_lin
+      op: diff
+      min: 0.15
+  - compare:
+      a:
+        case: dev_Na2e18
+        fom: dibl
+      b:
+        case: dev_Na5e17
+        fom: dibl
+      op: ratio
+      max: 1.0
+  - compare:
+      a:
+        case: dev_Na2e18
+        fom: i_off
+      b:
+        case: dev_Na5e17
+        fom: i_off
+      op: ratio
+      max: 0.01
+  - compare:
+      a:
+        case: dev_xj35
+        fom: dibl
+      b:
+        case: dev_xj10
+        fom: dibl
+      op: ratio
+      min: 1.0
+  - compare:
+      a:
+        case: dev_mu150
+        fom: vt_lin
+      b:
+        case: dev_L100
+        fom: vt_lin
+      op: diff
+      expected: 0.0217
+      abs: 0.004
+  - compare:
+      a:
+        case: dev_mu150
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      min: 0.5
+      max: 1.0
+- id: dev_L60
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: short channel, L = 60 nm'
+  args:
+  - extract
+  - --L
+  - 60nm
+  - --vg-min
+  - '-0.6'
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.0165
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: -0.0569
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 77.21
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 77.31
+      abs: 7.7
+  - fom:
+      quantity: i_on
+      expected: 1035.5
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.5175
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_L40
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: punch-through regime, L = 40 nm'
+  args:
+  - extract
+  - --L
+  - 40nm
+  - --vg-min
+  - '-1.0'
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: -0.1318
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: -0.4379
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 107.49
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 322.27
+      abs: 32.2
+  - fom:
+      quantity: i_on
+      expected: 1358.0
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 45.67
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_tox15
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: thin oxide 1.5 nm, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --tox
+  - 1.5nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.053
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.0354
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 69.72
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 18.56
+      abs: 2.0
+  - fom:
+      quantity: i_on
+      expected: 1079.0
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.03117
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_tox3
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: thick oxide 3 nm, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --tox
+  - 3nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.2456
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.2131
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 76.79
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 34.2
+      abs: 3.4
+  - fom:
+      quantity: i_on
+      expected: 390.2
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.0001765
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_Na5e17
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: light body doping 5e17, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --Na
+  - 5e17
+  - --vg-min
+  - '-0.6'
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.0096
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: -0.0243
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 70.78
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 35.68
+      abs: 3.6
+  - fom:
+      quantity: i_on
+      expected: 897.5
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.2195
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_Na2e18
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: heavy body doping 2e18, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --Na
+  - 2e18
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.264
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.2503
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 70.7
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 14.37
+      abs: 2.0
+  - fom:
+      quantity: i_on
+      expected: 522.3
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 4.701e-05
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_xj10
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: shallow junctions 10 nm, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --xj
+  - 10nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.1325
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1148
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 73.35
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 18.69
+      abs: 2.0
+  - fom:
+      quantity: i_on
+      expected: 694.9
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.002576
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_xj35
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: deep junctions 35 nm, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --xj
+  - 35nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.1021
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.0736
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 71.64
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 30.04
+      abs: 3.0
+  - fom:
+      quantity: i_on
+      expected: 776.8
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.009334
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: dev_mu150
+  tags:
+  - regression
+  - device
+  description: 'figures of merit: low mobility 150 cm2/Vs, L = 100 nm'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --mu0
+  - '150'
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - extract.png
+    - run.log
+  - fom:
+      quantity: vt_lin
+      expected: 0.139
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1137
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 72.89
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 26.57
+      abs: 2.7
+  - fom:
+      quantity: i_on
+      expected: 536.7
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.002661
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - fom:
+      quantity: dibl
+      min: 0
+  - fom:
+      quantity: on_off
+      min: 1
+- id: phys_mu300_lowfield
+  tags:
+  - regression
+  - physics
+  description: low-field current, constant mobility 300
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.02'
+  - --vsat
+  - none
+  - --no-plot
+  checks:
+  - exit_code: 0
+- id: phys_mu150_lowfield
+  tags:
+  - regression
+  - physics
+  description: drift current scales linearly with mobility
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.02'
+  - --vsat
+  - none
+  - --mu0
+  - '150'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 0
+      b:
+        case: phys_mu300_lowfield
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 0
+      op: ratio
+      expected: 0.5
+      rel: 0.01
+- id: phys_vsat_lowfield
+  tags:
+  - regression
+  - physics
+  description: velocity saturation has no effect at low field
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.02'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 0
+      b:
+        case: phys_mu300_lowfield
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 0
+      op: ratio
+      expected: 1.0
+      rel: 0.02
+- id: phys_zero_vds
+  tags:
+  - regression
+  - physics
+  description: no drain current at V_DS = 0
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - 0,0.05
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_value:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      row: 0
+      expected: 0.0
+      abs: 0.0001
+  - csv_value:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      row: 1
+      min: 10
+- id: phys_output_family
+  tags:
+  - regression
+  - physics
+  description: 'output family: monotonic in V_DS and ordered in V_GS'
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - 0.6,0.8,1.0,1.2
+  - --vds
+  - 0.05:1.0:0.15
+  checks:
+  - exit_code: 0
+  - files:
+    - idvd.csv
+    - idvd.png
+  - csv_rows:
+      file: idvd.csv
+      rows: 7
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_0.6V
+      direction: increasing
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_0.8V
+      direction: increasing
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      direction: increasing
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1.2V
+      direction: increasing
+  - csv_columns_order:
+      file: idvd.csv
+      columns:
+      - ID_uA_per_um_VGS_0.6V
+      - ID_uA_per_um_VGS_0.8V
+      - ID_uA_per_um_VGS_1V
+      - ID_uA_per_um_VGS_1.2V
+      row: -1
+  - csv_columns_order:
+      file: idvd.csv
+      columns:
+      - ID_uA_per_um_VGS_0.6V
+      - ID_uA_per_um_VGS_0.8V
+      - ID_uA_per_um_VGS_1V
+      - ID_uA_per_um_VGS_1.2V
+      row: 0
+  - compare:
+      a:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: -1
+      b:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: -2
+      op: ratio
+      max: 1.05
+      min: 1.0
+- id: phys_subthreshold_exponential
+  tags:
+  - regression
+  - physics
+  description: subthreshold current is exponential (log-linear) in V_GS
+  args:
+  - idvg
+  - --L
+  - 200nm
+  - --vgs
+  - -0.2:0.1:0.05
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      direction: increasing
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: -1
+      b:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: 0
+      op: ratio
+      expected: 15910.0
+      rel: 0.25
+- id: phys_maps_equilibrium_symmetry
+  tags:
+  - regression
+  - physics
+  description: at V_DS = 0 the surface potential is symmetric source/drain
+  args:
+  - maps
+  - --L
+  - 100nm
+  - --vgs
+  - '0.5'
+  - --vds
+  - '0'
+  checks:
+  - exit_code: 0
+  - files:
+    - maps.png
+    - surface_potential.csv
+    - fields.npz
+  - compare:
+      a:
+        file: surface_potential.csv
+        column: psi_s_V
+        row: 0
+      b:
+        file: surface_potential.csv
+        column: psi_s_V
+        row: -1
+      op: diff
+      expected: 0.0
+      abs: 0.005
+- id: phys_maps_L50_barrier
+  tags:
+  - regression
+  - physics
+  description: 2D maps, L = 50 nm, off state with drain bias
+  args:
+  - maps
+  - --L
+  - 50nm
+  - --vgs
+  - '0'
+  - --vds
+  - '1.0'
+  checks:
+  - exit_code: 0
+  - files:
+    - maps.png
+    - surface_potential.csv
+    - fields.npz
+    - run.log
+  - npz_keys:
+      file: fields.npz
+      keys:
+      - x_cm
+      - y_cm
+      - psi_V
+      - n_cm3
+      - phin_V
+  - stdout_contains: barrier height
+  - csv_value:
+      file: surface_potential.csv
+      column: psi_s_V
+      row: -1
+      expected: 1.59
+      abs: 0.05
+  - compare:
+      a:
+        file: surface_potential.csv
+        column: psi_s_V
+        row: -1
+      b:
+        file: surface_potential.csv
+        column: psi_s_V
+        row: 0
+      op: diff
+      expected: 1.0
+      abs: 0.02
+- id: sweep_L
+  tags:
+  - regression
+  - physics
+  description: short-channel effects grow as L shrinks
+  args:
+  - sweep
+  - --param
+  - L
+  - --values
+  - 200nm,120nm,80nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - sweep.csv
+    - sweep.png
+    - run.log
+  - csv_rows:
+      file: sweep.csv
+      rows: 3
+  - csv_trend:
+      file: sweep.csv
+      x: L (nm)
+      y: DIBL (mV/V)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: L (nm)
+      y: V_t,sat (V)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: L (nm)
+      y: I_off (uA/um)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: L (nm)
+      y: I_on (uA/um)
+      direction: decreasing
+  - csv_range:
+      file: sweep.csv
+      column: SS (mV/dec)
+      min: 59.5
+- id: sweep_tox
+  tags:
+  - regression
+  - physics
+  description: 'thinner oxide: steeper swing, lower V_t, less DIBL'
+  args:
+  - sweep
+  - --param
+  - tox
+  - --values
+  - 1.5nm,2nm,3nm
+  - --L
+  - 200nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: sweep.csv
+      x: tox (nm)
+      y: SS (mV/dec)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: tox (nm)
+      y: V_t,lin (V)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: tox (nm)
+      y: DIBL (mV/V)
+      direction: increasing
+  - csv_range:
+      file: sweep.csv
+      column: SS (mV/dec)
+      min: 59.5
+- id: sweep_Na
+  tags:
+  - regression
+  - physics
+  description: 'heavier body doping: higher V_t, lower I_off and I_on'
+  args:
+  - sweep
+  - --param
+  - Na
+  - --values
+  - 5e17,1e18,2e18
+  - --vg-min
+  - '-0.6'
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: sweep.csv
+      x: Na
+      y: V_t,lin (V)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: Na
+      y: I_off (uA/um)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: Na
+      y: I_on (uA/um)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: Na
+      y: DIBL (mV/V)
+      direction: decreasing
+- id: sweep_vsat
+  tags:
+  - regression
+  - physics
+  description: higher saturation velocity gives more on-current
+  args:
+  - sweep
+  - --param
+  - vsat
+  - --values
+  - 5e6,1e7,2e7
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: sweep.csv
+      x: vsat
+      y: I_on (uA/um)
+      direction: increasing
+- id: sweep_mu0
+  tags:
+  - regression
+  - physics
+  description: higher mobility gives more on-current, same SS
+  args:
+  - sweep
+  - --param
+  - mu0
+  - --values
+  - 150,300,600
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: sweep.csv
+      x: mu0
+      y: I_on (uA/um)
+      direction: increasing
+  - compare:
+      a:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: 0
+      b:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: -1
+      op: ratio
+      expected: 1.0
+      rel: 0.03
+- id: num_grid_normal
+  tags:
+  - regression
+  - numerics
+  description: 'grid convergence: normal (1 nm) grid matches fast (2 nm)'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --grid
+  - normal
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        fom: ss_lin
+      b:
+        case: dev_L100
+        fom: ss_lin
+      op: ratio
+      expected: 1.0
+      rel: 0.01
+  - compare:
+      a:
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      expected: 1.0
+      rel: 0.01
+  - compare:
+      a:
+        fom: vt_lin
+      b:
+        case: dev_L100
+        fom: vt_lin
+      op: diff
+      expected: 0.0
+      abs: 0.003
+  - compare:
+      a:
+        fom: dibl
+      b:
+        case: dev_L100
+        fom: dibl
+      op: diff
+      expected: 0.0
+      abs: 1.0
+- id: num_units_um
+  tags:
+  - regression
+  - numerics
+  - cli
+  description: 0.1um and 100nm give identical results
+  args:
+  - extract
+  - --L
+  - 0.1um
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      expected: 1.0
+      rel: 1.0e-06
+  - compare:
+      a:
+        fom: vt_lin
+      b:
+        case: dev_L100
+        fom: vt_lin
+      op: diff
+      expected: 0.0
+      abs: 1.0e-06
+- id: num_ramp_coarse
+  tags:
+  - regression
+  - numerics
+  description: coarse V_GS ramp
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.0:0.5
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+- id: num_ramp_fine
+  tags:
+  - regression
+  - numerics
+  description: result does not depend on the bias path
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.0:0.1
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: -1
+      b:
+        case: num_ramp_coarse
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: -1
+      op: ratio
+      expected: 1.0
+      rel: 0.0001
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: 5
+      b:
+        case: num_ramp_coarse
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: 1
+      op: ratio
+      expected: 1.0
+      rel: 0.0001
+- id: num_repeat_a
+  tags:
+  - regression
+  - numerics
+  description: 'deterministic: run A'
+  args:
+  - idvg
+  - --L
+  - 80nm
+  - --vgs
+  - 0:1.0:0.25
+  - --vds
+  - '1.0'
+  - --no-plot
+  checks:
+  - exit_code: 0
+- id: num_repeat_b
+  tags:
+  - regression
+  - numerics
+  description: 'deterministic: run B identical to run A'
+  args:
+  - idvg
+  - --L
+  - 80nm
+  - --vgs
+  - 0:1.0:0.25
+  - --vds
+  - '1.0'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: -1
+      b:
+        case: num_repeat_a
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: -1
+      op: ratio
+      expected: 1.0
+      rel: 1.0e-09
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: 0
+      b:
+        case: num_repeat_a
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: 0
+      op: ratio
+      expected: 1.0
+      rel: 1.0e-09
+- id: num_converged_log
+  tags:
+  - regression
+  - numerics
+  description: every bias point converges (no warnings in run.log)
+  args:
+  - idvd
+  - --L
+  - 60nm
+  - --vgs
+  - '1.2'
+  - --vds
+  - 0.1:1.2:0.1
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - file_not_contains:
+      file: run.log
+      text: not converged
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1.2V
+      direction: increasing
+- id: cons_idvg_vs_extract
+  tags:
+  - regression
+  - consistency
+  description: idvg at V_GS = V_DS = 1 V equals extract I_on
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - -0.3:1.0:0.1
+  - --vds
+  - '1.0'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: -1
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      expected: 1.0
+      rel: 0.001
+- id: cons_idvd_vs_idvg
+  tags:
+  - regression
+  - consistency
+  description: idvd and idvg agree at V_GS = 1 V, V_DS = 0.05 V
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 0
+      b:
+        case: num_ramp_fine
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_0.05V
+        row: -1
+      op: ratio
+      expected: 1.0
+      rel: 0.001
+- id: cons_sweep_vs_extract
+  tags:
+  - regression
+  - consistency
+  description: sweep row for L = 200 nm equals extract at 200 nm
+  args:
+  - sweep
+  - --param
+  - L
+  - --values
+  - 200nm
+  - --vg-step
+  - '0.1'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - compare:
+      a:
+        file: sweep.csv
+        column: V_t,lin (V)
+        row: 0
+      b:
+        case: dev_L200
+        fom: vt_lin
+      op: diff
+      expected: 0.0
+      abs: 0.001
+  - compare:
+      a:
+        file: sweep.csv
+        column: DIBL (mV/V)
+        row: 0
+      b:
+        case: dev_L200
+        fom: dibl
+      op: diff
+      expected: 0.0
+      abs: 0.1

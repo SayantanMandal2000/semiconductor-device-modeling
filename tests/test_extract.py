@@ -62,3 +62,14 @@ def test_figures_of_merit_bundle(check):
     res = extract.figures_of_merit(vgs, lin, sat, 0.05, 1.05, 0.1, 1.0)
     check("bundle: DIBL", res["dibl"] * 1e3, 50.0, rel=1e-6, unit="mV/V")
     check("bundle: SS (sat)", res["ss_sat"] * 1e3, SS_TRUE * 1e3, rel=1e-9, unit="mV/dec")
+
+
+def test_noise_floor_points_are_ignored(check):
+    """A simulated curve dips to ~0 (even negative) at its lowest V_GS: SS must ignore it."""
+    vgs = np.round(np.arange(-0.3, 1.0001, 0.1), 10)
+    i = synthetic_transfer(vgs, vt=0.45)
+    i[0] = -1.2e-9                                          # numerical noise around zero
+    check("SS with a negative noise point", extract.subthreshold_swing(vgs, i) * 1e3,
+          SS_TRUE * 1e3, rel=1e-6, unit="mV/dec")
+    res = extract.figures_of_merit(vgs, i, i, 0.05, 1.0, 0.1, 1.0)
+    check("bundle SS near threshold", res["ss_lin"] * 1e3, SS_TRUE * 1e3, rel=1e-6, unit="mV/dec")

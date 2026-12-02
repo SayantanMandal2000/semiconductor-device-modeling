@@ -39,3 +39,6 @@ test-results/
 
 # pmmd-sim outputs
 sim-results/
+
+# pmmd-sim testbench outputs
+tb-results/

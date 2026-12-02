@@ -401,8 +401,31 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat"}
+
+
+def _join_negative_values(argv: list[str]) -> list[str]:
+    """Let option values start with '-' (e.g. --vgs -0.2:1.2:0.05) by rewriting them as --vgs=-0.2:1.2:0.05.
+
+    argparse only accepts a leading '-' when the value is a plain number; ranges and lists
+    such as '-0.2:1.2:0.05' or '-0.5,0,0.5' would otherwise be taken for an option.
+    """
+    out, i = [], 0
+    while i < len(argv):
+        tok = argv[i]
+        nxt = argv[i + 1] if i + 1 < len(argv) else ""
+        if tok in VALUE_OPTIONS and re.match(r"-\.?\d", nxt):
+            out.append(f"{tok}={nxt}")
+            i += 2
+        else:
+            out.append(tok)
+            i += 1
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    args = build_parser().parse_args(_join_negative_values(argv))
     try:
         return args.func(args)
     except ValueError as exc:
