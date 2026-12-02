@@ -1,0 +1,106 @@
+"""MOSFET parameter extraction from simulated or measured I-V data.
+
+All functions take plain arrays, so they work on DD2D output, CSV files or measurements.
+Voltages in V; currents in any consistent unit (the CLI uses uA/um).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+
+def _sorted(x, y):
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    k = np.argsort(x)
+    return x[k], y[k]
+
+
+def vt_constant_current(vgs, id_, i_crit: float) -> float:
+    """Threshold voltage by the constant-current method: V_GS where I_D = i_crit (log interpolation)."""
+    vgs, id_ = _sorted(vgs, id_)
+    lg = np.log10(np.maximum(id_, 1e-300))
+    if not lg[0] <= np.log10(i_crit) <= lg[-1]:
+        raise ValueError(f"I_crit = {i_crit:g} is outside the simulated current range "
+                         f"[{id_.min():.3g}, {id_.max():.3g}]")
+    return float(np.interp(np.log10(i_crit), np.maximum.accumulate(lg), vgs))
+
+
+def vt_max_gm(vgs, id_, vds: float = 0.0) -> float:
+    """Threshold voltage by linear extrapolation at maximum transconductance.
+
+    V_t = V_GS(gm,max) - I_D/gm,max - V_DS/2   (the V_DS/2 term applies in the linear region).
+    """
+    vgs, id_ = _sorted(vgs, id_)
+    gm = np.gradient(id_, vgs)
+    k = int(np.argmax(gm))
+    return float(vgs[k] - id_[k] / gm[k] - vds / 2)
+
+
+def subthreshold_swing(vgs, id_, i_low: float | None = None, i_high: float | None = None,
+                       decades: float = 2.0) -> float:
+    """Subthreshold swing (V/decade): least-squares slope of log10(I_D) versus V_GS.
+
+    The fit window is [i_low, i_high]. By default it starts at the lowest current and spans
+    ``decades`` decades, which keeps it inside the exponential region of a normal transfer
+    curve; with a coarse V_GS step it is widened to the lowest three points.
+    """
+    vgs, id_ = _sorted(vgs, id_)
+    lg = np.log10(np.maximum(id_, 1e-300))
+    auto = i_high is None
+    if i_low is None:
+        i_low = float(np.min(id_[id_ > 0]))
+    if auto:
+        i_high = i_low * 10 ** decades
+    m = (id_ >= i_low) & (id_ <= i_high)
+    if auto and m.sum() < 3:
+        m = np.zeros_like(m)
+        m[np.argsort(id_)[:3]] = True
+    if m.sum() < 2:
+        raise ValueError(f"fewer than two points between I = {i_low:.3g} and {i_high:.3g}; "
+                         "extend the V_GS range downwards or use a finer step")
+    return float(1.0 / np.polyfit(vgs[m], lg[m], 1)[0])
+
+
+def dibl(vt_lin: float, vt_sat: float, vds_lin: float, vds_sat: float) -> float:
+    """Drain-induced barrier lowering (V/V): -(V_t,sat - V_t,lin) / (V_DS,sat - V_DS,lin)."""
+    return float((vt_lin - vt_sat) / (vds_sat - vds_lin))
+
+
+def transconductance(vgs, id_):
+    """g_m = dI_D/dV_GS at every point (same units as I_D per V)."""
+    vgs, id_ = _sorted(vgs, id_)
+    return np.gradient(id_, vgs)
+
+
+def output_conductance(vds, id_):
+    """g_ds = dI_D/dV_DS at every point."""
+    vds, id_ = _sorted(vds, id_)
+    return np.gradient(id_, vds)
+
+
+def on_off(vgs, id_, v_on: float, v_off: float = 0.0) -> tuple[float, float, float]:
+    """(I_on, I_off, I_on/I_off), interpolated at V_GS = v_on and v_off (log scale)."""
+    vgs, id_ = _sorted(vgs, id_)
+    lg = np.log10(np.maximum(id_, 1e-300))
+    i_on = 10 ** float(np.interp(v_on, vgs, lg))
+    i_off = 10 ** float(np.interp(v_off, vgs, lg))
+    return i_on, i_off, i_on / i_off
+
+
+def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit: float,
+                     v_on: float, vds=None, id_out=None) -> dict:
+    """All standard figures of merit from a linear and a saturation transfer curve
+    (and optionally an output curve at V_GS = v_on)."""
+    vt_l = vt_constant_current(vgs, id_lin, i_crit)
+    vt_s = vt_constant_current(vgs, id_sat, i_crit)
+    i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
+    gm = transconductance(vgs, id_sat)
+    out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
+               ss_lin=subthreshold_swing(vgs, id_lin), ss_sat=subthreshold_swing(vgs, id_sat),
+               dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
+               gm_max=float(gm.max()))
+    if vds is not None and id_out is not None:
+        gds = output_conductance(vds, id_out)[-1]
+        gm_on = float(np.interp(v_on, *_sorted(vgs, gm)))
+        out.update(gds_sat=float(gds), ro=float(1 / gds) if gds > 0 else float("inf"),
+                   intrinsic_gain=float(gm_on / gds) if gds > 0 else float("inf"))
+    return out

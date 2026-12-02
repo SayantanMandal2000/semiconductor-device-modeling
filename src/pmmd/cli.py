@@ -1,0 +1,414 @@
+"""pmmd-sim: command-line front end for the 2D drift-diffusion MOSFET simulator.
+
+    pmmd-sim idvg    --L 100nm --vds 0.05,1.0 --vgs -0.2:1.2:0.05
+    pmmd-sim idvd    --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.05
+    pmmd-sim extract --L 60nm
+    pmmd-sim sweep   --param L --values 400nm,200nm,100nm,60nm
+    pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
+
+Every command prints a table and writes CSV, PNG and a log to
+sim-results/<command>_<timestamp>/ (or --out DIR).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime
+import logging
+import pathlib
+import re
+import sys
+import time
+
+import numpy as np
+
+from . import __version__
+
+UA_PER_UM = 1e2           # A/cm -> uA/um
+GRIDS = {"fast": 2e-7, "normal": 1e-7, "fine": 0.5e-7}
+UNITS = {"nm": 1e-7, "um": 1e-4, "cm": 1.0, "m": 100.0}
+LOG = logging.getLogger("pmmd.cli")
+
+
+# ------------------------------------------------------------------ argument parsing helpers
+def length(text: str) -> float:
+    """'100nm', '0.1um', '1e-5' (cm) -> cm."""
+    m = re.fullmatch(r"\s*([0-9.eE+-]+)\s*(nm|um|cm|m)?\s*", str(text))
+    if not m:
+        raise argparse.ArgumentTypeError(f"not a length: {text!r} (use e.g. 100nm, 0.1um)")
+    return float(m.group(1)) * UNITS[m.group(2) or "cm"]
+
+
+def voltages(text: str) -> np.ndarray:
+    """'0.05,1.0' -> [0.05, 1.0];  '-0.2:1.2:0.05' -> start:stop:step (stop included)."""
+    text = str(text).strip()
+    if ":" in text:
+        parts = [float(p) for p in text.split(":")]
+        if len(parts) != 3 or parts[2] == 0:
+            raise argparse.ArgumentTypeError(f"range must be start:stop:step, got {text!r}")
+        a, b, s = parts
+        n = int(np.floor((b - a) / s + 1e-9)) + 1
+        return np.round(a + s * np.arange(n), 12)
+    try:
+        return np.array([float(v) for v in text.split(",")])
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a voltage list: {text!r}") from exc
+
+
+def vsat_arg(text: str):
+    return None if str(text).lower() in ("none", "off", "0") else float(text)
+
+
+def add_device_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("device")
+    g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
+    g.add_argument("--tox", type=length, default=length("2nm"), help="oxide thickness (default 2nm)")
+    g.add_argument("--Na", type=float, default=1e18, help="body doping, cm^-3 (default 1e18)")
+    g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
+    g.add_argument("--Nsd", type=float, default=1e20, help="source/drain doping, cm^-3 (default 1e20)")
+    m = p.add_argument_group("model")
+    m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
+    m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
+    m.add_argument("--grid", choices=GRIDS, default="fast",
+                   help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
+    o = p.add_argument_group("output")
+    o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/<cmd>_<time>)")
+    o.add_argument("--no-plot", action="store_true", help="skip the PNG plot")
+
+
+def make_device(a, **override):
+    from .solvers import DD2D
+    kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid])
+    kw.update(override)
+    return DD2D(**kw)
+
+
+def describe(a) -> str:
+    vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
+    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm, "
+            f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, grid = {a.grid}")
+
+
+# ------------------------------------------------------------------ output helpers
+def out_dir(a, cmd: str) -> pathlib.Path:
+    d = a.out or pathlib.Path("sim-results") / f"{cmd}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def start_log(d: pathlib.Path, cmd: str, a) -> None:
+    root = logging.getLogger("pmmd")
+    root.setLevel(logging.INFO)
+    for h in list(root.handlers):
+        root.removeHandler(h)
+    fh = logging.FileHandler(d / "run.log", encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    root.addHandler(fh)
+    LOG.info("pmmd-sim %s  (pmmd %s)", cmd, __version__)
+    LOG.info("command: %s", " ".join(sys.argv))
+    LOG.info("device: %s", describe(a))
+
+
+def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        for r in rows:
+            w.writerow([f"{v:.6g}" if isinstance(v, (float, np.floating)) else v for v in r])
+
+
+def table(header: list[str], rows, fmt: list[str]) -> str:
+    cells = [[f.format(v) if isinstance(v, (int, float, np.floating)) else str(v) for v, f in zip(r, fmt, strict=True)]
+             for r in rows]
+    w = [max(len(h), *(len(c[i]) for c in cells)) for i, h in enumerate(header)]
+    line = "  ".join(h.rjust(w[i]) for i, h in enumerate(header))
+    return "\n".join([line, "-" * len(line)] + ["  ".join(c[i].rjust(w[i]) for i in range(len(w))) for c in cells])
+
+
+def say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def solve_point(d, vg, vd):
+    d.solve_dd(vg, vd)
+    i = d.drain_current() * UA_PER_UM
+    LOG.info("V_GS = %+.3f V  V_DS = %.3f V  I_D = %.5g uA/um  Gummel %d  converged %s",
+             vg, vd, i, d.history[-1], d.converged)
+    if not d.converged:
+        LOG.warning("not converged at V_GS = %.3f V, V_DS = %.3f V; use smaller voltage steps", vg, vd)
+    return i
+
+
+def transfer(a, vgs, vds):
+    d = make_device(a)
+    return np.array([solve_point(d, v, vds) for v in vgs])
+
+
+def output(a, vds, vg):
+    d = make_device(a)
+    return np.array([solve_point(d, vg, v) for v in vds])
+
+
+def figure():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from .plotting import ieee
+    ieee.use()
+    return plt, ieee
+
+
+# ------------------------------------------------------------------ commands
+def cmd_idvg(a) -> int:
+    d = out_dir(a, "idvg"); start_log(d, "idvg", a)
+    say(f"I_D-V_GS  |  {describe(a)}")
+    curves = {}
+    for vd in a.vds:
+        t0 = time.perf_counter()
+        curves[vd] = transfer(a, a.vgs, vd)
+        say(f"  V_DS = {vd:g} V: {len(a.vgs)} points in {time.perf_counter() - t0:.1f} s")
+    rows = [[v] + [curves[vd][k] for vd in a.vds] for k, v in enumerate(a.vgs)]
+    hdr = ["VGS_V"] + [f"ID_uA_per_um_VDS_{vd:g}V" for vd in a.vds]
+    write_csv(d / "idvg.csv", hdr, rows)
+    say(); say(table(["V_GS (V)"] + [f"I_D @ {vd:g} V (uA/um)" for vd in a.vds], rows,
+                     ["{:.3f}"] + ["{:.4g}"] * len(a.vds)))
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.38))
+        for vd in a.vds:
+            ax[0].semilogy(a.vgs, curves[vd], label=f"$V_{{DS}}$ = {vd:g} V")
+            ax[1].plot(a.vgs, curves[vd], label=f"$V_{{DS}}$ = {vd:g} V")
+        for x in ax:
+            x.set_xlabel("$V_{GS}$ (V)"); x.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); x.legend()
+        fig.suptitle(f"L = {a.L * 1e7:g} nm, $t_{{ox}}$ = {a.tox * 1e7:g} nm", fontsize=8)
+        fig.tight_layout(); fig.savefig(d / "idvg.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def cmd_idvd(a) -> int:
+    d = out_dir(a, "idvd"); start_log(d, "idvd", a)
+    say(f"I_D-V_DS  |  {describe(a)}")
+    curves = {}
+    for vg in a.vgs:
+        t0 = time.perf_counter()
+        curves[vg] = output(a, a.vds, vg)
+        say(f"  V_GS = {vg:g} V: {len(a.vds)} points in {time.perf_counter() - t0:.1f} s")
+    rows = [[v] + [curves[vg][k] for vg in a.vgs] for k, v in enumerate(a.vds)]
+    write_csv(d / "idvd.csv", ["VDS_V"] + [f"ID_uA_per_um_VGS_{vg:g}V" for vg in a.vgs], rows)
+    say(); say(table(["V_DS (V)"] + [f"I_D @ {vg:g} V (uA/um)" for vg in a.vgs], rows,
+                     ["{:.3f}"] + ["{:.4g}"] * len(a.vgs)))
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+        for vg in a.vgs:
+            ax.plot(a.vds, curves[vg], label=f"{vg:g} V")
+        ax.set_xlabel("$V_{DS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend(title="$V_{GS}$")
+        ax.set_title(f"L = {a.L * 1e7:g} nm", fontsize=8)
+        fig.tight_layout(); fig.savefig(d / "idvd.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
+    from .extract import figures_of_merit as fom
+    vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}")
+    lin = transfer(a, vgs, a.vds_lin)
+    sat = transfer(a, vgs, a.vds_sat)
+    vds = voltages(f"0.05:{a.vds_sat}:0.05")
+    out = output(a, vds, a.von) if a.output else None
+    res = fom(vgs, lin, sat, a.vds_lin, a.vds_sat, a.icrit, a.von,
+              vds=vds if out is not None else None, id_out=out)
+    for k, v in res.items():
+        LOG.info("RESULT %-15s %.6g", k, v)
+    return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out)
+
+
+FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
+            ("vt_sat", "V_t,sat (constant current)", "V", "{:.3f}", 1),
+            ("vt_maxgm", "V_t (max g_m, linear)", "V", "{:.3f}", 1),
+            ("ss_lin", "SS (linear)", "mV/dec", "{:.1f}", 1e3),
+            ("ss_sat", "SS (saturation)", "mV/dec", "{:.1f}", 1e3),
+            ("dibl", "DIBL", "mV/V", "{:.1f}", 1e3),
+            ("i_on", "I_on", "uA/um", "{:.4g}", 1),
+            ("i_off", "I_off", "uA/um", "{:.3g}", 1),
+            ("on_off", "I_on / I_off", "", "{:.3g}", 1),
+            ("gm_max", "g_m,max (saturation)", "uS/um", "{:.4g}", 1),
+            ("gds_sat", "g_ds (saturation)", "uS/um", "{:.4g}", 1),
+            ("ro", "r_o", "V*um/uA", "{:.4g}", 1),
+            ("intrinsic_gain", "intrinsic gain g_m/g_ds", "V/V", "{:.3g}", 1)]
+
+
+def cmd_extract(a) -> int:
+    d = out_dir(a, "extract"); start_log(d, "extract", a)
+    say(f"figures of merit  |  {describe(a)}")
+    say(f"  I_crit = {a.icrit:g} uA/um, V_DS,lin = {a.vds_lin:g} V, V_DS,sat = {a.vds_sat:g} V, "
+        f"V_on = {a.von:g} V (running...)")
+    t0 = time.perf_counter()
+    res, data = figures_of_merit(a)
+    rows = [(label, f.format(res[k] * s), unit) for k, label, unit, f, s in FOM_ROWS if k in res]
+    write_csv(d / "figures_of_merit.csv", ["quantity", "value", "unit"],
+              [(k, res[k] * s, unit) for k, _, unit, _, s in FOM_ROWS if k in res])
+    write_csv(d / "idvg.csv", ["VGS_V", f"ID_uA_per_um_VDS_{a.vds_lin:g}V", f"ID_uA_per_um_VDS_{a.vds_sat:g}V"],
+              zip(data["vgs"], data["lin"], data["sat"], strict=True))
+    say(); say(table(["quantity", "value", "unit"], rows, ["{}", "{}", "{}"]))
+    say(f"\n  ({time.perf_counter() - t0:.0f} s)")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+        ax.semilogy(data["vgs"], data["lin"], label=f"$V_{{DS}}$ = {a.vds_lin:g} V")
+        ax.semilogy(data["vgs"], data["sat"], label=f"$V_{{DS}}$ = {a.vds_sat:g} V")
+        ax.axhline(a.icrit, color="0.5", lw=0.6)
+        for v in (res["vt_lin"], res["vt_sat"]):
+            ax.axvline(v, color="0.5", lw=0.6, ls=":")
+        ax.set_xlabel("$V_{GS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend()
+        ax.set_title(f"L = {a.L * 1e7:g} nm: SS = {res['ss_lin'] * 1e3:.0f} mV/dec, "
+                     f"DIBL = {res['dibl'] * 1e3:.0f} mV/V", fontsize=7)
+        fig.tight_layout(); fig.savefig(d / "extract.png")
+    say(f"results: {d}")
+    return 0
+
+
+SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg}
+
+
+def cmd_sweep(a) -> int:
+    conv = SWEEPABLE[a.param]
+    values = [conv(v) for v in a.values.split(",")]
+    d = out_dir(a, f"sweep_{a.param}"); start_log(d, f"sweep {a.param}", a)
+    say(f"sweep of {a.param} over {len(values)} values  |  base device: {describe(a)}")
+    rows, results = [], []
+    for v in values:
+        setattr(a, a.param, v)
+        t0 = time.perf_counter()
+        res, _ = figures_of_merit(a)
+        results.append(res)
+        shown = v * 1e7 if a.param in ("L", "tox", "xj") else v
+        rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
+                     res["i_on"], res["i_off"], res["on_off"]])
+        say(f"  {a.param} = {shown:g}: done in {time.perf_counter() - t0:.0f} s")
+    unit = " (nm)" if a.param in ("L", "tox", "xj") else ""
+    hdr = [f"{a.param}{unit}", "V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)",
+           "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"]
+    write_csv(d / "sweep.csv", hdr, rows)
+    say(); say(table(hdr, rows, ["{:g}", "{:.3f}", "{:.3f}", "{:.1f}", "{:.1f}", "{:.4g}", "{:.3g}", "{:.3g}"]))
+    if not a.no_plot:
+        plt, ieee = figure()
+        x = np.array([r[0] for r in rows])
+        fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.34))
+        ax[0].plot(x, [r[1] for r in rows], "o-", label="lin"); ax[0].plot(x, [r[2] for r in rows], "s--", label="sat")
+        ax[0].set_ylabel("$V_t$ (V)"); ax[0].legend(); ax[0].set_title("(a) threshold voltage", fontsize=7)
+        ax[1].plot(x, [r[3] for r in rows], "o-"); ax[1].set_ylabel("SS (mV/dec)")
+        ax[1].set_title("(b) subthreshold swing", fontsize=7)
+        ax[2].plot(x, [r[4] for r in rows], "o-"); ax[2].set_ylabel("DIBL (mV/V)")
+        ax[2].set_title("(c) DIBL", fontsize=7)
+        for k in ax:
+            k.set_xlabel(f"{a.param}{unit}")
+            if a.param in ("L", "Na") and min(x) > 0:
+                k.set_xscale("log")
+        fig.tight_layout(); fig.savefig(d / "sweep.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def cmd_maps(a) -> int:
+    d = out_dir(a, "maps"); start_log(d, "maps", a)
+    say(f"device maps at V_GS = {a.vgs:g} V, V_DS = {a.vds:g} V  |  {describe(a)}")
+    dev = make_device(a)
+    steps = voltages(f"0:{a.vds}:{max(a.vds / 10, 0.05)}") if a.vds > 0 else np.array([0.0])
+    for v in steps:                                  # ramp the drain for robust convergence
+        solve_point(dev, a.vgs, float(v))
+    if steps[-1] != a.vds:
+        solve_point(dev, a.vgs, a.vds)
+    i = dev.drain_current() * UA_PER_UM
+    x, ps = dev.surface()
+    xb, pmin, _ = dev.barrier()
+    write_csv(d / "surface_potential.csv", ["x_nm", "psi_s_V"], zip(x * 1e7, ps, strict=True))
+    np.savez_compressed(d / "fields.npz", x_cm=dev.x, y_cm=dev.y, psi_V=dev.psi, n_cm3=dev.n, phin_V=dev.phin)
+    say(); say(table(["quantity", "value"], [("I_D (uA/um)", f"{i:.4g}"),
+                                             ("barrier height psi_min (V)", f"{pmin:.4f}"),
+                                             ("barrier position (nm)", f"{xb * 1e7:.1f}"),
+                                             ("Gummel iterations (last)", f"{dev.history[-1]}")], ["{}", "{}"]))
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 3, figsize=(10, 3.0), layout="constrained")
+        X, Y = dev.X * 1e7, dev.Y * 1e7
+        c0 = ax[0].contourf(X, Y, dev.psi, 40, cmap="viridis"); fig.colorbar(c0, ax=ax[0], label=r"$\psi$ (V)")
+        j = dev.j0
+        c1 = ax[1].contourf(X[:, j:], Y[:, j:], np.log10(np.maximum(dev.n, 1))[:, j:], 40, cmap="magma")
+        fig.colorbar(c1, ax=ax[1], label=r"log$_{10}$ n (cm$^{-3}$)")
+        for k, t in zip(ax[:2], ["potential", "electron density"], strict=True):
+            k.set_ylim(min(60, dev.y.max() * 1e7), -dev.tox * 1e7)
+            k.set_xlabel("x (nm)"); k.set_ylabel("y (nm)"); k.set_title(t, fontsize=8)
+        ax[2].plot(x * 1e7, ps); ax[2].axvline(xb * 1e7, color="0.5", ls=":")
+        ax[2].set_xlabel("x (nm)"); ax[2].set_ylabel(r"$\psi_s$ (V)"); ax[2].set_title("surface potential", fontsize=8)
+        fig.suptitle(f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {a.vgs:g} V, $V_{{DS}}$ = {a.vds:g} V", fontsize=9)
+        fig.savefig(d / "maps.png", dpi=200)
+    say(); say(f"results: {d}")
+    return 0
+
+
+# ------------------------------------------------------------------ parser
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="pmmd-sim",
+        description="2D drift-diffusion simulator for planar bulk n-MOSFETs (pmmd.solvers.DD2D).",
+        epilog="Lengths accept units (100nm, 0.1um); voltage lists are '0.05,1.0' or ranges "
+               "'start:stop:step'. Results go to sim-results/<command>_<time>/.")
+    p.add_argument("--version", action="version", version=f"pmmd-sim {__version__}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    s = sub.add_parser("idvg", help="transfer characteristics I_D-V_GS")
+    add_device_args(s)
+    s.add_argument("--vgs", type=voltages, default=voltages("-0.2:1.2:0.05"),
+                   help="V_GS values (default -0.2:1.2:0.05)")
+    s.add_argument("--vds", type=voltages, default=voltages("0.05,1.0"), help="V_DS values (default 0.05,1.0)")
+    s.set_defaults(func=cmd_idvg)
+
+    s = sub.add_parser("idvd", help="output characteristics I_D-V_DS")
+    add_device_args(s)
+    s.add_argument("--vds", type=voltages, default=voltages("0.05:1.2:0.05"),
+                   help="V_DS values (default 0.05:1.2:0.05)")
+    s.add_argument("--vgs", type=voltages, default=voltages("0.6,0.8,1.0,1.2"),
+                   help="V_GS values (default 0.6,0.8,1.0,1.2)")
+    s.set_defaults(func=cmd_idvd)
+
+    def fom_args(s):
+        g = s.add_argument_group("extraction")
+        g.add_argument("--vds-lin", type=float, default=0.05, help="linear-region V_DS (default 0.05)")
+        g.add_argument("--vds-sat", type=float, default=1.0, help="saturation V_DS (default 1.0)")
+        g.add_argument("--von", type=float, default=1.0, help="on-state V_GS for I_on (default 1.0)")
+        g.add_argument("--vg-min", type=float, default=-0.3, help="lowest V_GS (default -0.3)")
+        g.add_argument("--vg-step", type=float, default=0.05, help="V_GS step (default 0.05)")
+        g.add_argument("--icrit", type=float, default=0.1, help="constant-current V_t criterion, uA/um (default 0.1)")
+        g.add_argument("--output", action="store_true", help="also simulate the output curve for g_ds, r_o and gain")
+
+    s = sub.add_parser("extract", help="figures of merit: V_t, SS, DIBL, I_on, I_off, g_m (and g_ds, gain)")
+    add_device_args(s); fom_args(s)
+    s.set_defaults(func=cmd_extract)
+
+    s = sub.add_parser("sweep", help="figures of merit versus one device parameter")
+    add_device_args(s); fom_args(s)
+    s.add_argument("--param", choices=SWEEPABLE, required=True, help="parameter to sweep")
+    s.add_argument("--values", required=True, help="comma-separated values, e.g. 400nm,200nm,100nm")
+    s.set_defaults(func=cmd_sweep)
+
+    s = sub.add_parser("maps", help="2D potential and electron density, surface potential at one bias")
+    add_device_args(s)
+    s.add_argument("--vgs", type=float, default=0.0, help="V_GS (default 0)")
+    s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
+    s.set_defaults(func=cmd_maps)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except ValueError as exc:
+        print(f"pmmd-sim: error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

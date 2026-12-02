@@ -36,3 +36,6 @@ docs/notebooks/
 # test outputs: logs, JUnit XML, plots, summaries
 test-results/
 *.log
+
+# pmmd-sim outputs
+sim-results/
