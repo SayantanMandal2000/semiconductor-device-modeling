@@ -177,8 +177,9 @@ def _summary_markdown(session) -> str:
     lines += ["### Slowest tests", "", "| Test | Duration |", "|---|---:|"]
     lines += [f"| `{k}` | {v['duration']:.2f} s |" for k, v in slow]
     if PLOTS:
-        lines += ["", f"### Plots ({len(PLOTS)})", "",
-                  "Download the **test-results** artifact of this run to view them:", ""]
+        lines += ["", f"### Plot files ({len(PLOTS)})", "",
+                  "In CI the plots are shown below (Python 3.12 job) and are in the **test-results** artifact; "
+                  "locally, open `test-results/report.html`.", ""]
         lines += [f"- `{p['file']}`" for p in PLOTS]
     return "\n".join(lines) + "\n"
 

@@ -56,7 +56,8 @@ On every push to `main` or `mosfet` and on every pull request, the **tests** wor
 the suite on Python 3.10, 3.11 and 3.12 and provides:
 
 - **the live log** of every test, check and solver step in the job output
-- **the job summary** (run page → Summary): the validation table and slowest tests
+- **the job summary** (run page → Summary): the validation table, slowest tests and, for the
+  Python 3.12 job, **all plots shown inline** (published to the `ci-plots` branch, newest 10 runs)
 - **the test report** (run page → a check named *test report (Python 3.x)*): pass/fail per test
 - **the artifact** `test-results-py3.x`: logs, JUnit XML, all plots and `report.html`, kept for 30 days
   (download, unzip, open `report.html`)
