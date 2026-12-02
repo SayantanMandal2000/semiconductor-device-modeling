@@ -1,8 +1,8 @@
-# Part IV: Scaling and Nanoscale MOSFETs
+# Part 3: The Short-Channel MOSFET
 
-Scaling theory, 2D short-channel electrostatics, parasitics, velocity saturation and the FinFET. Notebooks 19, 20 and 22 run 2D Poisson solvers and take a few minutes each.
+What changes when the channel gets short: scaling rules, 2D electrostatics, DIBL and V_t roll-off, parasitics, and velocity saturation. Notebooks 19 and 20 run the 2D Poisson solver (a few minutes each).
 
-Each chapter below has a summary and its key figure. The linked page has the **complete step-by-step derivation, the computed results and every plot**; the notebook reproduces them.
+Each chapter below has a summary and its key figure. The linked page has the complete step-by-step derivation, the computed results and every plot; the notebook reproduces them with the tested `pmmd` package.
 
 | # | Derivation | Figures | Notebook |
 |---|---|---|---|
@@ -10,7 +10,6 @@ Each chapter below has a summary and its key figure. The linked page has the **c
 | 19 | [Short-Channel Effects](19_short_channel_effects.md) | 7 | [`19_short_channel_effects.ipynb`](19_short_channel_effects.ipynb) |
 | 20 | [$`V_t`$ Roll-off, Parasitic Resistance and Capacitance, Parasitic BJT and CMOS Latch-up](20_vt_rolloff_parasitics.md) | 8 | [`20_vt_rolloff_parasitics.ipynb`](20_vt_rolloff_parasitics.ipynb) |
 | 21 | [Velocity Saturation in Short-Channel MOSFETs](21_velocity_saturation.md) | 7 | [`21_velocity_saturation.ipynb`](21_velocity_saturation.ipynb) |
-| 22 | [2D Electrostatics of the Double-Gate MOSFET / FinFET](22_finfet_electrostatics.md) | 7 | [`22_finfet_electrostatics.ipynb`](22_finfet_electrostatics.ipynb) |
 
 ---
 
@@ -39,7 +38,7 @@ That last point sets a floor on $`V_t`$ and hence $`V_{DD}`$, which ended Dennar
 
 **Builds on:** Chapter 11 (Exact MOS Electrostatics), Chapter 14 (MOSFET I–V: Charge-Sheet and GCA), Chapter 16 (Subthreshold Conduction), Chapter 17 (MOSFET Intrinsic Capacitances).
 
-![MOSFET Scaling Theory: Generalized, Constant-Field and Constant-Voltage Scaling, and Why Dennard Scaling Ended](../../figures/scaling_theory_01.png)
+![MOSFET Scaling Theory](../../figures/scaling_theory_01.png)
 
 **[Full derivation with all 5 figures →](18_scaling_theory.md)**  ·  [Notebook](18_scaling_theory.ipynb)
 
@@ -66,7 +65,7 @@ We then compare natural lengths for planar, double-gate and gate-all-around devi
 
 **Builds on:** Chapter 11 (Exact MOS Electrostatics) (1D Poisson), Chapter 16 (Subthreshold Conduction) (barrier-controlled current), Chapter 18 (Scaling Theory).
 
-![Short-Channel Effects: 2D Electrostatics, DIBL, $`V_t`$ Roll-off, GIDL and FIBL](../../figures/short_channel_effects_01.png)
+![Short-Channel Effects](../../figures/short_channel_effects_01.png)
 
 **[Full derivation with all 7 figures →](19_short_channel_effects.md)**  ·  [Notebook](19_short_channel_effects.ipynb)
 
@@ -133,41 +132,5 @@ with $`\xi=\dfrac{\mu_n}{Lv_{sat}}\dfrac{2V_{ov}}{m}`$.
 
 **[Full derivation with all 7 figures →](21_velocity_saturation.md)**  ·  [Notebook](21_velocity_saturation.ipynb)
 
----
 
-## 22. 2D Electrostatics of the Double-Gate MOSFET / FinFET: Parabolic Model, Natural Length and Short-Channel Control
-
-A FinFET with a tall fin acts as a **symmetric double-gate (DG) MOSFET**. The two sidewall gates sandwich a fin of width $`t_{si}`$, each through an oxide of thickness $`t_{ox}`$.
-
-The notes model it in three steps:
-
-1. Assume the potential is **parabolic across the fin**:
-
-```math
-\phi(x,y)=\phi_s(x)-\frac{\varepsilon_{ox}\,y}{\varepsilon_{si}t_{ox}}\Big(1-\frac{y}{t_{si}}\Big)\big[V_{GS}-V_{fb}-\phi_s(x)\big].
-```
-
-2. Use it to reduce 2D Poisson to a 1D equation for the surface potential, which has the **natural length**
-
-```math
-L_n=\sqrt{\frac{\varepsilon_{si}t_{si}t_{ox}}{2\varepsilon_{ox}}}\;(=4.5\text{ nm for }t_{si}=9,\ t_{ox}=1.5\text{ nm}).
-```
-
-3. Solve it with $`\sinh`$ functions to get the surface potential and field along the channel.
-
-In this notebook we:
-
-- **verify every step against a 2D finite-volume Poisson solver** that resolves the silicon and both oxides;
-- correct two sign errors (the lateral-field bracket and the surface-field box) and the missing built-in potential in the boundary conditions;
-- compare $`L_n`$ with the exact **Frank–Taur** scale length and with lengths extracted from the 2D solution (Frank–Taur matches the 2D decay to within 1 % for fins up to 12 nm);
-- compute **subthreshold swing and DIBL** versus $`L`$ from the subthreshold current, and compare single-gate, double-gate and gate-all-around devices;
-- show that all devices collapse onto a universal curve in $`L/\lambda`$.
-
-**Builds on:** Chapter 19 (Short-Channel Effects) (bulk natural length, DIBL), Chapter 20 ($`V_t`$ Roll-off and Parasitics) (doping vs body-thickness control), Chapter 16 (Subthreshold Conduction).
-
-![2D Electrostatics of the Double-Gate MOSFET / FinFET: Parabolic Model, Natural Length and Short-Channel Control](../../figures/finfet_electrostatics_01.png)
-
-**[Full derivation with all 7 figures →](22_finfet_electrostatics.md)**  ·  [Notebook](22_finfet_electrostatics.ipynb)
-
-
-Run the whole part: `python scripts/run_notebooks.py 4_scaling`
+Run this part: `python scripts/run_notebooks.py 3_short_channel_mosfet`

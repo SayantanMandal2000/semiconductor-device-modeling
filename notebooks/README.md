@@ -1,12 +1,19 @@
 # Notebooks
 
-Numbered by book chapter. Each one is self-contained: run it top to bottom with `Kernel → Restart & Run All`.
+The MOSFET story in four parts, from the gate stack to the multi-gate transistor. Chapter numbers (10–22) match the original course numbering, so they line up with the course book on the `main` branch.
 
-Outputs are stripped before commit (`nbstripout`). To get executed copies with all plots:
+| Part | Chapters | Topic |
+|---|---|---|
+| [1 The MOS gate](1_mos_gate/) | 10–13 | MOS capacitor, exact electrostatics, C–V, body effect |
+| [2 Long-channel MOSFET](2_long_channel_mosfet/) | 14–17 | I–V, saturation and CLM, subthreshold, capacitances |
+| [3 Short-channel MOSFET](3_short_channel_mosfet/) | 18–21 | scaling, 2D electrostatics, DIBL, V_t roll-off, velocity saturation |
+| [4 Multi-gate MOSFETs](4_multigate_mosfet/) | 22 | double gate / FinFET, natural length |
+
+Planned: **5 Real-device effects** (inversion-layer mobility, series resistance, quantum confinement, high-k/metal gate) and **6 MOSFET simulator** (2D drift-diffusion I–V).
+
+Each chapter folder has a `.md` page with the full derivation and plots (readable on GitHub) next to its notebook. Notebook outputs are stripped before commit; to run them:
 
 ```bash
-python scripts/run_notebooks.py            # all, into build/executed/
-python scripts/run_notebooks.py 4_scaling  # one part
+python scripts/run_notebooks.py                  # all, into build/executed/
+python scripts/run_notebooks.py 3_short_channel  # one part
 ```
-
-The 2D-solver notebooks (19, 20, 22) take several minutes each.
