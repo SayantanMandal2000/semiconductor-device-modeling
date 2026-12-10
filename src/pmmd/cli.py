@@ -6,8 +6,11 @@
     pmmd-sim sweep   --param L --values 400nm,200nm,100nm,60nm
     pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
 
+    pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
+
 Every command prints a table and writes CSV, PNG and a log to
-sim-results/<command>_<timestamp>/ (or --out DIR).
+sim-results/<command>_<timestamp>/ (or --out DIR). --show (or PMMD_SHOW=1) opens the
+plots in matplotlib windows after the run (see pmmd.plotting.show).
 """
 from __future__ import annotations
 
@@ -89,6 +92,9 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     o = p.add_argument_group("output")
     o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/<cmd>_<time>)")
     o.add_argument("--no-plot", action="store_true", help="skip the PNG plot")
+    o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
+                   help="open the plots in matplotlib windows after the run (zoom, pan, save); falls back "
+                        "to the system image viewer (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None,
                    help="folder for run logs (default: $PMMD_LOG_DIR or ./logs; not tracked by git)")
     o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO",
@@ -185,9 +191,13 @@ def output(a, vds, vg, qg: list | None = None):
     return np.array(out)
 
 
+SHOW: dict = {}             # {"backend": str | None, "reason": str} when --show is active
+
+
 def figure():
     import matplotlib
-    matplotlib.use("Agg")
+    if not SHOW.get("backend"):
+        matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from .plotting import ieee
     ieee.use()
@@ -569,7 +579,13 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(_join_negative_values(argv))
     RUN.clear()
+    SHOW.clear()
     ARGV[:] = argv
+    from .plotting import show as display
+    if getattr(args, "no_plot", True) is False and display.wanted(args.show):
+        SHOW["backend"], SHOW["reason"] = display.pick_backend()
+    elif getattr(args, "show", None) and getattr(args, "no_plot", False):
+        build_parser().error("--show cannot be used with --no-plot")
     status, rc = "ok", 0
     try:
         rc = args.func(args)
@@ -586,9 +602,16 @@ def main(argv: list[str] | None = None) -> int:
         raise
     finally:
         if RUN:
+            if SHOW:
+                logs.event(LOG, logging.INFO, "display", backend=SHOW["backend"] or "none",
+                           **({"reason": SHOW["reason"]} if SHOW["reason"] else {}))
             logs.finish(status, rc)
             if rc == 0:
                 say(f"log:     {RUN['log']}")
+    if SHOW and rc == 0 and RUN.get("out"):
+        if not SHOW["backend"]:
+            say(f"plots:   {SHOW['reason']}")
+        display.show(sorted(pathlib.Path(RUN["out"]).glob("*.png")), SHOW["backend"], say)
     return rc
 
 

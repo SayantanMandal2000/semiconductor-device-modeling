@@ -28,6 +28,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
   device) sit at the numerical floor of the solver.
 - `tests/test_small_signal.py` (5 tests, 2 plots) and a `smallsignal` testbench category:
   64 cases, 367 checks.
+- `--show` on every plotting command (or `PMMD_SHOW=1`; `--no-show` overrides): after
+  the run the plots open in interactive matplotlib windows (QtAgg, TkAgg, GTK or macOS,
+  `PMMD_BACKEND` to force one). Without a display or GUI toolkit it opens the saved PNGs
+  in the system image viewer (Windows Photos from Windows and WSL, `open`, `xdg-open`)
+  and says why. The choice is logged (`display` event). New module `pmmd.plotting.show`
+  and `tests/test_show.py` (6 tests, no real windows).
 
 ## [mosfet-v0.3.0] - 2026-12-10
 Branch `mosfet`: mobility models, temperature, gate work function, faster and more robust solver.
