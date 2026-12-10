@@ -4,6 +4,43 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
+## [mosfet-v0.2.0] - 2026-12-10
+Branch `mosfet`.
+
+### Added
+- `pmmd-sim` command-line tool for the 2D drift-diffusion simulator:
+  `idvg` (transfer), `idvd` (output), `extract` (figures of merit), `sweep`
+  (figures of merit versus L, t_ox, x_j, N_a, mu0 or v_sat) and `maps` (2D potential
+  and electron density, surface potential and barrier). Each command prints a table
+  and writes CSV, PNG and `run.log` to `sim-results/<command>_<time>/` (ignored by git).
+  Lengths accept units (`100nm`, `0.1um`); voltages accept lists or `start:stop:step`.
+- `pmmd.extract`: parameter extraction for any I-V data: constant-current and
+  max-g_m threshold voltage, subthreshold swing, DIBL, I_on, I_off, g_m, g_ds, r_o,
+  intrinsic gain, and `figures_of_merit` for all of them at once.
+- Regression testbench `tb/` for `pmmd-sim`: 51 cases and 290 checks in five
+  categories (cli, device, physics, numerics, consistency); golden figures of merit
+  for a device matrix (L = 400-40 nm, t_ox, N_a, x_j, mu0); physical invariants and
+  trends, including cross-case comparisons; SS >= 59.5 mV/dec on every extraction.
+  Runner with tag/case selection, parallel jobs, `tb.log`, JUnit XML and a Markdown
+  report in `tb-results/` (ignored by git). `make tb`, `make tb-regression`.
+- CI workflow `testbench`: smoke cases on every push to `mosfet` and on pull
+  requests; all cases weekly, on `mosfet-v*` tags and on demand.
+- Unit tests for the CLI and for extraction on synthetic curves with known answers.
+
+### Fixed
+- Subthreshold swing extraction used the steepest local slope and could be thrown off
+  by kinks; it is now a least-squares fit over a window clear of the numerical noise
+  floor (between I_crit/1000 and I_crit/10 for figures of merit) and ignores
+  non-positive currents. Found by the testbench, which reported a non-physical
+  48 mV/dec for t_ox = 3 nm (correct value 77 mV/dec).
+- `pmmd-sim` rejected voltage values starting with `-` (for example
+  `--vgs -0.2:1.2:0.05`); they are now accepted. Found by the testbench.
+
+### Changed
+- `MOS2D` / `DD2D`: no change in results; the CLI selects the channel grid
+  (`--grid fast|normal|fine` = 2, 1, 0.5 nm). The regression shows the fast and
+  normal grids agree to 0.01 % in SS and I_on.
+
 ## [mosfet-v0.1.0] - 2026-12-02
 Branch `mosfet`: extended MOSFET physics and modeling, developed separately from the
 course repository on `main`.
