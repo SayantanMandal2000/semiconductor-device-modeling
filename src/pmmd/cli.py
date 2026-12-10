@@ -55,6 +55,13 @@ def voltages(text: str) -> np.ndarray:
         raise argparse.ArgumentTypeError(f"not a voltage list: {text!r}") from exc
 
 
+def positive(text: str) -> float:
+    v = float(text)
+    if v <= 0:
+        raise argparse.ArgumentTypeError(f"must be positive, got {text}")
+    return v
+
+
 def vsat_arg(text: str):
     return None if str(text).lower() in ("none", "off", "0") else float(text)
 
@@ -66,6 +73,9 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--Na", type=float, default=1e18, help="body doping, cm^-3 (default 1e18)")
     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
     g.add_argument("--Nsd", type=float, default=1e20, help="source/drain doping, cm^-3 (default 1e20)")
+    g.add_argument("--phi-m", type=float, default=None,
+                   help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
+    g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
     m = p.add_argument_group("model")
     m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
     m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
@@ -79,19 +89,24 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     o = p.add_argument_group("output")
     o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/<cmd>_<time>)")
     o.add_argument("--no-plot", action="store_true", help="skip the PNG plot")
+    o.add_argument("--log-dir", default=None,
+                   help="folder for run logs (default: $PMMD_LOG_DIR or ./logs; not tracked by git)")
+    o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO",
+                   help="INFO: one line per bias point; DEBUG: also every Gummel iteration (default INFO)")
 
 
 def make_device(a, **override):
     from .solvers import DD2D
     kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid],
-              mobility=a.mobility, ecrit=a.ecrit)
+              mobility=a.mobility, ecrit=a.ecrit, T=a.T, phi_m=a.phi_m)
     kw.update(override)
     return DD2D(**kw)
 
 
 def describe(a) -> str:
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
-    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm, "
+    extra = (f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
+    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm{extra}, "
             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
 
@@ -103,17 +118,19 @@ def out_dir(a, cmd: str) -> pathlib.Path:
     return d
 
 
+RUN = {}
+ARGV: list[str] = []
+
+
 def start_log(d: pathlib.Path, cmd: str, a) -> None:
-    root = logging.getLogger("pmmd")
-    root.setLevel(logging.INFO)
-    for h in list(root.handlers):
-        root.removeHandler(h)
-    fh = logging.FileHandler(d / "run.log", encoding="utf-8")
-    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S"))
-    root.addHandler(fh)
-    LOG.info("pmmd-sim %s  (pmmd %s)", cmd, __version__)
-    LOG.info("command: %s", " ".join(sys.argv))
-    LOG.info("device: %s", describe(a))
+    """Start the run log: logs/pmmd-sim/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
+    from . import logs
+    details = {"device": describe(a), "output": str(d)}
+    path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd-sim",
+                       command="pmmd-sim " + " ".join(ARGV), details=details)
+    logs.add_file(d / "run.log")
+    logs.set_output(d)
+    RUN.update(log=path, out=d)
 
 
 def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
@@ -137,13 +154,10 @@ def say(text: str = "") -> None:
 
 
 def solve_point(d, vg, vd):
-    d.solve_dd(vg, vd)
-    i = d.drain_current() * UA_PER_UM
-    LOG.info("V_GS = %+.3f V  V_DS = %.3f V  I_D = %.5g uA/um  Gummel %d  converged %s",
-             vg, vd, i, d.history[-1], d.converged)
+    d.solve_dd(vg, vd)                       # the solver logs the bias_point event
     if not d.converged:
-        LOG.warning("not converged at V_GS = %.3f V, V_DS = %.3f V; use smaller voltage steps", vg, vd)
-    return i
+        say(f"  warning: not converged at V_GS = {vg:.3f} V, V_DS = {vd:.3f} V; use smaller voltage steps")
+    return d.drain_current() * UA_PER_UM
 
 
 def transfer(a, vgs, vds):
@@ -226,8 +240,8 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     out = output(a, vds, a.von) if a.output else None
     res = fom(vgs, lin, sat, a.vds_lin, a.vds_sat, a.icrit, a.von,
               vds=vds if out is not None else None, id_out=out)
-    for k, v in res.items():
-        LOG.info("RESULT %-15s %.6g", k, v)
+    from .logs import event
+    event(LOG, logging.INFO, "figures_of_merit", **{k: float(f"{v:.6g}") for k, v in res.items()})
     return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out)
 
 
@@ -277,7 +291,7 @@ def cmd_extract(a) -> int:
 
 
 SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg,
-             "ecrit": float}
+             "ecrit": float, "T": positive, "phi_m": float}
 
 
 def cmd_sweep(a) -> int:
@@ -432,13 +446,31 @@ def _join_negative_values(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import logs
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(_join_negative_values(argv))
+    RUN.clear()
+    ARGV[:] = argv
+    status, rc = "ok", 0
     try:
-        return args.func(args)
+        rc = args.func(args)
     except ValueError as exc:
         print(f"pmmd-sim: error: {exc}", file=sys.stderr)
-        return 2
+        logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
+        status, rc = f"error: {exc}", 2
+    except BrokenPipeError:              # output piped into e.g. `head`, which closed early
+        import os
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except BaseException as exc:
+        LOG.exception("crash")
+        status, rc = f"crash: {type(exc).__name__}", 1
+        raise
+    finally:
+        if RUN:
+            logs.finish(status, rc)
+            if rc == 0:
+                say(f"log:     {RUN['log']}")
+    return rc
 
 
 if __name__ == "__main__":

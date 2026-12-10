@@ -13,10 +13,23 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.special import erfc
 
-from ..constants import EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
+from ..constants import CHI_SI, EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
 
-VT = KB_EV * 300.0
+VT = KB_EV * 300.0          # 300 K values, kept for backward compatibility
 NI = NI_SI_300
+
+
+def silicon_at(T: float):
+    """(V_T, n_i, E_g) of silicon at temperature T (K).
+
+    At 300 K this returns exactly (kT/q, 1e10 cm^-3, 1.12 eV), the values used throughout
+    the package; at other temperatures n_i(T) follows pmmd.materials.ni_si and E_g changes
+    by the Varshni shift E_g(T) - E_g(300).
+    """
+    if T == 300.0:
+        return VT, NI, EG_SI_300
+    from ..materials import eg_si, ni_si
+    return KB_EV * T, float(ni_si(T)), EG_SI_300 + float(eg_si(T) - eg_si(300.0))
 
 
 def _grid(segs):
@@ -30,11 +43,20 @@ def _grid(segs):
 class MOS2D:
     """Planar n-MOSFET: gate length L, oxide tox (relative permittivity kdiel), body Na,
     Gaussian-edged n+ source/drain of depth xj and doping Nsd. Potentials are referenced
-    to the intrinsic level with the source quasi-Fermi level at 0; a midgap gate is assumed."""
+    to the intrinsic level with the source quasi-Fermi level at 0.
+
+    T      lattice temperature (K); sets V_T, n_i and E_g (default 300)
+    phi_m  gate work function (eV); default None = n+ polysilicon (phi_m = chi_Si = 4.05 eV).
+           The gate boundary potential is V_G - (phi_m - chi - E_g/2), so a larger phi_m
+           shifts V_t up one-for-one (metal-gate V_t tuning).
+    """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
-                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None):
+                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None):
         s = self
+        s.T = float(T)
+        s.vt, s.ni, s.eg = silicon_at(s.T)
+        s.phi_m = CHI_SI if phi_m is None else float(phi_m)
         s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
         s.xs, s.xd = lsd, lsd + L
         if hc is None:
@@ -74,16 +96,15 @@ class MOS2D:
         vf[:, j0] = (y[j0 + 1] - y[j0]) / 2 / wy[j0]
         s.vol = wx[:, None] * wy[None, :] * vf
 
-    @staticmethod
-    def _eq(net, phi):
-        return phi + VT * np.arcsinh(net / (2 * NI))
+    def _eq(self, net, phi):
+        return phi + self.vt * np.arcsinh(net / (2 * self.ni))
 
     def _solve(self, VG, VDS, phin, psi0, tol=1e-9, maxit=80):
         s = self
         nx, ny = s.nx, s.ny
         dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
         gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
-        dmask[gate, 0] = True; dval[gate, 0] = VG + EG_SI_300 / 2
+        dmask[gate, 0] = True; dval[gate, 0] = VG - (s.phi_m - CHI_SI - s.eg / 2)
         jsi = np.where(s.Y[0] > -1e-12)[0]
         dmask[0, jsi] = True; dval[0, jsi] = s._eq(s.net[0, jsi], 0.0)
         dmask[-1, jsi] = True; dval[-1, jsi] = s._eq(s.net[-1, jsi], VDS)
@@ -100,9 +121,9 @@ class MOS2D:
         free = ~dmask.ravel()
         it = 0
         for it in range(maxit):  # noqa: B007
-            n = NI * np.exp((psi - phin) / VT); p = NI * np.exp(-psi / VT)
+            n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp(-psi / s.vt)
             F = s.A @ psi.ravel() + (Q * (p - n + s.net) * s.vol).ravel()
-            Jm = (s.A + sp.diags((-Q * (n + p) / VT * s.vol).ravel())).tocsr()[free][:, free]
+            Jm = (s.A + sp.diags((-Q * (n + p) / s.vt * s.vol).ravel())).tocsr()[free][:, free]
             d = spla.spsolve(Jm.tocsc(), -F[free])
             dm = np.max(np.abs(d))
             if dm > 0.3:
@@ -136,5 +157,5 @@ class MOS2D:
         m = (s.x >= s.xs) & (s.x <= s.xd)
         k = np.argmin(s.psi[m, s.j0]); ik = np.where(m)[0][k]
         jsi = s.Y[ik] >= -1e-12
-        ns = np.trapezoid(NI * np.exp((s.psi[ik, jsi] - s.phin[ik, jsi]) / VT), s.y[jsi])
+        ns = np.trapezoid(s.ni * np.exp((s.psi[ik, jsi] - s.phin[ik, jsi]) / s.vt), s.y[jsi])
         return s.x[ik], s.psi[ik, s.j0], ns

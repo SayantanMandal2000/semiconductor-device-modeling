@@ -4,6 +4,73 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
+## [mosfet-v0.3.0] - 2026-12-10
+Branch `mosfet`: mobility models, temperature, gate work function, faster and more robust solver.
+
+### Added
+- Mobility models in the drift-diffusion simulator, `DD2D(mobility=...)` and
+  `pmmd-sim --mobility`:
+  - `constant`: mu0 (default; unchanged results)
+  - `doping`: Caughey-Thomas mu(N_D + N_A) on every edge, giving realistic
+    source/drain series resistance
+  - `field`: surface-scattering degradation by the vertical gate field,
+    mu = mu_low / [1 + (E_perp / E_c)^nu], E_c = 1.5 MV/cm, nu = 1.5
+  - `full`: Caughey-Thomas and vertical-field degradation together
+  Velocity saturation (`vsat`) still applies on top of every model.
+- `DD2D.perpendicular_field()`: |E_y| on the silicon nodes.
+- Temperature: `MOS2D` / `DD2D(T=...)`, `pmmd-sim --T`. V_T, n_i(T) (Varshni band gap),
+  E_g(T); low-field mobility ~ (T/300)^-1.5; v_sat(T) = 2.4e7 / (1 + 0.8 e^(T/600))
+  normalised to the 300 K value. Nothing changes at 300 K.
+- Gate work function: `phi_m=` / `pmmd-sim --phi-m` (default n+ poly, 4.05 eV); the
+  threshold voltage shifts one-for-one with phi_m (metal-gate V_t tuning).
+- Bias extrapolation: each sweep point starts from a linear extrapolation of the last
+  two solutions (14 % fewer Gummel iterations, identical results); `extrapolate=False`
+  turns it off.
+- Adaptive bias stepping: a point that does not converge is reached through
+  recursively halved bias steps (`max_split`, default 4); the number of splits is
+  logged.
+- Run logs in a dedicated folder `logs/` (ignored by git), in the style of production
+  tools. Every run gets an 8-character run ID and writes
+  `logs/pmmd-sim/<command>_<time>_<run id>.log` with three parts: a header (ISO 8601
+  start time with UTC offset, exact command, working directory, user and host,
+  platform, Python and package versions, git branch / commit / uncommitted changes),
+  structured `key=value` events (`device`, one `bias_point` per bias with I_D, Gummel
+  iterations, convergence, splits and time; WARNING for split points, ERROR for failed
+  ones; `gummel_iter` with `--log-level DEBUG`), and a summary (status, exit code, wall
+  time, bias points converged/failed, splits, Gummel total/mean/max, solver time,
+  warnings, errors, peak memory, artifacts). A JSON-lines twin (`.jsonl`) holds the same
+  events for scripts. `history.log` (aligned table, rotated at 5 MB) and
+  `history.jsonl` get one record per run, failed runs included; each results folder
+  gets a `run.json` manifest. Only the newest 200 run logs are kept. `--log-dir` or
+  `PMMD_LOG_DIR` move the folder; `pmmd.logs.enable("name")` / `pmmd.logs.finish()`
+  give the same logs from Python or notebooks.
+- CLI: `--mobility`, `--ecrit`, `--T`, `--phi-m`; `ecrit`, `T` and `phi_m` can be swept;
+  `run.log` records the bias-step splits; no traceback when the output is piped into
+  a command that closes early (e.g. `head`).
+- `tests/test_mobility.py`: model limits, Caughey-Thomas values on channel and
+  source/drain edges, ordering of the models, transconductance roll-off and
+  universal mobility, with two plots.
+- `tests/test_solver_features.py`: temperature, work function, extrapolation and
+  adaptive stepping, with a temperature plot.
+- Testbench: new `mobility` (5) and `solver` (4) categories and log checks (`file_contains` check kind); 61 cases and
+  342 checks.
+
+### Validation
+- Universal mobility: mu_eff versus E_eff for N_a = 5e17, 1e18 and 2e18 cm^-3
+  collapses onto one curve within 3.2 % (mu_eff = 191 cm^2/Vs at 1.1 MV/cm).
+- With the full model g_m peaks just above threshold and falls to 45 % of its
+  maximum at V_GS = 1.6 V; at L = 100 nm I_on drops to 78 % and g_m,max to 77 %
+  of the constant-mobility values.
+- SS and DIBL are unchanged by the mobility model (within 1.6 % and 1.8 mV/V).
+- A +0.2 eV gate work function shifts V_t by +0.200 V with SS unchanged (0.004 %).
+- Temperature (L = 400 nm): SS = 59, 72, 86, 101 mV/dec at 250, 300, 350, 400 K
+  (about proportional to T, plus the rise of m with T); dV_t/dT = -0.96 mV/K.
+- All earlier golden values are unchanged.
+
+### Fixed
+- Plots no longer print "findfont: Font family 'TeX Gyre Termes' not found"
+  when that font is not installed; the IEEE style keeps only installed fonts.
+
 ## [mosfet-v0.2.0] - 2026-12-10
 Branch `mosfet`.
 

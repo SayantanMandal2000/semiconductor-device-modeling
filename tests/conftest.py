@@ -49,6 +49,7 @@ def pytest_configure(config):
     for sub in ("logs", "junit", "plots"):
         (OUT / sub).mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    os.environ.setdefault("PMMD_LOG_DIR", str(OUT / "pmmd-logs"))   # CLI runs inside tests log here
     if not config.option.log_file:
         config.option.log_file = str(OUT / "logs" / f"pytest_{stamp}.log")
     if not getattr(config.option, "xmlpath", None):

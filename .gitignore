@@ -42,3 +42,6 @@ sim-results/
 
 # pmmd-sim testbench outputs
 tb-results/
+
+# run logs (pmmd-sim and pmmd.logs.enable)
+logs/

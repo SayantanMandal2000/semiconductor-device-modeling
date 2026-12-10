@@ -2,7 +2,7 @@
 #
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
-# Category tags:        cli | device | physics | numerics | consistency | mobility
+# Category tags:        cli | device | physics | numerics | consistency | mobility | solver
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -140,6 +140,16 @@ cases:
       row: 0
       expected: 0.002439
       rel: 0.05
+  - files:
+    - logs/pmmd-sim/history.log
+    - logs/pmmd-sim/history.jsonl
+    - run.json
+  - file_not_contains:
+      file: logs/pmmd-sim/history.log
+      text: 'error:'
+  - file_contains:
+      file: run.log
+      text: 'SUMMARY     status=ok'
 - id: idvd_L100_vg1
   tags:
   - smoke
@@ -2098,3 +2108,175 @@ cases:
       op: ratio
       expected: 1.0
       rel: 0.03
+- id: sol_cli_temperature_workfunction
+  tags:
+  - smoke
+  - solver
+  - cli
+  description: --T and --phi-m are accepted and reported
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.0:0.5
+  - --vds
+  - '0.05'
+  - --T
+  - '350'
+  - --phi-m
+  - '4.25'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - stdout_contains: T = 350 K
+  - stdout_contains: phi_m = 4.25 eV
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      direction: increasing
+  - file_not_contains:
+      file: run.log
+      text: not converged
+- id: err_negative_temperature
+  tags:
+  - smoke
+  - solver
+  - cli
+  description: a non-positive temperature is rejected
+  args:
+  - idvg
+  - --T
+  - '0'
+  checks:
+  - exit_code: 2
+  - stderr_contains: must be positive
+- id: sol_workfunction_shift
+  tags:
+  - regression
+  - solver
+  - physics
+  description: +0.2 eV gate work function shifts V_t by +0.2 V, SS unchanged
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --phi-m
+  - '4.25'
+  - --vg-min
+  - '-0.1'
+  checks:
+  - exit_code: 0
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - compare:
+      a:
+        fom: vt_lin
+      b:
+        case: dev_L100
+        fom: vt_lin
+      op: diff
+      expected: 0.2
+      abs: 0.006
+  - compare:
+      a:
+        fom: vt_sat
+      b:
+        case: dev_L100
+        fom: vt_sat
+      op: diff
+      expected: 0.2
+      abs: 0.006
+  - compare:
+      a:
+        fom: ss_lin
+      b:
+        case: dev_L100
+        fom: ss_lin
+      op: ratio
+      expected: 1.0
+      rel: 0.02
+  - compare:
+      a:
+        fom: dibl
+      b:
+        case: dev_L100
+        fom: dibl
+      op: diff
+      expected: 0.0
+      abs: 2.0
+- id: sol_sweep_temperature
+  tags:
+  - regression
+  - solver
+  - physics
+  description: SS rises about in proportion to T; V_t falls; I_off rises
+  args:
+  - sweep
+  - --param
+  - T
+  - --values
+  - 300,350,400
+  - --L
+  - 200nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_rows:
+      file: sweep.csv
+      rows: 3
+  - csv_trend:
+      file: sweep.csv
+      x: T
+      y: SS (mV/dec)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: T
+      y: V_t,lin (V)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: T
+      y: I_off (uA/um)
+      direction: increasing
+  - compare:
+      a:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: -1
+      b:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: 0
+      op: ratio
+      min: 1.28
+      max: 1.48
+- id: cli_log_debug_level
+  tags:
+  - smoke
+  - cli
+  description: --log-level DEBUG logs every Gummel iteration to the dedicated log folder
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - '0.05'
+  - --no-plot
+  - --log-dir
+  - mylogs
+  - --log-level
+  - DEBUG
+  checks:
+  - exit_code: 0
+  - files:
+    - mylogs/pmmd-sim/history.log
+    - mylogs/pmmd-sim/history.jsonl
+  - stdout_contains: mylogs/pmmd-sim/idvg_

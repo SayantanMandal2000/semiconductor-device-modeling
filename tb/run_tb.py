@@ -97,6 +97,10 @@ def run_check(check: dict, res: dict, d: pathlib.Path):
     if kind == "file_not_contains":
         text = (d / spec["file"]).read_text(encoding="utf-8")
         return spec["text"] not in text, f"{spec['file']} free of {spec['text']!r}"
+    if kind == "file_contains":
+        f = d / spec["file"]
+        text = f.read_text(encoding="utf-8") if f.is_file() else ""
+        return spec["text"] in text, f"{spec['file']} contains {spec['text']!r}"
     if kind == "files_absent":
         present = [f for f in spec if (d / f).exists()]
         return not present, "absent as expected" if not present else f"unexpected {present}"

@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (56 cases, 317 checks)
+## Cases (61 cases, 342 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -30,10 +30,11 @@ python tb/run_tb.py --list                # list the cases
 | `physics` | 15 | invariants and trends: current ∝ mu0 at low field; no v_sat effect at low field; I_D(V_DS = 0) = 0; output family monotonic and ordered; exponential subthreshold; equilibrium symmetry and drain-side potential; sweeps of L, t_ox, N_a, v_sat, mu0 with the expected trends; long-channel SS = m V_T ln10; cross-device comparisons (DIBL vs L, t_ox, N_a, x_j; V_t shift = SS·log10 2 for half the mobility) |
 | `numerics` | 7 | grid convergence (normal vs fast grid); independence of the bias path; bit-identical repeated runs; every bias point converges |
 | `consistency` | 3 | idvg = extract I_on; idvd = idvg at the same bias; sweep row = extract |
+| `solver` | 4 | `--T` and `--phi-m` accepted and reported; bad temperature rejected; +0.2 eV work function shifts V_t by +0.2 V with SS and DIBL unchanged; SS rises about in proportion to T, V_t falls, I_off rises |
 | `mobility` | 5 | `--mobility full` and `doping` against golden values; I_on and g_m lower than with constant mobility; SS and DIBL unchanged by mobility; I_on rises with E_c; unknown model rejected |
 
-Run tags: `smoke` (17 cases, ~25 s) on every push, `regression` (39 cases, ~18 min on 2 cores,
-~9 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
+Run tags: `smoke` (21 cases, ~30 s) on every push, `regression` (40 cases, ~20 min on 2 cores,
+~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit
 **SS ≥ 59.5 mV/dec** (room-temperature thermionic limit).
@@ -51,6 +52,9 @@ tb-results/<tag>_<time>/
 ├── report.md         summary table (and failure details)
 └── <case>/           that case's CSV, PNG, run.log, stdout.txt, stderr.txt
 ```
+
+Each case's `pmmd-sim` run also writes its own `logs/pmmd-sim/` folder (run log and
+`history.log`) inside the case folder.
 
 ## Adding a case
 
