@@ -178,6 +178,7 @@ class _Stats(logging.Handler):
         super().__init__(logging.DEBUG)
         self.points = self.failed = self.splits = self.iters = self.iter_max = 0
         self.solve_time = 0.0
+        self.cont_err = 0.0
         self.warnings = self.errors = 0
 
     def emit(self, record):
@@ -193,6 +194,7 @@ class _Stats(logging.Handler):
             self.iters += f.get("gummel", 0)
             self.iter_max = max(self.iter_max, f.get("gummel", 0))
             self.solve_time += f.get("time_s", 0.0)
+            self.cont_err = max(self.cont_err, f.get("cont_err", 0.0))
 
 
 # ------------------------------------------------------------------ run lifecycle
@@ -298,7 +300,8 @@ def finish(status: str = "ok", exit_code: int = 0, quiet: bool = False) -> dict 
     summary = dict(status=status, exit_code=exit_code, wall_s=round(wall, 3), bias_points=st.points,
                    converged=st.points - st.failed, failed=st.failed, splits=st.splits, gummel_total=st.iters,
                    gummel_mean=round(mean, 2), gummel_max=st.iter_max, solve_time_s=round(st.solve_time, 3),
-                   warnings=st.warnings, errors=st.errors, peak_rss_mb=round(mem, 1) if mem else None,
+                   cont_err_max=float(f"{st.cont_err:.3g}"), warnings=st.warnings, errors=st.errors,
+                   peak_rss_mb=round(mem, 1) if mem else None,
                    output=out, artifacts=arts)
     if not quiet:
         log = logging.getLogger("pmmd.run")
@@ -307,7 +310,7 @@ def finish(status: str = "ok", exit_code: int = 0, quiet: bool = False) -> dict 
                  f"SUMMARY     status={status}  exit_code={exit_code}  wall={wall:.1f}s",
                  f"solver      bias_points={st.points}  converged={st.points - st.failed}  failed={st.failed}  "
                  f"splits={st.splits}  gummel_total={st.iters}  gummel_mean={mean:.1f}  gummel_max={st.iter_max}  "
-                 f"solve_time={st.solve_time:.1f}s",
+                 f"solve_time={st.solve_time:.1f}s  cont_err_max={st.cont_err:.2g}",
                  f"messages    warnings={summary['warnings']}  errors={summary['errors']}",
                  f"memory      peak_rss={mem:.0f} MB" if mem else "memory      n/a",
                  f"output      {out or '-'}",

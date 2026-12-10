@@ -2,14 +2,15 @@
 #
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
-# Category tags:        cli | device | physics | numerics | consistency | mobility | solver
+# Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
+#                       smallsignal
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
 #   exit_code: N                                     process exit status
 #   stdout_contains / stderr_contains: "text"
 #   files: [name, ...]                               files that must exist in the case folder
-#   files_absent: [name, ...] / file_not_contains: {file, text}
+#   files_absent: [name, ...] / file_contains, file_not_contains: {file, text}
 #   csv_rows: {file, rows}                           number of data rows
 #   csv_monotonic: {file, column, direction}         increasing | decreasing
 #   csv_value: {file, column, row, expected, rel|abs}   row: index (negative from the end)
@@ -50,6 +51,7 @@ cases:
   - stdout_contains: extract
   - stdout_contains: sweep
   - stdout_contains: maps
+  - stdout_contains: profile
 - id: err_bad_length_unit
   tags:
   - smoke
@@ -176,6 +178,10 @@ cases:
       file: idvd.csv
       column: ID_uA_per_um_VGS_1V
       direction: increasing
+  - csv_monotonic:
+      file: gds.csv
+      column: gds_uS_per_um_VGS_1V
+      direction: decreasing
   - csv_value:
       file: idvd.csv
       column: ID_uA_per_um_VGS_1V
@@ -465,6 +471,20 @@ cases:
       quantity: ss_lin
       expected: 72.2
       rel: 0.03
+  - files:
+    - small_signal.csv
+  - fom:
+      quantity: gm_id_max
+      expected: 32.2
+      rel: 0.03
+  - fom:
+      quantity: cgg_on
+      expected: 1.69
+      rel: 0.03
+  - fom:
+      quantity: ft_on
+      expected: 124.4
+      rel: 0.05
   - fom:
       quantity: dibl
       expected: 23.82
@@ -2280,3 +2300,137 @@ cases:
     - mylogs/pmmd-sim/history.log
     - mylogs/pmmd-sim/history.jsonl
   - stdout_contains: mylogs/pmmd-sim/idvg_
+- id: ss_cli_small_signal
+  tags:
+  - smoke
+  - cli
+  - smallsignal
+  description: idvg writes g_m, g_m/I_D, gate charge, C_gg and f_T per V_DS
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0.6:1.0:0.2
+  - --vds
+  - '0.05'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - files:
+    - small_signal_VDS_0.05V.csv
+  - csv_monotonic:
+      file: small_signal_VDS_0.05V.csv
+      column: QG_fC_per_um
+      direction: increasing
+  - csv_range:
+      file: small_signal_VDS_0.05V.csv
+      column: Cgg_fF_per_um
+      min: 1.6
+      max: 2.0
+  - file_contains:
+      file: run.log
+      text: cont_err_max=
+- id: ss_profile_L100
+  tags:
+  - regression
+  - physics
+  - smallsignal
+  description: 'channel profile, L = 100 nm, V_GS = 1 V: field peak at the drain, velocity saturation, injection velocity'
+  args:
+  - profile
+  - --L
+  - 100nm
+  checks:
+  - exit_code: 0
+  - files:
+    - profile.csv
+    - profile_summary.csv
+    - profile.png
+    - run.json
+  - csv_rows:
+      file: profile_summary.csv
+      rows: 3
+  - csv_trend:
+      file: profile_summary.csv
+      x: VDS_V
+      y: Ex_peak_V_per_cm
+      direction: increasing
+  - csv_trend:
+      file: profile_summary.csv
+      x: VDS_V
+      y: v_inj_cm_per_s
+      direction: increasing
+  - csv_trend:
+      file: profile_summary.csv
+      x: VDS_V
+      y: QG_fC_per_um
+      direction: decreasing
+  - csv_value:
+      file: profile_summary.csv
+      column: x_peak_nm
+      row: -1
+      expected: 140
+      abs: 8
+  - csv_value:
+      file: profile_summary.csv
+      column: v_max_cm_per_s
+      row: -1
+      expected: 10000000.0
+      rel: 0.1
+  - csv_value:
+      file: profile_summary.csv
+      column: v_inj_cm_per_s
+      row: -1
+      expected: 3345000.0
+      rel: 0.05
+  - compare:
+      a:
+        file: profile_summary.csv
+        column: ID_uA_per_um
+        row: -1
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      expected: 1.0
+      rel: 0.001
+- id: ss_profile_barrier_dibl
+  tags:
+  - regression
+  - physics
+  - smallsignal
+  description: 'channel profile in subthreshold (V_GS = 0): the drain lowers the source barrier (DIBL)'
+  args:
+  - profile
+  - --L
+  - 100nm
+  - --vgs
+  - '0'
+  - --vds
+  - 0.05,1.0
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: profile_summary.csv
+      x: VDS_V
+      y: Ec_top_eV
+      direction: decreasing
+  - compare:
+      a:
+        file: profile_summary.csv
+        column: Ec_top_eV
+        row: 0
+      b:
+        file: profile_summary.csv
+        column: Ec_top_eV
+        row: -1
+      op: diff
+      min: 0.005
+      max: 0.05
+  - csv_range:
+      file: profile_summary.csv
+      column: Ec_top_eV
+      min: 0.2
+      max: 0.3

@@ -90,6 +90,7 @@ class DD2D(MOS2D):
     """
 
     MOBILITY_MODELS = ("constant", "doping", "field", "full")
+    CONT_ERR_WARN = 0.01      # bias points with a larger current-continuity error are logged as WARNING
 
     def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float = 2.0,
                  mobility: str = "constant", ecrit: float = 1.5e6, nu: float = 1.5,
@@ -290,9 +291,12 @@ class DD2D(MOS2D):
         if s._depth == 0:                     # one event per requested bias point
             nsplit = s.splits - splits0
             i_d = s.drain_current()
-            level = logging.INFO if ok and nsplit == 0 else (logging.WARNING if ok else logging.ERROR)
+            cerr = s.continuity_error()
+            level = (logging.ERROR if not ok else
+                     logging.WARNING if nsplit or cerr > s.CONT_ERR_WARN else logging.INFO)
             event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), id_A_cm=float(f"{i_d:.6g}"),
-                  id_uA_um=float(f"{i_d * 1e2:.6g}"), gummel=its, converged=bool(ok), splits=nsplit,
+                  id_uA_um=float(f"{i_d * 1e2:.6g}"), qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
+                  converged=bool(ok), splits=nsplit, cont_err=float(f"{cerr:.3g}"),
                   time_s=round(time.perf_counter() - t0, 3))
         return psi
 
@@ -303,6 +307,75 @@ class DD2D(MOS2D):
         Jab = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)
         e = s._src_edges if at == "source" else s._drn_edges
         return float(-np.sum(Jab[e] * s._ew[e]))
+
+    def continuity_error(self) -> float:
+        """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).
+
+        With no recombination the source and drain currents must be equal; the mismatch measures
+        how well the discrete continuity equation is satisfied (a numerical-accuracy indicator).
+        It is ~1e-10 in strong inversion and grows in deep subthreshold, where the current reaches
+        the numerical floor of the Gummel iteration (on the default device above 1 % for
+        I_D below ~1e-7 uA/um); points above ``CONT_ERR_WARN`` are logged as warnings.
+        """
+        i_s, i_d = self.drain_current("source"), self.drain_current("drain")
+        scale = max(abs(i_s), abs(i_d))
+        return abs(i_s - i_d) / scale if scale > 0 else 0.0
+
+    def gate_charge(self) -> float:
+        """Charge on the gate electrode Q_G (C per cm of width), from Gauss's law.
+
+        The finite-volume operator gives the displacement flux leaving each gate node through
+        the oxide, so Q_G = -sum (A psi) over the gate boundary nodes (no charge in the oxide).
+        Includes the overlap regions over source and drain (overlap capacitance).
+        """
+        s = self
+        gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
+        flux = (s.A @ s.psi.ravel()).reshape(s.nx, s.ny)
+        return float(-np.sum(flux[gate, 0]))
+
+    def channel_profile(self) -> dict:
+        """Quantities along the channel (x) at the present bias, as arrays over the x grid:
+
+        x_nm        position (nm); source/drain junctions at xs, xd
+        psi_s       surface potential (V)
+        Ec_eV       conduction-band edge at the surface relative to the source Fermi level
+                    (eV), E_c = E_g/2 - psi_s (intrinsic level at midgap)
+        phin_s      electron quasi-Fermi potential at the surface (V)
+        Ex          lateral electric field at the surface, -d psi_s / dx (V/cm)
+        N           electron sheet density through the silicon depth (cm^-2)
+        v           average electron velocity I_D / (q N) (cm/s)
+        mu_s        electron mobility along the surface (cm^2/V s), including field effects
+        yc_nm       depth of the electron centroid below the interface (nm)
+
+        and scalars: qg (gate charge, fC/um), id_A_cm, x_top_nm (barrier top = maximum of E_c in the channel), Ec_top_eV
+        (barrier height), N_top, v_inj (velocity at the barrier top, the injection velocity),
+        Ex_peak and x_peak_nm (largest |E_x| in the channel), v_max (largest v in the channel).
+        """
+        s = self
+        j0 = s.j0
+        x = s.x
+        psi_s, phin_s = s.psi[:, j0], s.phin[:, j0]
+        n = s.n[:, j0:]
+        y = s.y[j0:]
+        N = np.trapezoid(n, y, axis=1)
+        yc = np.trapezoid(n * y[None, :], y, axis=1) / np.maximum(N, 1e-300)
+        i_d = s.drain_current()
+        v = i_d / (Q * np.maximum(N, 1e-300))
+        Ex = -np.gradient(psi_s, x)
+        # surface mobility: x-edges of the interface row, interpolated to the nodes
+        ny_si = s.ny - j0
+        mu_edge = s._mu[: s._n_xedges].reshape(s.nx - 1, ny_si)[:, 0]
+        xm = 0.5 * (x[:-1] + x[1:])
+        mu_s = np.interp(x, xm, mu_edge)
+        Ec = s.eg / 2 - psi_s
+        ch = (x >= s.xs) & (x <= s.xd)
+        k_top = np.where(ch)[0][np.argmax(Ec[ch])]
+        k_pk = np.where(ch)[0][np.argmax(np.abs(Ex[ch]))]
+        return dict(qg=s.gate_charge() * 1e11, x_nm=x * 1e7, psi_s=psi_s, Ec_eV=Ec, phin_s=phin_s, Ex=Ex,
+                    N=N, v=v, mu_s=mu_s, yc_nm=yc * 1e7, id_A_cm=i_d,
+                    x_top_nm=x[k_top] * 1e7, Ec_top_eV=float(Ec[k_top]),
+                    N_top=float(N[k_top]), v_inj=float(v[k_top]), Ex_peak=float(abs(Ex[k_pk])),
+                    x_peak_nm=x[k_pk] * 1e7, v_max=float(v[ch].max()))
 
     def inversion_charge(self, x: float) -> float:
         """Electron sheet density (cm^-2) at lateral position x, integrated through the silicon."""

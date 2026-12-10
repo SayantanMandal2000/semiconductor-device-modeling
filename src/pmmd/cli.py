@@ -160,14 +160,29 @@ def solve_point(d, vg, vd):
     return d.drain_current() * UA_PER_UM
 
 
-def transfer(a, vgs, vds):
-    d = make_device(a)
-    return np.array([solve_point(d, v, vds) for v in vgs])
+FC_PER_UM = 1e11            # C/cm (charge per cm of width) -> fC/um
 
 
-def output(a, vds, vg):
+def transfer(a, vgs, vds, qg: list | None = None):
+    """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` if given."""
     d = make_device(a)
-    return np.array([solve_point(d, vg, v) for v in vds])
+    out = []
+    for v in vgs:
+        out.append(solve_point(d, v, vds))
+        if qg is not None:
+            qg.append(d.gate_charge() * FC_PER_UM)
+    return np.array(out)
+
+
+def output(a, vds, vg, qg: list | None = None):
+    """I_D (uA/um) along V_DS; appends the gate charge (fC/um) at each point to ``qg`` if given."""
+    d = make_device(a)
+    out = []
+    for v in vds:
+        out.append(solve_point(d, vg, v))
+        if qg is not None:
+            qg.append(d.gate_charge() * FC_PER_UM)
+    return np.array(out)
 
 
 def figure():
@@ -179,18 +194,39 @@ def figure():
     return plt, ieee
 
 
+def small_signal_table(vgs, id_, qg, vds):
+    """(header, rows) of g_m, g_m/I_D, Q_G, C_gg and f_T versus V_GS at one V_DS."""
+    from .extract import gate_capacitance, gm_over_id, transconductance, transit_frequency
+    k = np.argsort(vgs)
+    vgs, id_ = np.asarray(vgs)[k], np.asarray(id_)[k]
+    qg = None if qg is None or not len(qg) else np.asarray(qg)[k]
+    gm, eff = transconductance(vgs, id_), gm_over_id(vgs, id_)
+    hdr = ["VGS_V", f"ID_uA_per_um_VDS_{vds:g}V", "gm_uS_per_um", "gm_over_ID_per_V"]
+    cols = [vgs, id_, gm, eff]
+    if qg is not None:
+        cgg = gate_capacitance(vgs, qg)
+        hdr += ["QG_fC_per_um", "Cgg_fF_per_um", "fT_GHz"]
+        cols += [qg, cgg, transit_frequency(gm * 1e-6, cgg * 1e-15) / 1e9]
+    return hdr, list(zip(*cols, strict=True))
+
+
 # ------------------------------------------------------------------ commands
 def cmd_idvg(a) -> int:
     d = out_dir(a, "idvg"); start_log(d, "idvg", a)
     say(f"I_D-V_GS  |  {describe(a)}")
-    curves = {}
+    curves, charges = {}, {}
     for vd in a.vds:
         t0 = time.perf_counter()
-        curves[vd] = transfer(a, a.vgs, vd)
+        charges[vd] = []
+        curves[vd] = transfer(a, a.vgs, vd, charges[vd])
         say(f"  V_DS = {vd:g} V: {len(a.vgs)} points in {time.perf_counter() - t0:.1f} s")
     rows = [[v] + [curves[vd][k] for vd in a.vds] for k, v in enumerate(a.vgs)]
     hdr = ["VGS_V"] + [f"ID_uA_per_um_VDS_{vd:g}V" for vd in a.vds]
     write_csv(d / "idvg.csv", hdr, rows)
+    if len(a.vgs) >= 2:
+        for vd in a.vds:
+            write_csv(d / f"small_signal_VDS_{vd:g}V.csv",
+                      *small_signal_table(a.vgs, curves[vd], np.array(charges[vd]), vd))
     say(); say(table(["V_GS (V)"] + [f"I_D @ {vd:g} V (uA/um)" for vd in a.vds], rows,
                      ["{:.3f}"] + ["{:.4g}"] * len(a.vds)))
     if not a.no_plot:
@@ -217,6 +253,11 @@ def cmd_idvd(a) -> int:
         say(f"  V_GS = {vg:g} V: {len(a.vds)} points in {time.perf_counter() - t0:.1f} s")
     rows = [[v] + [curves[vg][k] for vg in a.vgs] for k, v in enumerate(a.vds)]
     write_csv(d / "idvd.csv", ["VDS_V"] + [f"ID_uA_per_um_VGS_{vg:g}V" for vg in a.vgs], rows)
+    if len(a.vds) >= 2:
+        from .extract import output_conductance
+        g = {vg: output_conductance(a.vds, curves[vg]) for vg in a.vgs}
+        write_csv(d / "gds.csv", ["VDS_V"] + [f"gds_uS_per_um_VGS_{vg:g}V" for vg in a.vgs],
+                  [[v] + [g[vg][k] for vg in a.vgs] for k, v in enumerate(np.sort(a.vds))])
     say(); say(table(["V_DS (V)"] + [f"I_D @ {vg:g} V (uA/um)" for vg in a.vgs], rows,
                      ["{:.3f}"] + ["{:.4g}"] * len(a.vgs)))
     if not a.no_plot:
@@ -234,15 +275,17 @@ def cmd_idvd(a) -> int:
 def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     from .extract import figures_of_merit as fom
     vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}")
+    qg_sat, qg_out = [], []
     lin = transfer(a, vgs, a.vds_lin)
-    sat = transfer(a, vgs, a.vds_sat)
+    sat = transfer(a, vgs, a.vds_sat, qg_sat)
     vds = voltages(f"0.05:{a.vds_sat}:0.05")
-    out = output(a, vds, a.von) if a.output else None
+    out = output(a, vds, a.von, qg_out) if a.output else None
     res = fom(vgs, lin, sat, a.vds_lin, a.vds_sat, a.icrit, a.von,
-              vds=vds if out is not None else None, id_out=out)
+              vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat),
+              qg_out=np.array(qg_out) if out is not None else None)
     from .logs import event
     event(LOG, logging.INFO, "figures_of_merit", **{k: float(f"{v:.6g}") for k, v in res.items()})
-    return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out)
+    return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out, qg_sat=np.array(qg_sat))
 
 
 FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
@@ -255,9 +298,14 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("i_off", "I_off", "uA/um", "{:.3g}", 1),
             ("on_off", "I_on / I_off", "", "{:.3g}", 1),
             ("gm_max", "g_m,max (saturation)", "uS/um", "{:.4g}", 1),
+            ("gm_id_max", "g_m/I_D max (saturation)", "1/V", "{:.3g}", 1),
+            ("cgg_on", "C_gg at V_on (saturation)", "fF/um", "{:.4g}", 1),
+            ("ft_on", "f_T at V_on", "GHz", "{:.4g}", 1),
+            ("ft_max", "f_T,max", "GHz", "{:.4g}", 1),
             ("gds_sat", "g_ds (saturation)", "uS/um", "{:.4g}", 1),
             ("ro", "r_o", "V*um/uA", "{:.4g}", 1),
-            ("intrinsic_gain", "intrinsic gain g_m/g_ds", "V/V", "{:.3g}", 1)]
+            ("intrinsic_gain", "intrinsic gain g_m/g_ds", "V/V", "{:.3g}", 1),
+            ("cgd_sat", "C_gd (saturation)", "fF/um", "{:.4g}", 1)]
 
 
 def cmd_extract(a) -> int:
@@ -272,6 +320,7 @@ def cmd_extract(a) -> int:
               [(k, res[k] * s, unit) for k, _, unit, _, s in FOM_ROWS if k in res])
     write_csv(d / "idvg.csv", ["VGS_V", f"ID_uA_per_um_VDS_{a.vds_lin:g}V", f"ID_uA_per_um_VDS_{a.vds_sat:g}V"],
               zip(data["vgs"], data["lin"], data["sat"], strict=True))
+    write_csv(d / "small_signal.csv", *small_signal_table(data["vgs"], data["sat"], data["qg_sat"], a.vds_sat))
     say(); say(table(["quantity", "value", "unit"], rows, ["{}", "{}", "{}"]))
     say(f"\n  ({time.perf_counter() - t0:.0f} s)")
     if not a.no_plot:
@@ -287,6 +336,69 @@ def cmd_extract(a) -> int:
                      f"DIBL = {res['dibl'] * 1e3:.0f} mV/V", fontsize=7)
         fig.tight_layout(); fig.savefig(d / "extract.png")
     say(f"results: {d}")
+    return 0
+
+
+PROFILE_COLS = [("psi_s", "psi_s_V", 1), ("Ec_eV", "Ec_eV", 1), ("Ex", "Ex_V_per_cm", 1),
+                ("N", "N_cm2", 1), ("v", "v_cm_per_s", 1), ("mu_s", "mu_s_cm2_per_Vs", 1),
+                ("yc_nm", "y_centroid_nm", 1)]
+
+
+def cmd_profile(a) -> int:
+    d = out_dir(a, "profile"); start_log(d, "profile", a)
+    say(f"channel profile at V_GS = {a.vgs:g} V, V_DS = {', '.join(f'{v:g}' for v in a.vds)} V  |  {describe(a)}")
+    dev = make_device(a)
+    targets = sorted(set(float(v) for v in a.vds))
+    ramp = sorted(set(targets) | {float(v) for v in voltages(f"0.05:{max(targets)}:0.25")})
+    prof = {}
+    for v in ramp:                                   # ramp the drain for robust convergence
+        solve_point(dev, a.vgs, v)
+        if any(abs(v - t) < 1e-12 for t in targets):
+            prof[v] = dev.channel_profile()
+    x = dev.x * 1e7
+    hdr = ["x_nm"] + [f"{name}_VDS_{v:g}V" for v in targets for _, name, _ in PROFILE_COLS]
+    rows = [[x[i]] + [prof[v][key][i] * sc for v in targets for key, _, sc in PROFILE_COLS] for i in range(len(x))]
+    write_csv(d / "profile.csv", hdr, rows)
+    shdr = ["VDS_V", "ID_uA_per_um", "QG_fC_per_um", "x_top_nm", "Ec_top_eV", "N_top_cm2", "v_inj_cm_per_s",
+            "v_max_cm_per_s", "Ex_peak_V_per_cm", "x_peak_nm"]
+    srows = [[v, prof[v]["id_A_cm"] * UA_PER_UM, prof[v]["qg"], prof[v]["x_top_nm"], prof[v]["Ec_top_eV"],
+              prof[v]["N_top"], prof[v]["v_inj"], prof[v]["v_max"], prof[v]["Ex_peak"], prof[v]["x_peak_nm"]]
+             for v in targets]
+    write_csv(d / "profile_summary.csv", shdr, srows)
+    from .logs import event
+    for r in srows:
+        event(LOG, logging.INFO, "channel_profile", **{k: float(f"{v:.6g}") for k, v in zip(shdr, r, strict=True)})
+    say(); say(table(["V_DS (V)", "I_D (uA/um)", "barrier E_c (eV)", "at x (nm)", "v_inj (cm/s)",
+                      "v_max (cm/s)", "peak |E_x| (V/cm)", "at x (nm)"],
+                     [[r[0], r[1], r[4], r[3], r[6], r[7], r[8], r[9]] for r in srows],
+                     ["{:.3g}", "{:.4g}", "{:.4f}", "{:.1f}", "{:.3g}", "{:.3g}", "{:.3g}", "{:.1f}"]))
+    say(f"  source/drain junctions at x = {dev.xs * 1e7:g} and {dev.xd * 1e7:g} nm")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(2, 2, figsize=ieee.figsize(2, 0.62), sharex=True)
+        m = (x >= dev.xs * 1e7 - 15) & (x <= dev.xd * 1e7 + 15)
+        for v in targets:
+            p, lab = prof[v], f"{v:g} V"
+            ax[0, 0].plot(x[m], p["Ec_eV"][m], label=lab)
+            ax[0, 1].semilogy(x[m], p["N"][m], label=lab)
+            ax[1, 0].semilogy(x[m], p["v"][m], label=lab)
+            ax[1, 1].plot(x[m], np.abs(p["Ex"][m]) / 1e3, label=lab)
+        if a.vsat is not None:
+            ax[1, 0].axhline(a.vsat, color="0.5", lw=0.6, ls="--")
+        titles = [("(a) conduction band at the surface", "$E_c - E_{F,s}$ (eV)"),
+                  ("(b) electron sheet density", "$N$ (cm$^{-2}$)"),
+                  ("(c) average velocity $I_D/qN$", "$v$ (cm/s)"),
+                  ("(d) lateral field at the surface", r"$|E_x|$ (kV/cm)")]
+        for k, (t, yl) in zip(ax.ravel(), titles, strict=True):
+            k.set_title(t, fontsize=7); k.set_ylabel(yl)
+            for xj in (dev.xs * 1e7, dev.xd * 1e7):
+                k.axvline(xj, color="0.7", lw=0.5, ls=":")
+        for k in ax[1]:
+            k.set_xlabel("x (nm)")
+        ax[0, 0].legend(title="$V_{DS}$", fontsize=6)
+        fig.suptitle(f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {a.vgs:g} V", fontsize=8)
+        fig.tight_layout(); fig.savefig(d / "profile.png")
+    say(); say(f"results: {d}")
     return 0
 
 
@@ -420,6 +532,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vgs", type=float, default=0.0, help="V_GS (default 0)")
     s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
     s.set_defaults(func=cmd_maps)
+
+    s = sub.add_parser("profile", help="along the channel: band edge, charge, velocity, field; injection velocity")
+    add_device_args(s)
+    s.add_argument("--vgs", type=float, default=1.0, help="V_GS (default 1.0)")
+    s.add_argument("--vds", type=voltages, default=voltages("0.05,0.5,1.0"),
+                   help="V_DS values (default 0.05,0.5,1.0)")
+    s.set_defaults(func=cmd_profile)
     return p
 
 

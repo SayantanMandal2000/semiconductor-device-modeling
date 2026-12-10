@@ -4,6 +4,31 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
+### Added (branch `mosfet`, towards mosfet-v0.4.0)
+- Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume
+  flux at the gate electrode, overlaps included), `extract.gate_capacitance`,
+  `extract.transit_frequency`; `pmmd-sim extract` reports C_gg at V_on, f_T at V_on,
+  f_T,max and, with `--output`, C_gd in saturation. Verified against C_ox: C_gg/C_ox(L + 2 L_ov)
+  is 0.3 in depletion and 1.04 in strong inversion; in long-channel saturation it falls to
+  the textbook 2/3 L plus overlaps.
+- Transconductance efficiency g_m/I_D (`extract.gm_over_id`, `gm_id_max` in `extract`);
+  its maximum equals ln10/SS (32.2 /V for SS = 71.5 mV/dec at L = 100 nm).
+- `idvg` writes `small_signal_VDS_<V>.csv` (g_m, g_m/I_D, Q_G, C_gg, f_T versus V_GS),
+  `idvd` writes `gds.csv`, `extract` writes `small_signal.csv`.
+- Channel profile, `DD2D.channel_profile()` and the new command `pmmd-sim profile`:
+  along the channel the conduction-band edge, surface potential, lateral field,
+  electron sheet density, average velocity I_D/qN, surface mobility and charge
+  centroid; the barrier height and position, the injection velocity at the barrier top,
+  the peak lateral field and its position. Writes `profile.csv`,
+  `profile_summary.csv` and a four-panel `profile.png`.
+- Current-continuity check, `DD2D.continuity_error()` = |I_S - I_D| / I_D, logged on
+  every `bias_point` (`cont_err`, with the gate charge `qg_C_cm`); points above 1 % are
+  logged as WARNING and the run summary reports `cont_err_max`. It is ~1e-10 in strong
+  inversion and shows that currents below ~1e-7 uA/um (V_GS < -0.3 V on the default
+  device) sit at the numerical floor of the solver.
+- `tests/test_small_signal.py` (5 tests, 2 plots) and a `smallsignal` testbench category:
+  64 cases, 367 checks.
+
 ## [mosfet-v0.3.0] - 2026-12-10
 Branch `mosfet`: mobility models, temperature, gate work function, faster and more robust solver.
 

@@ -143,3 +143,25 @@ def test_python_api_logging(tmp_path):
     assert path.parent == tmp_path / "python"
     assert "bias_point  vgs=0.5 vds=0.05" in path.read_text(encoding="utf-8")
     assert res["bias_points"] == 1 and res["converged"] == 1
+
+
+def test_profile_and_small_signal_outputs(tmp_path):
+    import json
+    logs = tmp_path / "logs"
+    assert cli.main(["profile", "--L", "100nm", "--vgs", "1.0", "--vds", "0.05,0.3", "--no-plot",
+                     "--out", str(tmp_path / "p"), "--log-dir", str(logs)]) == 0
+    hdr = (tmp_path / "p" / "profile.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
+    assert hdr[0] == "x_nm" and "Ec_eV_VDS_0.3V" in hdr and "v_cm_per_s_VDS_0.05V" in hdr
+    rows = (tmp_path / "p" / "profile_summary.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[0].startswith("VDS_V,ID_uA_per_um,QG_fC_per_um,x_top_nm") and len(rows) == 3
+    log = next((logs / "pmmd-sim").glob("profile_*.log"))
+    assert "channel_profile  VDS_V=0.3" in log.read_text(encoding="utf-8")
+    events = [json.loads(ln) for ln in log.with_suffix(".jsonl").read_text(encoding="utf-8").splitlines()]
+    bp = [e for e in events if e["event"] == "bias_point"]
+    assert all("cont_err" in e and e["qg_C_cm"] > 0 for e in bp)
+    assert "cont_err_max" in events[-1]
+
+    assert cli.main(["idvg", "--L", "100nm", "--vgs", "0.6:1.0:0.2", "--vds", "0.05", "--no-plot",
+                     "--out", str(tmp_path / "g"), "--log-dir", str(logs)]) == 0
+    hdr = (tmp_path / "g" / "small_signal_VDS_0.05V.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert hdr == "VGS_V,ID_uA_per_um_VDS_0.05V,gm_uS_per_um,gm_over_ID_per_V,QG_fC_per_um,Cgg_fF_per_um,fT_GHz"

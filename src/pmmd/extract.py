@@ -90,6 +90,28 @@ def output_conductance(vds, id_):
     return np.gradient(id_, vds)
 
 
+def gm_over_id(vgs, id_):
+    """Transconductance efficiency g_m/I_D = d ln(I_D)/dV_GS (1/V) at every point.
+
+    In weak inversion it approaches ln(10)/SS, at most 1/V_T ~ 38.7 /V at 300 K (the
+    thermionic limit); it falls in strong inversion. Basis of the g_m/I_D design method.
+    """
+    vgs, id_ = _sorted(vgs, id_)
+    return np.gradient(np.log(np.maximum(id_, 1e-300)), vgs)
+
+
+def gate_capacitance(v, qg):
+    """C = dQ_G/dV at every point (units of Q_G per V), e.g. C_gg from Q_G(V_GS)."""
+    v, qg = _sorted(v, qg)
+    return np.gradient(qg, v)
+
+
+def transit_frequency(gm, cgg):
+    """Unity-current-gain (transit) frequency f_T = g_m / (2 pi C_gg); g_m in S and C_gg in F
+    per the same width give Hz."""
+    return np.asarray(gm, dtype=float) / (2 * np.pi * np.asarray(cgg, dtype=float))
+
+
 def on_off(vgs, id_, v_on: float, v_off: float = 0.0) -> tuple[float, float, float]:
     """(I_on, I_off, I_on/I_off), interpolated at V_GS = v_on and v_off (log scale)."""
     vgs, id_ = _sorted(vgs, id_)
@@ -100,9 +122,14 @@ def on_off(vgs, id_, v_on: float, v_off: float = 0.0) -> tuple[float, float, flo
 
 
 def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit: float,
-                     v_on: float, vds=None, id_out=None) -> dict:
+                     v_on: float, vds=None, id_out=None, qg_sat=None, qg_out=None) -> dict:
     """All standard figures of merit from a linear and a saturation transfer curve
-    (and optionally an output curve at V_GS = v_on)."""
+    (and optionally an output curve at V_GS = v_on).
+
+    Currents in uA/um. With the gate charge on the saturation curve ``qg_sat`` (fC/um) it adds
+    C_gg at v_on (fF/um) and f_T (GHz); with the gate charge on the output curve ``qg_out`` it
+    adds C_gd = -dQ_G/dV_DS in saturation (fF/um).
+    """
     vt_l = vt_constant_current(vgs, id_lin, i_crit)
     vt_s = vt_constant_current(vgs, id_sat, i_crit)
     i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
@@ -110,10 +137,18 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
     out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
                ss_lin=_ss_near_threshold(vgs, id_lin, i_crit), ss_sat=_ss_near_threshold(vgs, id_sat, i_crit),
                dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
-               gm_max=float(gm.max()))
+               gm_max=float(gm.max()), gm_id_max=float(gm_over_id(vgs, id_sat).max()))
+    if qg_sat is not None:
+        cgg = gate_capacitance(vgs, qg_sat)                    # fF/um
+        ft = transit_frequency(gm * 1e-6, cgg * 1e-15) / 1e9   # (uS/um, fF/um) -> GHz
+        x = _sorted(vgs, vgs)[0]
+        out.update(cgg_on=float(np.interp(v_on, x, cgg)), ft_on=float(np.interp(v_on, x, ft)),
+                   ft_max=float(ft.max()))
     if vds is not None and id_out is not None:
         gds = output_conductance(vds, id_out)[-1]
         gm_on = float(np.interp(v_on, *_sorted(vgs, gm)))
         out.update(gds_sat=float(gds), ro=float(1 / gds) if gds > 0 else float("inf"),
                    intrinsic_gain=float(gm_on / gds) if gds > 0 else float("inf"))
+        if qg_out is not None:
+            out.update(cgd_sat=float(-gate_capacitance(vds, qg_out)[-1]))
     return out
