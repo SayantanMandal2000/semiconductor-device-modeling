@@ -20,9 +20,17 @@ Discretisation
 - Coupling: Gummel iteration (Poisson -> continuity -> new phi_n), with the previous
   bias point as the initial guess (bias ramping).
 
-Mobility: constant mu0, optionally with velocity saturation along each edge,
-    mu = mu0 / [1 + (mu0 F_par / v_sat)^beta]^(1/beta),  F_par = |d phi_n / dx|,
-lagged by one Gummel iteration.
+Mobility (``mobility=``), evaluated on every edge and lagged by one Gummel iteration:
+    "constant"  mu_low = mu0
+    "doping"    mu_low = Caughey-Thomas mu(N_D + N_A)  (low mobility in the heavily doped
+                source/drain, i.e. realistic series resistance)
+    "field"     mu0 degraded by the vertical (gate) field, surface scattering:
+                mu = mu_low / [1 + (E_perp / E_c)^nu]
+    "full"      Caughey-Thomas mu_low and the vertical-field degradation
+followed, when ``vsat`` is given, by velocity saturation along the edge,
+    mu = mu / [1 + (mu F_par / v_sat)^beta]^(1/beta),  F_par = |d phi_n / dx|.
+E_perp is |d psi / dy| in the silicon (one-sided at the interface), applied to the
+lateral (x) edges that carry the channel current.
 
 Contacts: source and drain are ohmic (charge neutral, phi_n = 0 and V_DS) over the full
 height of the side boundaries; the substrate contact at the bottom has phi_n = 0; the
@@ -52,14 +60,25 @@ def bernoulli(x):
 class DD2D(MOS2D):
     """Drift-diffusion n-MOSFET. Same geometry arguments as :class:`MOS2D`, plus
 
-    mu0   low-field electron mobility (cm^2/V s)
-    vsat  saturation velocity (cm/s); ``None`` for constant mobility
-    beta  sharpness of the velocity-field curve (2 for electrons in silicon)
+    mu0       low-field electron mobility for "constant" and "field" (cm^2/V s)
+    vsat      saturation velocity (cm/s); ``None`` for no velocity saturation
+    beta      sharpness of the velocity-field curve (2 for electrons in silicon)
+    mobility  "constant" | "doping" | "field" | "full" (see module docstring)
+    ecrit     critical vertical field E_c of the surface degradation (V/cm); the default
+              1.5 MV/cm gives mu_eff ~ 190-200 cm^2/V s at E_eff = 1 MV/cm, independent of
+              body doping (universal mobility behaviour)
+    nu        exponent of the surface degradation
     """
 
-    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float = 2.0, **kw):
+    MOBILITY_MODELS = ("constant", "doping", "field", "full")
+
+    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float = 2.0,
+                 mobility: str = "constant", ecrit: float = 1.5e6, nu: float = 1.5, **kw):
         super().__init__(*args, **kw)
+        if mobility not in self.MOBILITY_MODELS:
+            raise ValueError(f"mobility must be one of {self.MOBILITY_MODELS}, got {mobility!r}")
         self.mu0, self.vsat, self.beta = mu0, vsat, beta
+        self.mobility, self.ecrit, self.nu = mobility, ecrit, nu
         self._build_continuity()
         self.psi = None
         self.phin = np.zeros((self.nx, self.ny))
@@ -101,12 +120,35 @@ class DD2D(MOS2D):
         s._drn_edges = np.where(ex_b >= (nx - 1) * ny)[0]      # i = nx-2 -> i = nx-1
 
     # ------------------------------------------------------------------ edge mobility
-    def _edge_mobility(self, phin_flat):
-        mu = np.full(self._ea.size, self.mu0)
+    def _low_field_mobility(self):
+        """Low-field mobility per edge: mu0, or Caughey-Thomas at the edge's total doping."""
+        if self.mobility in ("constant", "field"):
+            return np.full(self._ea.size, self.mu0)
+        if not hasattr(self, "_mu_ct"):
+            from ..materials import mobility_ct
+            total = (self.net + 2 * self.Na).ravel()      # N_D + N_A, since net = N_D - N_A
+            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), "n")
+        return self._mu_ct
+
+    def perpendicular_field(self, psi=None):
+        """|E_y| (V/cm) on every silicon node: one-sided at the interface, central inside."""
+        psi = self.psi if psi is None else psi
+        j0 = self.j0
+        E = np.zeros((self.nx, self.ny))
+        E[:, j0:] = np.abs(np.gradient(psi[:, j0:], self.y[j0:], axis=1))
+        return E
+
+    def _edge_mobility(self, phin_flat, psi=None):
+        mu = self._low_field_mobility().copy()
+        if self.mobility in ("field", "full") and psi is not None:
+            E = self.perpendicular_field(psi).ravel()
+            nx_edges = self._n_xedges
+            eperp = 0.5 * (E[self._ea[:nx_edges]] + E[self._eb[:nx_edges]])
+            mu[:nx_edges] = mu[:nx_edges] / (1 + (eperp / self.ecrit) ** self.nu)
         if self.vsat is None:
             return mu
         F = np.abs(phin_flat[self._eb] - phin_flat[self._ea]) / self._eh
-        return self.mu0 / (1 + (self.mu0 * F / self.vsat) ** self.beta) ** (1 / self.beta)
+        return mu / (1 + (mu * F / self.vsat) ** self.beta) ** (1 / self.beta)
 
     def _edge_currents(self, psi_flat, n_flat, mu):
         """Scharfetter-Gummel current density on every edge, a -> b (A/cm^2)."""
@@ -154,7 +196,7 @@ class DD2D(MOS2D):
         it, step = 0, np.inf
         for it in range(maxit):  # noqa: B007
             psi = s._solve(VG, VDS, phin, psi)
-            mu = s._edge_mobility(phin.ravel())
+            mu = s._edge_mobility(phin.ravel(), psi)
             n = s._solve_continuity(psi, VDS, mu)
             new = psi - VT * np.log(n / NI)
             new[~s._si_nodes] = 0.0
@@ -167,7 +209,7 @@ class DD2D(MOS2D):
                 break
         s.psi, s.phin, s.n = psi, phin, n
         s.VG, s.VDS = VG, VDS
-        s._mu = s._edge_mobility(phin.ravel())
+        s._mu = s._edge_mobility(phin.ravel(), psi)
         s.history.append(it + 1)
         s.converged = step < tol
         return psi

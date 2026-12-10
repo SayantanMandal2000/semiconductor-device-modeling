@@ -2,7 +2,7 @@
 #
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
-# Category tags:        cli | device | physics | numerics | consistency
+# Category tags:        cli | device | physics | numerics | consistency | mobility
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -1882,3 +1882,219 @@ cases:
       op: diff
       expected: 0.0
       abs: 0.1
+- id: mob_cli_full_quick
+  tags:
+  - smoke
+  - mobility
+  description: --mobility full runs and lowers the current (golden)
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.0:0.25
+  - --vds
+  - '0.05'
+  - --mobility
+  - full
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - stdout_contains: mobility = full
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      row: -1
+      expected: 98.02
+      rel: 0.02
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      direction: increasing
+- id: err_bad_mobility_model
+  tags:
+  - smoke
+  - cli
+  - mobility
+  description: unknown mobility model is rejected
+  args:
+  - idvg
+  - --mobility
+  - magic
+  checks:
+  - exit_code: 2
+  - stderr_contains: invalid choice
+- id: mob_full_L100
+  tags:
+  - regression
+  - mobility
+  - device
+  description: figures of merit with the full mobility model, L = 100 nm
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --mobility
+  - full
+  checks:
+  - exit_code: 0
+  - fom:
+      quantity: vt_lin
+      expected: 0.125
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1007
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 73.32
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 25.58
+      abs: 2.6
+  - fom:
+      quantity: i_on
+      expected: 575.9
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.003989
+      rel: 0.1
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - fom:
+      quantity: ss_sat
+      min: 59.5
+  - compare:
+      a:
+        case: mob_full_L100
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      min: 0.6
+      max: 0.9
+  - compare:
+      a:
+        case: mob_full_L100
+        fom: gm_max
+      b:
+        case: dev_L100
+        fom: gm_max
+      op: ratio
+      max: 0.9
+  - compare:
+      a:
+        case: mob_full_L100
+        fom: ss_lin
+      b:
+        case: dev_L100
+        fom: ss_lin
+      op: ratio
+      expected: 1.0
+      rel: 0.03
+  - compare:
+      a:
+        case: mob_full_L100
+        fom: dibl
+      b:
+        case: dev_L100
+        fom: dibl
+      op: diff
+      expected: 0.0
+      abs: 4.0
+- id: mob_doping_L100
+  tags:
+  - regression
+  - mobility
+  - device
+  description: 'Caughey-Thomas mobility: S/D series resistance lowers I_on'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --mobility
+  - doping
+  checks:
+  - exit_code: 0
+  - fom:
+      quantity: vt_lin
+      expected: 0.1196
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 73.0
+      rel: 0.03
+  - fom:
+      quantity: i_on
+      expected: 687.7
+      rel: 0.03
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+  - compare:
+      a:
+        case: mob_doping_L100
+        fom: i_on
+      b:
+        case: dev_L100
+        fom: i_on
+      op: ratio
+      min: 0.8
+      max: 1.0
+  - compare:
+      a:
+        case: mob_full_L100
+        fom: i_on
+      b:
+        case: mob_doping_L100
+        fom: i_on
+      op: ratio
+      max: 1.0
+- id: mob_sweep_ecrit
+  tags:
+  - regression
+  - mobility
+  - physics
+  description: weaker surface scattering (higher E_c) gives more current; SS unchanged
+  args:
+  - sweep
+  - --param
+  - ecrit
+  - --values
+  - 7.5e5,1.5e6,3e6
+  - --mobility
+  - field
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - csv_trend:
+      file: sweep.csv
+      x: ecrit
+      y: I_on (uA/um)
+      direction: increasing
+  - csv_range:
+      file: sweep.csv
+      column: SS (mV/dec)
+      min: 59.5
+  - compare:
+      a:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: 0
+      b:
+        file: sweep.csv
+        column: SS (mV/dec)
+        row: -1
+      op: ratio
+      expected: 1.0
+      rel: 0.03

@@ -69,6 +69,11 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     m = p.add_argument_group("model")
     m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
     m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
+    m.add_argument("--mobility", choices=("constant", "doping", "field", "full"), default="constant",
+                   help="mobility model: constant mu0 | doping (Caughey-Thomas) | field (vertical-field "
+                        "degradation) | full (both) (default constant)")
+    m.add_argument("--ecrit", type=float, default=1.5e6,
+                   help="critical vertical field of the surface degradation, V/cm (default 1.5e6)")
     m.add_argument("--grid", choices=GRIDS, default="fast",
                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
     o = p.add_argument_group("output")
@@ -78,7 +83,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
 
 def make_device(a, **override):
     from .solvers import DD2D
-    kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid])
+    kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid],
+              mobility=a.mobility, ecrit=a.ecrit)
     kw.update(override)
     return DD2D(**kw)
 
@@ -86,7 +92,8 @@ def make_device(a, **override):
 def describe(a) -> str:
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
     return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm, "
-            f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, grid = {a.grid}")
+            f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
+            + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
 
 
 # ------------------------------------------------------------------ output helpers
@@ -269,7 +276,8 @@ def cmd_extract(a) -> int:
     return 0
 
 
-SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg}
+SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg,
+             "ecrit": float}
 
 
 def cmd_sweep(a) -> int:

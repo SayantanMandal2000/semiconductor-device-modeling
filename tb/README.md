@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (51 cases, 290 checks)
+## Cases (56 cases, 317 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -30,9 +30,10 @@ python tb/run_tb.py --list                # list the cases
 | `physics` | 15 | invariants and trends: current ∝ mu0 at low field; no v_sat effect at low field; I_D(V_DS = 0) = 0; output family monotonic and ordered; exponential subthreshold; equilibrium symmetry and drain-side potential; sweeps of L, t_ox, N_a, v_sat, mu0 with the expected trends; long-channel SS = m V_T ln10; cross-device comparisons (DIBL vs L, t_ox, N_a, x_j; V_t shift = SS·log10 2 for half the mobility) |
 | `numerics` | 7 | grid convergence (normal vs fast grid); independence of the bias path; bit-identical repeated runs; every bias point converges |
 | `consistency` | 3 | idvg = extract I_on; idvd = idvg at the same bias; sweep row = extract |
+| `mobility` | 5 | `--mobility full` and `doping` against golden values; I_on and g_m lower than with constant mobility; SS and DIBL unchanged by mobility; I_on rises with E_c; unknown model rejected |
 
-Run tags: `smoke` (15 cases, ~20 s) on every push, `regression` (36 cases, ~14 min on 2 cores,
-~7 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
+Run tags: `smoke` (17 cases, ~25 s) on every push, `regression` (39 cases, ~18 min on 2 cores,
+~9 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit
 **SS ≥ 59.5 mV/dec** (room-temperature thermionic limit).
