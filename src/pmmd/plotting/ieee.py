@@ -14,8 +14,17 @@ SINGLE, DOUBLE = 3.5, 7.16
 
 
 def use() -> None:
-    """Activate the IEEE style for all subsequent figures."""
+    """Activate the IEEE style for all subsequent figures.
+
+    The style lists Times-like serif fonts in order of preference (TeX Gyre Termes,
+    STIXGeneral, DejaVu Serif). Only the installed ones are kept, so matplotlib never
+    warns "findfont: Font family ... not found" on machines without them.
+    """
+    from matplotlib import font_manager
     plt.style.use(str(STYLE))
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    families = [f for f in plt.rcParams["font.family"] if f in installed]
+    plt.rcParams["font.family"] = families or ["DejaVu Serif"]
 
 
 def figsize(columns: int = 1, aspect: float = 0.75) -> tuple[float, float]:
