@@ -155,8 +155,9 @@ def run_check(check: dict, res: dict, d: pathlib.Path):
 def run_case(case: dict, run_dir: str) -> dict:
     d = pathlib.Path(run_dir) / case["id"]
     d.mkdir(parents=True, exist_ok=True)
-    args = list(map(str, case["args"]))
-    if args and args[0] in ("idvg", "idvd", "extract", "sweep", "maps", "profile", "mueff") and "--out" not in args:
+    args = [a.replace("{root}", str(ROOT)) for a in map(str, case["args"])]    # {root}: repository folder
+    if args and args[0] in ("idvg", "idvd", "extract", "sweep", "maps", "profile", "mueff", "ade") \
+            and "--out" not in args:
         args += ["--out", str(d)]
     cmd = [sys.executable, "-m", "pmmd.cli", *args]
     t0 = time.perf_counter()

@@ -4,10 +4,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
-## [mosfet-v0.3.0] - 2026-12-11
-Branch `mosfet`: mobility models, temperature, gate work function, body bias, small-signal
-and channel analysis, a faster and more robust solver, production-style run logs and plot
-windows.
+### Branch `mosfet`, towards mosfet-v0.3.0 (not released yet)
+Mobility models, temperature, gate work function, body bias, small-signal and channel
+analysis, an ADE-style analog session, a faster and more robust solver, production-style
+run logs, plot windows, workflow testbench cases and a premerge check.
 
 ### Added: physics and models
 - Mobility models in the drift-diffusion simulator, `DD2D(mobility=...)` and
@@ -84,6 +84,23 @@ windows.
   in the system image viewer (Windows Photos from Windows and WSL, `open`, `xdg-open`)
   and says why. New module `pmmd.plotting.show`.
 
+### Added: ADE-style session (`pmmd-sim ade`)
+- A light flavour of Cadence ADE L for the MOS solver: one state file
+  (`ade_state.yaml`, like a saved ADE state) with design variables (device and bias),
+  analyses (`op` operating point, `dc` sweep of V_GS or V_DS, `param` parametric sweep of
+  any design variable) and outputs written as calculator expressions with specs.
+  `pmmd-sim ade init | set NAME=VALUE ... | show | run`.
+- Operating point like a Spectre OP: I_D, g_m, g_ds, g_m/I_D, gain, V_th, V_ov, Q_G, C_gg,
+  f_T and region (subthreshold, triode, saturation).
+- Calculator: `value`, `ymax`, `ymin`, `xmax`, `cross`, `deriv` on the DC waveforms `ID`,
+  `GM`/`GDS`, `GMID`; specs `> x`, `< x`, `range a b` with pass/fail; outputs that need a
+  disabled analysis are reported as not evaluated.
+- `run` prints the Outputs table (or the parametric results table), writes `outputs.csv`
+  (or `outputs_param.csv`), `op.csv`, `dc.csv` and `waveforms.png`, logs every output
+  (`ade_output` events) and supports `--show`.
+- `tests/test_ade.py`; testbench category `ade` and workflow case `wf_8_ade` (the `{root}`
+  placeholder in case arguments points to the repository).
+
 ### Added: CLI
 - New commands `profile` and `mueff`; options `--mobility`, `--ecrit`, `--T`,
   `--phi-m`, `--vbs`, `--show`, `--log-dir`, `--log-level`; `ecrit`, `T`, `phi_m` and `vbs`
@@ -97,7 +114,7 @@ windows.
 - Testbench: new categories `mobility`, `solver`, `smallsignal`, `body` and `workflow`
   (the seven everyday commands exactly as a user runs them, with golden values and
   cross-checks between commands), the `file_contains` check kind and log checks;
-  75 cases and 437 checks.
+  77 cases and 450 checks.
 - CI (`tb.yml`): every push runs the `smoke` and `workflow` cases and shows the CSV
   results as tables (`tb/outputs_summary.py`) and the plots in the job summary.
 - `scripts/premerge.sh`: runs locally what CI runs (repository checks, ruff, pytest,

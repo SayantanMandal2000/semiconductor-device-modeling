@@ -1,0 +1,30 @@
+# pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use
+#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run
+design_variables:
+  L: 60nm
+  tox: 2nm
+  Na: 1e18
+  xj: 20nm
+  mobility: constant
+  vsat: 1e7
+  T: 300
+  vgs: 1.0
+  vds: 0.8
+  vbs: 0
+analyses:
+  op: {enable: true}
+  dc: {enable: true, sweep: vgs, from: 0.0, to: 1.2, step: 0.1}
+  param: {enable: false, var: L, values: [200nm, 100nm, 60nm]}
+outputs:
+  - {name: Id, expr: id, unit: uA/um, spec: '> 500'}
+  - {name: gm, expr: gm, unit: uS/um}
+  - {name: gds, expr: gds, unit: uS/um}
+  - {name: gm/Id, expr: gm_id, unit: 1/V}
+  - {name: Av, expr: gain, unit: V/V, spec: '> 20'}
+  - {name: Vth, expr: vth, unit: V, spec: range 0.05 0.3}
+  - {name: region, expr: region}
+  - {name: Cgg, expr: cgg, unit: fF/um}
+  - {name: fT, expr: ft, unit: GHz, spec: '> 100'}
+  - {name: gm_max, expr: ymax(GM), unit: uS/um}
+  - {name: Vt_cc, expr: 'cross(ID, 0.1)', unit: V}
+  - {name: Ion/Ioff, expr: 'value(ID, 1.2) / value(ID, 0)', unit: ''}

@@ -8,6 +8,7 @@
 
     pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
     pmmd-sim mueff   --L 400nm --mobility field --vbs -1
+    pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
     pmmd-sim sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
 
 Every command prints a table and writes CSV, PNG and a log to
@@ -460,6 +461,145 @@ def cmd_mueff(a) -> int:
     return 0
 
 
+def ltable(header: list[str], rows) -> str:
+    """Left-aligned text table (ADE-style panels)."""
+    cells = [[str(c) for c in r] for r in rows]
+    w = [max(len(h), *(len(c[i]) for c in cells)) if cells else len(h) for i, h in enumerate(header)]
+    line = lambda r: "  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip()
+    return "\n".join([line(header), "  ".join("-" * x for x in w)] + [line(r) for r in cells])
+
+
+def _ade_panel(st: dict, path) -> None:
+    """The ADE-style session window: design variables, analyses and outputs."""
+    dv, an = st["design_variables"], st["analyses"]
+    bar = "=" * 78
+    say(bar); say(f" pmmd ADE  |  nmos  |  state: {path}"); say(bar)
+    say(" Design Variables")
+    say(ltable(["#", "Name", "Value"], [[k + 1, n, v] for k, (n, v) in enumerate(dv.items())]))
+    say(); say(" Analyses")
+    rows = []
+    for k, (name, spec) in enumerate(an.items()):
+        args = " ".join(f"{a}={b}" for a, b in spec.items() if a != "enable")
+        rows.append([k + 1, name, "on" if spec.get("enable", True) else "off", args or "-"])
+    say(ltable(["#", "Type", "Enable", "Arguments"], rows))
+    say(); say(" Outputs")
+    say(ltable(["#", "Name", "Expression", "Unit", "Spec"],
+               [[k + 1, o.get("name", ""), o["expr"], o.get("unit", ""), o.get("spec", "")]
+                for k, o in enumerate(st["outputs"])]))
+    say(bar)
+
+
+def _ade_results(rows: list[dict]) -> str:
+    from .ade import fmt_value
+    return ltable(["#", "Name", "Expression", "Value", "Unit", "Spec", "Pass/Fail"],
+                  [[k + 1, r["name"], r["expr"], fmt_value(r["value"]), r["unit"], r["spec"],
+                    r["status"] + (f"  {r['note']}" if r["note"] else "")] for k, r in enumerate(rows)])
+
+
+def cmd_ade(a) -> int:
+    from . import ade
+    path = pathlib.Path(a.state)
+    if a.action == "init":
+        if path.exists() and not a.force:
+            raise ValueError(f"{path} exists; use --force to overwrite")
+        ade.save_state(ade.DEFAULT_STATE, path)
+        say(f"wrote {path}: edit it or use 'pmmd-sim ade set NAME=VALUE', then 'pmmd-sim ade run'")
+        return 0
+    st = ade.load_state(path)
+    if a.action == "set":
+        if not a.assignments:
+            raise ValueError("give NAME=VALUE pairs, e.g. pmmd-sim ade set L=60nm vds=0.8")
+        for c in ade.set_vars(st, a.assignments):
+            say(f"  {c}")
+        ade.save_state(st, path)
+        say(f"saved {path}")
+        return 0
+    if a.action == "show":
+        _ade_panel(st, path)
+        return 0
+    # run
+    dv, an = st["design_variables"], st["analyses"]
+    on = {k: v for k, v in an.items() if v.get("enable", True)}
+    if not on:
+        raise ValueError("no analysis enabled in the state file")
+    ns = ade.namespace(dv)
+    for k in ("out", "log_dir", "log_level", "no_plot", "show"):
+        setattr(ns, k, getattr(a, k))
+    d = out_dir(ns, "ade"); start_log(d, "ade run", ns)
+    _ade_panel(st, path)
+    say(f"Running: {', '.join(on)}  |  {describe(ns)}  |  V_GS = {dv.get('vgs')} V, V_DS = {dv.get('vds')} V, "
+        f"V_BS = {dv.get('vbs', 0)} V")
+    from .logs import event
+    if "param" in on:
+        p = on["param"]
+        var, values = p["var"], [str(v) for v in p["values"]]
+        if var not in ade.DEVICE_VARS and var not in ade.BIAS_VARS:
+            raise ValueError(f"parametric variable must be a design variable, got {var!r}")
+        results, curves = [], []
+        for v in values:
+            t0 = time.perf_counter()
+            dvk = {**dv, var: v}
+            op = ade.operating_point(dvk) if "op" in on else None
+            dc = ade.dc_sweep(dvk, on["dc"]) if "dc" in on else None
+            rows = ade.evaluate_outputs(st["outputs"], op, dc)
+            results.append((v, rows)); curves.append((v, dc))
+            say(f"  {var} = {v}: done in {time.perf_counter() - t0:.0f} s")
+        names = [r["name"] for r in results[0][1]]
+        prow = [[v] + [ade.fmt_value(r["value"]) + (" *" if r["status"] == "fail" else "") for r in rows]
+                for v, rows in results]
+        say(); say(" Parametric results  (* = fails its spec, - = not evaluated)")
+        say(ltable([var] + names, prow))
+        write_csv(d / "outputs_param.csv", [var] + names, [[v] + [r["value"] for r in rows] for v, rows in results])
+        n_fail = sum(r["status"] == "fail" for _, rows in results for r in rows)
+        n_na = sum(r["status"] == "n/a" for _, rows in results for r in rows)
+        dc_list = [(f"{var} = {v}", c) for v, c in curves if c]
+        last_op = None
+    else:
+        op = ade.operating_point(dv) if "op" in on else None
+        dc = ade.dc_sweep(dv, on["dc"]) if "dc" in on else None
+        rows = ade.evaluate_outputs(st["outputs"], op, dc)
+        say(); say(" Results"); say(_ade_results(rows))
+        write_csv(d / "outputs.csv", ["name", "expression", "value", "unit", "spec", "status"],
+                  [[r["name"], r["expr"], r["value"], r["unit"], r["spec"], r["status"]] for r in rows])
+        for r in rows:
+            event(LOG, logging.INFO, "ade_output", output=r["name"], value=ade.fmt_value(r["value"]),
+                  spec=r["spec"] or "-", status=r["status"] or "-")
+        n_fail = sum(r["status"] == "fail" for r in rows)
+        n_na = sum(r["status"] == "n/a" for r in rows)
+        dc_list = [("", dc)] if dc else []
+        last_op = op
+    if last_op:
+        units = dict(id="uA_per_um", gm="uS_per_um", gds="uS_per_um", gm_id="per_V", gain="V_per_V", vth="V",
+                     vov="V", qg="fC_per_um", cgg="fF_per_um", ft="GHz")
+        write_csv(d / "op.csv", [f"{k}_{units[k]}" if k in units else k for k in last_op], [list(last_op.values())])
+    for label, dc in dc_list:
+        names = list(dc["waves"])
+        suffix = re.sub(r"[^0-9A-Za-z.]+", "_", label).strip("_")
+        write_csv(d / (f"dc_{suffix}.csv" if suffix else "dc.csv"), [dc["var"].upper() + "_V"] + names,
+                  [[x] + [dc["waves"][n].y[i] for n in names] for i, x in enumerate(dc["x"])])
+    if dc_list and not a.no_plot:
+        plt, ieee = figure()
+        first = dc_list[0][1]
+        second = "GM" if first["var"] == "vgs" else "GDS"
+        fig, ax = plt.subplots(2, 1, figsize=ieee.figsize(1, 1.1), sharex=True)
+        for label, dc in dc_list:
+            kw = {"label": label} if label else {}
+            plot_id = ax[0].semilogy if dc["var"] == "vgs" else ax[0].plot
+            plot_id(dc["x"], np.maximum(dc["waves"]["ID"].y, 1e-12), **kw)
+            ax[1].plot(dc["x"], dc["waves"][second].y, **kw)
+        ax[0].set_ylabel("$I_D$ ($\\mu$A/$\\mu$m)")
+        ax[1].set_ylabel(("$g_m$" if second == "GM" else "$g_{ds}$") + " ($\\mu$S/$\\mu$m)")
+        ax[1].set_xlabel(f"${'V_{GS}' if first['var'] == 'vgs' else 'V_{DS}'}$ (V)")
+        if dc_list[0][0]:
+            ax[0].legend(fontsize=6)
+        ax[0].set_title("pmmd ADE: DC waveforms", fontsize=8)
+        fig.tight_layout(); fig.savefig(d / "waveforms.png")
+    say(); say(f"results: {d}")
+    say(f"specs:   {'all pass' if n_fail == 0 else f'{n_fail} fail'}"
+        + (f" ({n_na} not evaluated: enable the analysis they need)" if n_na else ""))
+    return 0
+
+
 SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg,
              "ecrit": float, "T": positive, "phi_m": float, "vbs": float}
 
@@ -615,6 +755,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vgs", type=float, default=0.0, help="V_GS (default 0)")
     s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
     s.set_defaults(func=cmd_maps)
+
+    s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")
+    s.add_argument("action", choices=("init", "set", "show", "run"), help="init | set NAME=VALUE ... | show | run")
+    s.add_argument("assignments", nargs="*", help="for set: design variables as NAME=VALUE (e.g. L=60nm vds=0.8)")
+    s.add_argument("--state", default="ade_state.yaml", help="session state file (default ade_state.yaml)")
+    s.add_argument("--force", action="store_true", help="init: overwrite an existing state file")
+    o = s.add_argument_group("output (run)")
+    o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/ade_<time>)")
+    o.add_argument("--no-plot", action="store_true", help="skip the waveform plot")
+    o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
+                   help="open the waveform plot in a window after the run (default: $PMMD_SHOW, else off)")
+    o.add_argument("--log-dir", default=None, help="folder for run logs (default: $PMMD_LOG_DIR or ./logs)")
+    o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO")
+    s.set_defaults(func=cmd_ade)
 
     s = sub.add_parser("mueff", help="effective mobility versus effective field (linear region)")
     add_device_args(s)

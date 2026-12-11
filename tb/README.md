@@ -21,11 +21,11 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (75 cases, 437 checks)
+## Cases (77 cases, 450 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
-| `cli` | 21 | version and help (every command); rejection of bad units, ranges, options, commands and missing arguments; error exit codes; single-point and negative voltage ranges; nested `--out`; `--no-plot`; `0.1um` = `100nm` |
+| `cli` | 22 | version and help (every command); rejection of bad units, ranges, options, commands and missing arguments; error exit codes; single-point and negative voltage ranges; nested `--out`; `--no-plot`; `0.1um` = `100nm` |
 | `device` | 14 | **golden figures of merit** (V_t,lin, V_t,sat, SS, DIBL, I_on, I_off) for a device matrix: L = 400, 200, 100, 60, 40 nm; t_ox = 1.5, 3 nm; N_a = 5e17, 2e18; x_j = 10, 35 nm; mu0 = 150 |
 | `physics` | 21 | invariants and trends: current ∝ mu0 at low field; no v_sat effect at low field; I_D(V_DS = 0) = 0; output family monotonic and ordered; exponential subthreshold; equilibrium symmetry and drain-side potential; sweeps of L, t_ox, N_a, v_sat, mu0 with the expected trends; long-channel SS = m V_T ln10; cross-device comparisons (DIBL vs L, t_ox, N_a, x_j; V_t shift = SS·log10 2 for half the mobility) |
 | `numerics` | 7 | grid convergence (normal vs fast grid); independence of the bias path; bit-identical repeated runs; every bias point converges |
@@ -33,10 +33,11 @@ python tb/run_tb.py --list                # list the cases
 | `solver` | 4 | `--T` and `--phi-m` accepted and reported; bad temperature rejected; +0.2 eV work function shifts V_t by +0.2 V with SS and DIBL unchanged; SS rises about in proportion to T, V_t falls, I_off rises |
 | `mobility` | 7 | `--mobility full` and `doping` against golden values; I_on and g_m lower than with constant mobility; SS and DIBL unchanged by mobility; I_on rises with E_c; unknown model rejected |
 | `body` | 4 | `--vbs` on the CLI and in the log; `sweep --param vbs`: V_t up and I_on, I_off down with reverse body bias, SS in range, gamma golden value and below long-channel theory; `mueff`: mu_eff falls with E_eff, golden value, depletion charge = sqrt(2 q eps N_a (2 phi_F + V_SB)) at V_BS = 0 and -2 V |
-| `workflow` | 7 | the seven everyday commands exactly as a user runs them (`idvg`, `idvd`, `extract --output`, `profile`, `sweep --param vbs`, `mueff`, `maps`): every output file present, golden values, cross-checks between commands (same I_D from `idvg`, `idvd` and `profile`) |
+| `workflow` | 8 | the eight everyday commands exactly as a user runs them (`idvg`, `idvd`, `extract --output`, `profile`, `sweep --param vbs`, `mueff`, `maps`, `ade run`): every output file present, golden values, cross-checks between commands (same I_D from `idvg`, `idvd` and `profile`) |
+| `ade` | 2 | `ade show` panel from `tb/ade_state.yaml`; `ade run`: operating point and DC sweep, all specs pass, I_D and V_th golden values, I_D = `extract` I_on |
 | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
 
-Run tags: `smoke` (23 cases, ~30 s) on every push, `regression` (52 cases, ~20 min on 2 cores,
+Run tags: `smoke` (24 cases, ~30 s) on every push, `regression` (53 cases, ~20 min on 2 cores,
 ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit
