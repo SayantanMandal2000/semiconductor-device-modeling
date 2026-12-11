@@ -94,8 +94,12 @@ windows.
 - `tests/test_mobility.py`, `tests/test_solver_features.py`, `tests/test_small_signal.py`,
   `tests/test_body_bias.py`, `tests/test_show.py` (with plots of mobility, temperature,
   C_gg, g_m/I_D, channel profile, body effect and mu_eff with substrate bias).
-- Testbench: new categories `mobility`, `solver`, `smallsignal` and `body`, the
-  `file_contains` check kind and log checks; 68 cases and 389 checks.
+- Testbench: new categories `mobility`, `solver`, `smallsignal`, `body` and `workflow`
+  (the seven everyday commands exactly as a user runs them, with golden values and
+  cross-checks between commands), the `file_contains` check kind and log checks;
+  75 cases and 437 checks.
+- CI (`tb.yml`): every push runs the `smoke` and `workflow` cases and shows the CSV
+  results as tables (`tb/outputs_summary.py`) and the plots in the job summary.
 
 ### Validation
 - Universal mobility: mu_eff versus E_eff for N_a = 5e17, 1e18 and 2e18 cm^-3

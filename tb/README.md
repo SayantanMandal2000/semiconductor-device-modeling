@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (68 cases, 389 checks)
+## Cases (75 cases, 437 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -33,9 +33,10 @@ python tb/run_tb.py --list                # list the cases
 | `solver` | 4 | `--T` and `--phi-m` accepted and reported; bad temperature rejected; +0.2 eV work function shifts V_t by +0.2 V with SS and DIBL unchanged; SS rises about in proportion to T, V_t falls, I_off rises |
 | `mobility` | 7 | `--mobility full` and `doping` against golden values; I_on and g_m lower than with constant mobility; SS and DIBL unchanged by mobility; I_on rises with E_c; unknown model rejected |
 | `body` | 4 | `--vbs` on the CLI and in the log; `sweep --param vbs`: V_t up and I_on, I_off down with reverse body bias, SS in range, gamma golden value and below long-channel theory; `mueff`: mu_eff falls with E_eff, golden value, depletion charge = sqrt(2 q eps N_a (2 phi_F + V_SB)) at V_BS = 0 and -2 V |
+| `workflow` | 7 | the seven everyday commands exactly as a user runs them (`idvg`, `idvd`, `extract --output`, `profile`, `sweep --param vbs`, `mueff`, `maps`): every output file present, golden values, cross-checks between commands (same I_D from `idvg`, `idvd` and `profile`) |
 | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
 
-Run tags: `smoke` (23 cases, ~30 s) on every push, `regression` (45 cases, ~20 min on 2 cores,
+Run tags: `smoke` (23 cases, ~30 s) on every push, `regression` (52 cases, ~20 min on 2 cores,
 ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit
@@ -83,3 +84,18 @@ The **testbench** workflow runs the smoke cases on every push to `mosfet` and on
 requests, and the full regression on manual runs (*Actions → testbench → Run workflow*),
 weekly, and on `mosfet-v*` tags. Each run shows the case table in the job summary and
 uploads `tb-results/` (logs, CSVs, plots) as an artifact.
+
+## In CI
+
+`.github/workflows/tb.yml` runs `smoke,workflow` on every push and pull request (about 3 min), and
+`all` weekly, on `mosfet-v*` tags and on demand. The job summary shows the pass/fail table, then
+the **CSV results of every workflow case as tables** (`tb/outputs_summary.py`) and **their plots**
+(published to the `ci-plots` branch by `scripts/publish_ci_plots.sh`). All case outputs, logs and
+plots are in the `tb-results-*` artifact for 30 days.
+
+Run the same locally:
+
+```bash
+python tb/run_tb.py --tag smoke,workflow -j 2
+python tb/outputs_summary.py            # markdown tables of the workflow outputs
+```

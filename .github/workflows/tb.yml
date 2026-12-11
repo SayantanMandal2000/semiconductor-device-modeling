@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "cases to run: smoke, regression or all"
+        description: "cases to run: smoke, workflow, regression, all, or a comma list"
         default: "all"
 
 permissions:
-  contents: read
+  contents: write          # publish the plots to the ci-plots branch
   checks: write
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then t="${{ inputs.tag }}"
           elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.ref_type }}" = "tag" ]; then t="all"
-          else t="smoke"; fi
+          else t="smoke,workflow"; fi        # every push and PR: quick checks + the workflow commands
           echo "tag=$t" >> "$GITHUB_OUTPUT"
           echo "Running testbench cases: $t"
 
@@ -49,6 +49,19 @@ jobs:
         run: |
           f=$(ls -t tb-results/*/report.md 2>/dev/null | head -1)
           if [ -n "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; else echo "No testbench report." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Simulation outputs (CSV tables)
+        if: always()
+        run: python tb/outputs_summary.py --plots tb-plots >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show plots in the job summary
+        if: >-
+          always() && hashFiles('scripts/publish_ci_plots.sh') != '' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish_ci_plots.sh tb-plots
 
       - name: Upload testbench results
         id: artifact

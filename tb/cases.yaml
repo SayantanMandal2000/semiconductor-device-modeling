@@ -3,7 +3,7 @@
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body
+#                       smallsignal | body | workflow
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -2600,3 +2600,308 @@ cases:
       op: ratio
       min: 1.1
       max: 1.6
+- id: wf_1_idvg
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 1: transfer curves at V_DS = 0.05 and 1 V with small-signal files (pmmd-sim idvg)'
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0:1.2:0.1
+  - --vds
+  - 0.05,1.0
+  checks:
+  - exit_code: 0
+  - files:
+    - idvg.csv
+    - idvg.png
+    - small_signal_VDS_0.05V.csv
+    - small_signal_VDS_1V.csv
+    - run.json
+    - run.log
+  - csv_rows:
+      file: idvg.csv
+      rows: 13
+  - csv_monotonic:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_1V
+      direction: increasing
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_1V
+      row: 10
+      expected: 737.5
+      rel: 0.01
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      row: 10
+      expected: 181.5
+      rel: 0.01
+  - csv_range:
+      file: small_signal_VDS_1V.csv
+      column: gm_over_ID_per_V
+      min: 0
+      max: 38.7
+  - csv_value:
+      file: small_signal_VDS_1V.csv
+      column: fT_GHz
+      row: 10
+      expected: 125.3
+      rel: 0.03
+  - file_contains:
+      file: run.log
+      text: SUMMARY     status=ok
+- id: wf_2_idvd
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 2: output curves at V_GS = 0.6, 0.8, 1.0 V with g_ds (pmmd-sim idvd)'
+  args:
+  - idvd
+  - --L
+  - 100nm
+  - --vgs
+  - 0.6,0.8,1.0
+  - --vds
+  - 0:1.2:0.1
+  checks:
+  - exit_code: 0
+  - files:
+    - idvd.csv
+    - gds.csv
+    - idvd.png
+    - run.json
+  - csv_rows:
+      file: idvd.csv
+      rows: 13
+  - csv_monotonic:
+      file: idvd.csv
+      column: ID_uA_per_um_VGS_1V
+      direction: increasing
+  - csv_monotonic:
+      file: gds.csv
+      column: gds_uS_per_um_VGS_1V
+      direction: decreasing
+  - compare:
+      a:
+        file: idvd.csv
+        column: ID_uA_per_um_VGS_1V
+        row: 10
+      b:
+        case: wf_1_idvg
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: 10
+      op: ratio
+      expected: 1.0
+      rel: 0.001
+- id: wf_3_extract
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 3: all figures of merit with the output curve (pmmd-sim extract --output)'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --output
+  checks:
+  - exit_code: 0
+  - files:
+    - figures_of_merit.csv
+    - idvg.csv
+    - small_signal.csv
+    - extract.png
+    - run.json
+  - csv_rows:
+      file: figures_of_merit.csv
+      rows: 18
+  - fom:
+      quantity: vt_lin
+      expected: 0.1166
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 72.19
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 22.79
+      rel: 0.05
+  - fom:
+      quantity: i_on
+      expected: 737.5
+      rel: 0.01
+  - fom:
+      quantity: gm_id_max
+      expected: 32.22
+      rel: 0.03
+  - fom:
+      quantity: cgg_on
+      expected: 1.697
+      rel: 0.03
+  - fom:
+      quantity: ft_on
+      expected: 124.9
+      rel: 0.05
+  - fom:
+      quantity: intrinsic_gain
+      expected: 25.04
+      rel: 0.05
+  - fom:
+      quantity: cgd_sat
+      expected: 0.2284
+      rel: 0.05
+- id: wf_4_profile
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 4: channel profile at V_GS = 1 V, V_DS = 0.05, 0.5, 1 V (pmmd-sim profile)'
+  args:
+  - profile
+  - --L
+  - 100nm
+  - --vgs
+  - '1.0'
+  - --vds
+  - 0.05,0.5,1.0
+  checks:
+  - exit_code: 0
+  - files:
+    - profile.csv
+    - profile_summary.csv
+    - profile.png
+    - run.json
+  - csv_rows:
+      file: profile_summary.csv
+      rows: 3
+  - csv_value:
+      file: profile_summary.csv
+      column: v_max_cm_per_s
+      row: -1
+      expected: 10000000.0
+      rel: 0.1
+  - csv_value:
+      file: profile_summary.csv
+      column: x_peak_nm
+      row: -1
+      expected: 136
+      abs: 8
+  - csv_trend:
+      file: profile_summary.csv
+      x: VDS_V
+      y: Ex_peak_V_per_cm
+      direction: increasing
+  - compare:
+      a:
+        file: profile_summary.csv
+        column: ID_uA_per_um
+        row: -1
+      b:
+        case: wf_1_idvg
+        file: idvg.csv
+        column: ID_uA_per_um_VDS_1V
+        row: 10
+      op: ratio
+      expected: 1.0
+      rel: 0.001
+- id: wf_5_body
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 5: body-bias sweep V_BS = 0, -0.5, -1 V and gamma (pmmd-sim sweep --param vbs)'
+  args:
+  - sweep
+  - --param
+  - vbs
+  - --values
+  - 0,-0.5,-1
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - sweep.csv
+    - body_effect.csv
+    - sweep.png
+    - run.json
+  - csv_rows:
+      file: sweep.csv
+      rows: 3
+  - csv_trend:
+      file: sweep.csv
+      x: vbs (V)
+      y: V_t,lin (V)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: vbs (V)
+      y: I_off (uA/um)
+      direction: increasing
+  - csv_value:
+      file: body_effect.csv
+      column: value
+      row: 0
+      expected: 0.2617
+      rel: 0.03
+- id: wf_6_mueff
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 6: effective mobility, L = 400 nm, field model (pmmd-sim mueff)'
+  args:
+  - mueff
+  - --L
+  - 400nm
+  - --mobility
+  - field
+  - --vgs
+  - 0.6:1.4:0.2
+  checks:
+  - exit_code: 0
+  - files:
+    - mueff.csv
+    - mueff.png
+    - run.json
+  - csv_rows:
+      file: mueff.csv
+      rows: 5
+  - csv_monotonic:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      direction: decreasing
+  - csv_value:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      row: 2
+      expected: 191.7
+      rel: 0.02
+- id: wf_7_maps
+  tags:
+  - regression
+  - workflow
+  description: 'workflow 7: 2D potential and electron maps, L = 50 nm, off state at V_DS = 1 V (pmmd-sim maps)'
+  args:
+  - maps
+  - --L
+  - 50nm
+  - --vgs
+  - '0'
+  - --vds
+  - '1.0'
+  checks:
+  - exit_code: 0
+  - files:
+    - maps.png
+    - fields.npz
+    - surface_potential.csv
+    - run.json
+  - file_contains:
+      file: run.log
+      text: SUMMARY     status=ok
