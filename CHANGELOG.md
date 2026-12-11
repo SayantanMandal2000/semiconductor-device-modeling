@@ -100,6 +100,11 @@ windows.
   75 cases and 437 checks.
 - CI (`tb.yml`): every push runs the `smoke` and `workflow` cases and shows the CSV
   results as tables (`tb/outputs_summary.py`) and the plots in the job summary.
+- `scripts/premerge.sh`: runs locally what CI runs (repository checks, ruff, pytest,
+  testbench) with a pass/fail table and a report; `--quick`, `--full`, and
+  `--install-hook` to run it before every `git push`. The same script runs in CI
+  (`premerge.yml`, every push to `mosfet` and every PR) with annotations and the
+  report in the job summary.
 
 ### Validation
 - Universal mobility: mu_eff versus E_eff for N_a = 5e17, 1e18 and 2e18 cm^-3

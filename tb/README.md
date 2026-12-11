@@ -99,3 +99,28 @@ Run the same locally:
 python tb/run_tb.py --tag smoke,workflow -j 2
 python tb/outputs_summary.py            # markdown tables of the workflow outputs
 ```
+
+## Before you push: `scripts/premerge.sh`
+
+Runs locally what CI runs, and prints a pass/fail table:
+
+```bash
+bash scripts/premerge.sh               # same as CI on a push (~15 min): repo checks, ruff, all pytest, smoke+workflow testbench
+bash scripts/premerge.sh --quick       # ~3 min: no slow tests, smoke testbench only
+bash scripts/premerge.sh --full        # ~35 min: like a release tag: every testbench case
+bash scripts/premerge.sh --install-hook   # run --quick automatically before every git push
+```
+
+Repository checks: generated files (`logs/`, `sim-results/`, `tb-results/`, `test-results/`) must not
+be tracked, no merge-conflict markers, `pmmd` installed from this checkout, Python 3.10 or newer;
+warnings for whitespace errors, uncommitted changes, being on `main`, being behind `origin`, and
+`src/` changes without a CHANGELOG entry. Everything is saved in `test-results/premerge_<time>/`
+(`report.md` with the step table, testbench report and workflow CSV tables; one log per step;
+`plots/`). Exit code 0 means ready to push. CI additionally runs pytest on Python 3.10, 3.11 and 3.12.
+
+The same script runs in CI: `.github/workflows/premerge.yml` runs `scripts/premerge.sh --ci` on every
+push to `mosfet` and every pull request (any level on demand from the Actions tab). In GitHub
+Actions it compares with the PR base or the previous commit, shows failures and warnings as
+annotations on the commit or PR, writes the report (step table, testbench report, workflow CSV
+tables) to the job summary and uploads the logs as the `premerge-*` artifact. Add `premerge` as a
+required status check in a branch ruleset to block merging when it fails.
