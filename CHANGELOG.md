@@ -4,41 +4,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
-### Added (branch `mosfet`, towards mosfet-v0.4.0)
-- Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume
-  flux at the gate electrode, overlaps included), `extract.gate_capacitance`,
-  `extract.transit_frequency`; `pmmd-sim extract` reports C_gg at V_on, f_T at V_on,
-  f_T,max and, with `--output`, C_gd in saturation. Verified against C_ox: C_gg/C_ox(L + 2 L_ov)
-  is 0.3 in depletion and 1.04 in strong inversion; in long-channel saturation it falls to
-  the textbook 2/3 L plus overlaps.
-- Transconductance efficiency g_m/I_D (`extract.gm_over_id`, `gm_id_max` in `extract`);
-  its maximum equals ln10/SS (32.2 /V for SS = 71.5 mV/dec at L = 100 nm).
-- `idvg` writes `small_signal_VDS_<V>.csv` (g_m, g_m/I_D, Q_G, C_gg, f_T versus V_GS),
-  `idvd` writes `gds.csv`, `extract` writes `small_signal.csv`.
-- Channel profile, `DD2D.channel_profile()` and the new command `pmmd-sim profile`:
-  along the channel the conduction-band edge, surface potential, lateral field,
-  electron sheet density, average velocity I_D/qN, surface mobility and charge
-  centroid; the barrier height and position, the injection velocity at the barrier top,
-  the peak lateral field and its position. Writes `profile.csv`,
-  `profile_summary.csv` and a four-panel `profile.png`.
-- Current-continuity check, `DD2D.continuity_error()` = |I_S - I_D| / I_D, logged on
-  every `bias_point` (`cont_err`, with the gate charge `qg_C_cm`); points above 1 % are
-  logged as WARNING and the run summary reports `cont_err_max`. It is ~1e-10 in strong
-  inversion and shows that currents below ~1e-7 uA/um (V_GS < -0.3 V on the default
-  device) sit at the numerical floor of the solver.
-- `tests/test_small_signal.py` (5 tests, 2 plots) and a `smallsignal` testbench category:
-  64 cases, 367 checks.
-- `--show` on every plotting command (or `PMMD_SHOW=1`; `--no-show` overrides): after
-  the run the plots open in interactive matplotlib windows (QtAgg, TkAgg, GTK or macOS,
-  `PMMD_BACKEND` to force one). Without a display or GUI toolkit it opens the saved PNGs
-  in the system image viewer (Windows Photos from Windows and WSL, `open`, `xdg-open`)
-  and says why. The choice is logged (`display` event). New module `pmmd.plotting.show`
-  and `tests/test_show.py` (6 tests, no real windows).
+## [mosfet-v0.3.0] - 2026-12-11
+Branch `mosfet`: mobility models, temperature, gate work function, body bias, small-signal
+and channel analysis, a faster and more robust solver, production-style run logs and plot
+windows.
 
-## [mosfet-v0.3.0] - 2026-12-10
-Branch `mosfet`: mobility models, temperature, gate work function, faster and more robust solver.
-
-### Added
+### Added: physics and models
 - Mobility models in the drift-diffusion simulator, `DD2D(mobility=...)` and
   `pmmd-sim --mobility`:
   - `constant`: mu0 (default; unchanged results)
@@ -48,57 +19,121 @@ Branch `mosfet`: mobility models, temperature, gate work function, faster and mo
     mu = mu_low / [1 + (E_perp / E_c)^nu], E_c = 1.5 MV/cm, nu = 1.5
   - `full`: Caughey-Thomas and vertical-field degradation together
   Velocity saturation (`vsat`) still applies on top of every model.
-- `DD2D.perpendicular_field()`: |E_y| on the silicon nodes.
+  `DD2D.perpendicular_field()` gives |E_y| on the silicon nodes.
 - Temperature: `MOS2D` / `DD2D(T=...)`, `pmmd-sim --T`. V_T, n_i(T) (Varshni band gap),
   E_g(T); low-field mobility ~ (T/300)^-1.5; v_sat(T) = 2.4e7 / (1 + 0.8 e^(T/600))
   normalised to the 300 K value. Nothing changes at 300 K.
 - Gate work function: `phi_m=` / `pmmd-sim --phi-m` (default n+ poly, 4.05 eV); the
   threshold voltage shifts one-for-one with phi_m (metal-gate V_t tuning).
+- Body (substrate) bias: `solve_dd(..., VBS=)` or the `vb` attribute, `pmmd-sim --vbs`
+  on every command, sweepable (`sweep --param vbs`). The substrate row is the body
+  contact and holes follow phi_p = V_B. A `vbs` sweep fits the body-effect coefficient,
+  V_t = V_t0 + gamma (sqrt(2 phi_F + V_SB) - sqrt(2 phi_F)), and compares it with the
+  long-channel theory sqrt(2 q eps_Si N_a)/C_ox (`body_effect.csv`).
+
+### Added: analysis outputs
+- Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume
+  flux at the gate electrode, overlaps included), `extract.gate_capacitance`,
+  `extract.transit_frequency`; `pmmd-sim extract` reports C_gg at V_on, f_T at V_on,
+  f_T,max and, with `--output`, C_gd in saturation.
+- Transconductance efficiency g_m/I_D (`extract.gm_over_id`, `gm_id_max` in `extract`).
+- `idvg` writes `small_signal_VDS_<V>.csv` (g_m, g_m/I_D, Q_G, C_gg, f_T versus V_GS),
+  `idvd` writes `gds.csv`, `extract` writes `small_signal.csv`.
+- Channel profile, `DD2D.channel_profile()` and `pmmd-sim profile`: along the channel
+  the conduction-band edge, surface potential, lateral field, electron sheet density,
+  average velocity I_D/qN, surface mobility and charge centroid; the barrier height and
+  position, the injection velocity at the barrier top, the peak lateral field and its
+  position (`profile.csv`, `profile_summary.csv`, four-panel `profile.png`).
+- Effective mobility, `DD2D.effective_mobility()` and `pmmd-sim mueff`:
+  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/2)/eps_Si at mid-channel,
+  with the surface field from the oxide field (Gauss), so Q_dep includes body bias
+  (`mueff.csv`, `mueff.png`).
+- Current-continuity check, `DD2D.continuity_error()` = |I_S - I_D| / I_D: ~1e-11 in
+  strong inversion; above 1 % it marks points below the numerical current floor of the
+  solver (deep off-state, e.g. V_GS < -0.3 V on the default device). Logged on every
+  bias point; such points are WARNINGs and are left out of the `extract` fits.
+  `drain_current(at="body")` gives the substrate electron current.
+
+### Added: solver
 - Bias extrapolation: each sweep point starts from a linear extrapolation of the last
   two solutions (14 % fewer Gummel iterations, identical results); `extrapolate=False`
   turns it off.
 - Adaptive bias stepping: a point that does not converge is reached through
-  recursively halved bias steps (`max_split`, default 4); the number of splits is
-  logged.
+  recursively halved bias steps (`max_split`, default 4), body bias included.
+
+### Added: run logs and plots
 - Run logs in a dedicated folder `logs/` (ignored by git), in the style of production
   tools. Every run gets an 8-character run ID and writes
   `logs/pmmd-sim/<command>_<time>_<run id>.log` with three parts: a header (ISO 8601
   start time with UTC offset, exact command, working directory, user and host,
   platform, Python and package versions, git branch / commit / uncommitted changes),
-  structured `key=value` events (`device`, one `bias_point` per bias with I_D, Gummel
-  iterations, convergence, splits and time; WARNING for split points, ERROR for failed
-  ones; `gummel_iter` with `--log-level DEBUG`), and a summary (status, exit code, wall
-  time, bias points converged/failed, splits, Gummel total/mean/max, solver time,
+  structured `key=value` events (`device`; one `bias_point` per bias with V_GS, V_DS,
+  V_BS, I_D, gate charge, Gummel iterations, convergence, splits, continuity error and
+  time; WARNING for split or below-floor points, ERROR for failed ones; `gummel_iter`
+  with `--log-level DEBUG`), and a summary (status, exit code, wall time, bias points
+  converged/failed, splits, Gummel total/mean/max, solver time, worst continuity error,
   warnings, errors, peak memory, artifacts). A JSON-lines twin (`.jsonl`) holds the same
   events for scripts. `history.log` (aligned table, rotated at 5 MB) and
   `history.jsonl` get one record per run, failed runs included; each results folder
   gets a `run.json` manifest. Only the newest 200 run logs are kept. `--log-dir` or
   `PMMD_LOG_DIR` move the folder; `pmmd.logs.enable("name")` / `pmmd.logs.finish()`
   give the same logs from Python or notebooks.
-- CLI: `--mobility`, `--ecrit`, `--T`, `--phi-m`; `ecrit`, `T` and `phi_m` can be swept;
-  `run.log` records the bias-step splits; no traceback when the output is piped into
-  a command that closes early (e.g. `head`).
-- `tests/test_mobility.py`: model limits, Caughey-Thomas values on channel and
-  source/drain edges, ordering of the models, transconductance roll-off and
-  universal mobility, with two plots.
-- `tests/test_solver_features.py`: temperature, work function, extrapolation and
-  adaptive stepping, with a temperature plot.
-- Testbench: new `mobility` (5) and `solver` (4) categories and log checks (`file_contains` check kind); 61 cases and
-  342 checks.
+- `--show` on every plotting command (or `PMMD_SHOW=1`; `--no-show` overrides): after
+  the run the plots open in interactive matplotlib windows (QtAgg, TkAgg, GTK or macOS;
+  `PMMD_BACKEND` forces one). Without a display or GUI toolkit it opens the saved PNGs
+  in the system image viewer (Windows Photos from Windows and WSL, `open`, `xdg-open`)
+  and says why. New module `pmmd.plotting.show`.
+
+### Added: CLI
+- New commands `profile` and `mueff`; options `--mobility`, `--ecrit`, `--T`,
+  `--phi-m`, `--vbs`, `--show`, `--log-dir`, `--log-level`; `ecrit`, `T`, `phi_m` and `vbs`
+  can be swept; no traceback when the output is piped into a command that closes early
+  (e.g. `head`).
+
+### Added: tests
+- `tests/test_mobility.py`, `tests/test_solver_features.py`, `tests/test_small_signal.py`,
+  `tests/test_body_bias.py`, `tests/test_show.py` (with plots of mobility, temperature,
+  C_gg, g_m/I_D, channel profile, body effect and mu_eff with substrate bias).
+- Testbench: new categories `mobility`, `solver`, `smallsignal` and `body`, the
+  `file_contains` check kind and log checks; 68 cases and 389 checks.
 
 ### Validation
 - Universal mobility: mu_eff versus E_eff for N_a = 5e17, 1e18 and 2e18 cm^-3
-  collapses onto one curve within 3.2 % (mu_eff = 191 cm^2/Vs at 1.1 MV/cm).
-- With the full model g_m peaks just above threshold and falls to 45 % of its
+  collapses onto one curve within 3.2 % (191 cm^2/Vs at 1.1 MV/cm), and for
+  V_BS = 0, -1, -2 V within 6.3 %.
+- Body effect (L = 400 nm): V_t is linear in sqrt(2 phi_F + V_SB) (residual 0.1 mV);
+  gamma = 0.297 V^1/2 against 0.334 from long-channel theory. At L = 100 nm gamma =
+  0.251 (charge sharing); reverse body bias improves SS (72.2 to 68.2 mV/dec at -2 V)
+  and raises DIBL. The solver's depletion charge matches
+  sqrt(2 q eps_Si N_a (2 phi_F + V_SB)) within 2-5 %.
+- C_gg/C_ox(L + 2 L_ov) is 0.3 in depletion and 1.04 in strong inversion; in
+  long-channel saturation it falls to the textbook 2/3 L plus overlaps.
+- g_m/I_D,max equals ln10/SS (32.2 /V for SS = 71.5 mV/dec at L = 100 nm).
+- Channel profile at L = 100 nm, V_GS = 1 V: the velocity saturates at 1.0e7 cm/s at the
+  drain end, the peak lateral field sits at the drain junction and the injection
+  velocity rises with V_DS; in subthreshold the drain lowers the source barrier (DIBL).
+- With the full mobility model g_m peaks just above threshold and falls to 45 % of its
   maximum at V_GS = 1.6 V; at L = 100 nm I_on drops to 78 % and g_m,max to 77 %
-  of the constant-mobility values.
-- SS and DIBL are unchanged by the mobility model (within 1.6 % and 1.8 mV/V).
-- A +0.2 eV gate work function shifts V_t by +0.200 V with SS unchanged (0.004 %).
-- Temperature (L = 400 nm): SS = 59, 72, 86, 101 mV/dec at 250, 300, 350, 400 K
-  (about proportional to T, plus the rise of m with T); dV_t/dT = -0.96 mV/K.
-- All earlier golden values are unchanged.
+  of the constant-mobility values. SS and DIBL are unchanged by the mobility model.
+- A +0.2 eV gate work function shifts V_t by +0.200 V with SS unchanged.
+- Temperature (L = 400 nm): SS = 59, 72, 86, 101 mV/dec at 250, 300, 350, 400 K;
+  dV_t/dT = -0.96 mV/K.
 
 ### Fixed
+- Side-wall boundary: only the n+ part of each side wall is now a source/drain contact;
+  the p-type wall below the junctions is a zero-flux boundary and the substrate row is
+  the only body contact. Before, the p-type wall below the drain was held at V_DS,
+  which acted like an extra drain contact reaching into the body.
+  Linear-region currents change by less than 0.5 %; at V_DS = 1 V I_on by -0.2 % and
+  I_off by -1 % (L = 100 nm) to -3 % (L = 45 nm). All testbench golden values hold
+  within their tolerances except one, corrected below.
+- SS of the N_a = 2e18 device (`dev_Na2e18`) is 76.5 mV/dec, not 70.7: the old fit
+  included a point below the numerical current floor. SS now rises with body doping as
+  it should (72.2 mV/dec at 1e18).
+- Terminal currents now count every edge leaving a contact (also vertical edges along
+  the wall), so source and drain currents agree to ~1e-11.
+- `extract` leaves points below the numerical current floor out of its fits; before, a
+  coarse V_GS step with reverse body bias could give an SS below 60 mV/dec.
 - Plots no longer print "findfont: Font family 'TeX Gyre Termes' not found"
   when that font is not installed; the IEEE style keeps only installed fonts.
 

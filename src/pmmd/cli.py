@@ -7,6 +7,8 @@
     pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
 
     pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
+    pmmd-sim mueff   --L 400nm --mobility field --vbs -1
+    pmmd-sim sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
 
 Every command prints a table and writes CSV, PNG and a log to
 sim-results/<command>_<timestamp>/ (or --out DIR). --show (or PMMD_SHOW=1) opens the
@@ -28,6 +30,7 @@ import numpy as np
 from . import __version__
 
 UA_PER_UM = 1e2           # A/cm -> uA/um
+Q_E = 1.602176634e-19     # C
 GRIDS = {"fast": 2e-7, "normal": 1e-7, "fine": 0.5e-7}
 UNITS = {"nm": 1e-7, "um": 1e-4, "cm": 1.0, "m": 100.0}
 LOG = logging.getLogger("pmmd.cli")
@@ -79,6 +82,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--phi-m", type=float, default=None,
                    help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
     g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
+    g.add_argument("--vbs", type=float, default=0.0,
+                   help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
     m = p.add_argument_group("model")
     m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
     m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
@@ -105,13 +110,17 @@ def make_device(a, **override):
     from .solvers import DD2D
     kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid],
               mobility=a.mobility, ecrit=a.ecrit, T=a.T, phi_m=a.phi_m)
+    vbs = override.pop("vbs", a.vbs)
     kw.update(override)
-    return DD2D(**kw)
+    d = DD2D(**kw)
+    d.vb = float(vbs)                 # body bias held for every point of the run
+    return d
 
 
 def describe(a) -> str:
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
-    extra = (f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
+    extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
+             + (f", V_BS = {a.vbs:g} V" if a.vbs else ""))
     return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm{extra}, "
             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
@@ -169,14 +178,17 @@ def solve_point(d, vg, vd):
 FC_PER_UM = 1e11            # C/cm (charge per cm of width) -> fC/um
 
 
-def transfer(a, vgs, vds, qg: list | None = None):
-    """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` if given."""
+def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None):
+    """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` and whether
+    the point is above the numerical current floor (continuity error below CONT_ERR_WARN) to ``ok``."""
     d = make_device(a)
     out = []
     for v in vgs:
         out.append(solve_point(d, v, vds))
         if qg is not None:
             qg.append(d.gate_charge() * FC_PER_UM)
+        if ok is not None:
+            ok.append(d.continuity_error() <= d.CONT_ERR_WARN)
     return np.array(out)
 
 
@@ -285,13 +297,18 @@ def cmd_idvd(a) -> int:
 def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     from .extract import figures_of_merit as fom
     vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}")
-    qg_sat, qg_out = [], []
-    lin = transfer(a, vgs, a.vds_lin)
-    sat = transfer(a, vgs, a.vds_sat, qg_sat)
+    qg_sat, qg_out, ok_lin, ok_sat = [], [], [], []
+    lin = transfer(a, vgs, a.vds_lin, ok=ok_lin)
+    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat)
     vds = voltages(f"0.05:{a.vds_sat}:0.05")
     out = output(a, vds, a.von, qg_out) if a.output else None
-    res = fom(vgs, lin, sat, a.vds_lin, a.vds_sat, a.icrit, a.von,
-              vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat),
+    # leave points below the numerical current floor (deep off-state) out of the fits
+    keep = np.array(ok_lin) & np.array(ok_sat)
+    if not keep.all():
+        say(f"  {int((~keep).sum())} deep-off point(s) below the numerical current floor "
+            f"(V_GS <= {vgs[~keep].max():g} V) left out of the extraction")
+    res = fom(vgs[keep], lin[keep], sat[keep], a.vds_lin, a.vds_sat, a.icrit, a.von,
+              vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
               qg_out=np.array(qg_out) if out is not None else None)
     from .logs import event
     event(LOG, logging.INFO, "figures_of_merit", **{k: float(f"{v:.6g}") for k, v in res.items()})
@@ -412,8 +429,55 @@ def cmd_profile(a) -> int:
     return 0
 
 
+def cmd_mueff(a) -> int:
+    d = out_dir(a, "mueff"); start_log(d, "mueff", a)
+    say(f"effective mobility at V_DS = {a.vds:g} V  |  {describe(a)}")
+    dev = make_device(a)
+    rows = []
+    for vg in a.vgs:
+        solve_point(dev, float(vg), a.vds)
+        r = dev.effective_mobility()
+        rows.append([float(vg), dev.drain_current() * UA_PER_UM, r["n_inv"], r["e_eff"] / 1e6, r["mu_eff"],
+                     r["q_dep"] / Q_E])
+    hdr = ["VGS_V", "ID_uA_per_um", "N_inv_cm2", "E_eff_MV_per_cm", "mu_eff_cm2_per_Vs", "N_dep_cm2"]
+    write_csv(d / "mueff.csv", hdr, rows)
+    say(); say(table(["V_GS (V)", "I_D (uA/um)", "N_inv (cm^-2)", "E_eff (MV/cm)", "mu_eff (cm^2/Vs)"],
+                     [r[:5] for r in rows], ["{:.3g}", "{:.4g}", "{:.3g}", "{:.3f}", "{:.1f}"]))
+    say("  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/2)/eps_Si at mid-channel; "
+        "use a long channel and a small V_DS")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.36))
+        ok = [r for r in rows if r[2] > 1e11]                      # strong inversion only
+        ax[0].plot([r[3] for r in ok], [r[4] for r in ok], "o-")
+        ax[0].set_xlabel("$E_{eff}$ (MV/cm)"); ax[0].set_ylabel(r"$\mu_{eff}$ (cm$^2$/V s)")
+        ax[0].set_title(r"(a) effective mobility", fontsize=7)
+        ax[1].semilogy([r[0] for r in rows], [r[2] for r in rows], "o-")
+        ax[1].set_xlabel("$V_{GS}$ (V)"); ax[1].set_ylabel("$N_{inv}$ (cm$^{-2}$)")
+        ax[1].set_title("(b) inversion charge (mid-channel)", fontsize=7)
+        fig.tight_layout(); fig.savefig(d / "mueff.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
 SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg,
-             "ecrit": float, "T": positive, "phi_m": float}
+             "ecrit": float, "T": positive, "phi_m": float, "vbs": float}
+
+
+def body_effect(a, vbs, vt) -> dict:
+    """Fit V_t = V_t0 + gamma (sqrt(2 phi_F + V_SB) - sqrt(2 phi_F)) to a V_BS sweep.
+
+    Returns gamma (V^1/2), V_t0 and the long-channel theory gamma = sqrt(2 q eps_Si N_a) / C_ox
+    with 2 phi_F = 2 V_T ln(N_a / n_i); short channels give a smaller gamma (charge sharing).
+    """
+    from .constants import EPS0, EPS_SI, Q
+    dev = make_device(a)
+    two_phif = 2 * dev.vt * np.log(a.Na / dev.ni)
+    x = np.sqrt(two_phif - np.asarray(vbs, dtype=float))         # V_SB = -V_BS
+    gamma, intercept = np.polyfit(x, np.asarray(vt, dtype=float), 1)
+    theory = np.sqrt(2 * Q * EPS_SI * a.Na) / (dev.kd * EPS0 / a.tox)
+    return dict(gamma=float(gamma), vt0=float(intercept + gamma * np.sqrt(two_phif)), gamma_theory=float(theory),
+                two_phi_f=float(two_phif))
 
 
 def cmd_sweep(a) -> int:
@@ -431,11 +495,20 @@ def cmd_sweep(a) -> int:
         rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
                      res["i_on"], res["i_off"], res["on_off"]])
         say(f"  {a.param} = {shown:g}: done in {time.perf_counter() - t0:.0f} s")
-    unit = " (nm)" if a.param in ("L", "tox", "xj") else ""
+    unit = " (nm)" if a.param in ("L", "tox", "xj") else (" (V)" if a.param == "vbs" else "")
     hdr = [f"{a.param}{unit}", "V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)",
            "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"]
     write_csv(d / "sweep.csv", hdr, rows)
     say(); say(table(hdr, rows, ["{:g}", "{:.3f}", "{:.3f}", "{:.1f}", "{:.1f}", "{:.4g}", "{:.3g}", "{:.3g}"]))
+    if a.param == "vbs" and len(values) >= 2:
+        be = body_effect(a, values, [r[1] for r in rows])
+        write_csv(d / "body_effect.csv", ["quantity", "value", "unit"],
+                  [["gamma", be["gamma"], "V^0.5"], ["gamma_theory_long_channel", be["gamma_theory"], "V^0.5"],
+                   ["vt0_lin", be["vt0"], "V"], ["two_phi_F", be["two_phi_f"], "V"]])
+        from .logs import event
+        event(LOG, logging.INFO, "body_effect", **{k: round(v, 5) for k, v in be.items()})
+        say(f"  body-effect coefficient gamma = {be['gamma']:.3f} V^1/2 from V_t,lin  (long-channel theory "
+            f"sqrt(2 q eps_Si N_a)/C_ox = {be['gamma_theory']:.3f}, 2 phi_F = {be['two_phi_f']:.3f} V)")
     if not a.no_plot:
         plt, ieee = figure()
         x = np.array([r[0] for r in rows])
@@ -543,6 +616,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
     s.set_defaults(func=cmd_maps)
 
+    s = sub.add_parser("mueff", help="effective mobility versus effective field (linear region)")
+    add_device_args(s)
+    s.add_argument("--vgs", type=voltages, default=voltages("0.5:1.5:0.1"), help="V_GS values (default 0.5:1.5:0.1)")
+    s.add_argument("--vds", type=float, default=0.02, help="small V_DS for the linear region (default 0.02)")
+    s.set_defaults(func=cmd_mueff)
+
     s = sub.add_parser("profile", help="along the channel: band edge, charge, velocity, field; injection velocity")
     add_device_args(s)
     s.add_argument("--vgs", type=float, default=1.0, help="V_GS (default 1.0)")
@@ -552,7 +631,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat"}
+VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs"}
 
 
 def _join_negative_values(argv: list[str]) -> list[str]:

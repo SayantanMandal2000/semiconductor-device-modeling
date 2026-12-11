@@ -3,7 +3,7 @@
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal
+#                       smallsignal | body
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -949,7 +949,7 @@ cases:
       abs: 0.01
   - fom:
       quantity: ss_lin
-      expected: 70.7
+      expected: 76.46
       rel: 0.03
   - fom:
       quantity: dibl
@@ -2434,3 +2434,169 @@ cases:
       column: Ec_top_eV
       min: 0.2
       max: 0.3
+- id: bb_cli_vbs
+  tags:
+  - smoke
+  - cli
+  - body
+  description: --vbs takes a negative value and is applied to every bias point (logged)
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - 0.5,1.0
+  - --vds
+  - '0.05'
+  - --vbs
+  - '-1'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_rows:
+      file: idvg.csv
+      rows: 2
+  - file_contains:
+      file: run.log
+      text: 'vbs=-1 '
+  - file_contains:
+      file: run.log
+      text: V_BS = -1 V
+- id: bb_body_effect_L100
+  tags:
+  - regression
+  - physics
+  - body
+  description: 'reverse body bias, L = 100 nm: V_t up, I_on and I_off down, SS better, DIBL up; gamma below long-channel theory'
+  args:
+  - sweep
+  - --param
+  - vbs
+  - --values
+  - 0,-0.5,-1,-2
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - files:
+    - sweep.csv
+    - body_effect.csv
+    - sweep.png
+  - csv_trend:
+      file: sweep.csv
+      x: vbs (V)
+      y: V_t,lin (V)
+      direction: decreasing
+  - csv_trend:
+      file: sweep.csv
+      x: vbs (V)
+      y: I_off (uA/um)
+      direction: increasing
+  - csv_trend:
+      file: sweep.csv
+      x: vbs (V)
+      y: I_on (uA/um)
+      direction: increasing
+  - csv_range:
+      file: sweep.csv
+      column: SS (mV/dec)
+      min: 60
+      max: 75
+  - csv_value:
+      file: body_effect.csv
+      column: value
+      row: 0
+      expected: 0.2509
+      rel: 0.03
+  - compare:
+      a:
+        file: body_effect.csv
+        column: value
+        row: 0
+      b:
+        file: body_effect.csv
+        column: value
+        row: 1
+      op: ratio
+      min: 0.5
+      max: 1.0
+  - file_contains:
+      file: run.log
+      text: body_effect
+- id: bb_mueff_L400
+  tags:
+  - regression
+  - mobility
+  - body
+  description: 'effective mobility, L = 400 nm, field model: mu_eff falls with E_eff; depletion charge = theory'
+  args:
+  - mueff
+  - --L
+  - 400nm
+  - --mobility
+  - field
+  - --vgs
+  - 0.6:1.4:0.2
+  checks:
+  - exit_code: 0
+  - files:
+    - mueff.csv
+    - mueff.png
+  - csv_monotonic:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      direction: decreasing
+  - csv_monotonic:
+      file: mueff.csv
+      column: E_eff_MV_per_cm
+      direction: increasing
+  - csv_value:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      row: 2
+      expected: 191.68
+      rel: 0.02
+  - csv_range:
+      file: mueff.csv
+      column: N_dep_cm2
+      min: 3.3e+12
+      max: 3.9e+12
+- id: bb_mueff_vbs
+  tags:
+  - regression
+  - mobility
+  - body
+  description: 'effective mobility at V_BS = -2 V: depletion charge sqrt(2 q eps N_a (2 phi_F + 2)) and higher E_eff'
+  args:
+  - mueff
+  - --L
+  - 400nm
+  - --mobility
+  - field
+  - --vgs
+  - 0.6:1.4:0.2
+  - --vbs
+  - '-2'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_range:
+      file: mueff.csv
+      column: N_dep_cm2
+      min: 5.9e+12
+      max: 6.6e+12
+  - compare:
+      a:
+        file: mueff.csv
+        column: E_eff_MV_per_cm
+        row: 0
+      b:
+        case: bb_mueff_L400
+        file: mueff.csv
+        column: E_eff_MV_per_cm
+        row: 0
+      op: ratio
+      min: 1.1
+      max: 1.6

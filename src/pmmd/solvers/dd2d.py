@@ -56,7 +56,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from ..constants import Q
+from ..constants import EPS0, EPS_SI, Q
 from ..logs import event
 from .poisson2d_bulk import MOS2D
 
@@ -106,6 +106,7 @@ class DD2D(MOS2D):
         self.history: list[int] = []
         self.extrapolate = extrapolate
         self.splits = 0
+        self.VB = None                 # body bias of the last converged point
         self._depth = 0
         self._recent: list = []
 
@@ -134,15 +135,19 @@ class DD2D(MOS2D):
         s._ea = np.concatenate([ex_a, ey_a]); s._eb = np.concatenate([ex_b, ey_b])
         s._eh = np.concatenate([ex_h, ey_h]); s._ew = np.concatenate([ex_w, ey_w])
         s._n_xedges = ex_a.size
-        # Dirichlet nodes for electrons: source column, drain column, substrate row (silicon only)
+        # Dirichlet nodes for electrons: n+ source and drain contacts on the side walls, substrate row
+        src, drn = s.wall_contacts()
         dm = np.zeros((nx, ny), bool)
-        dm[0, j0:] = True; dm[-1, j0:] = True; dm[:, -1] = True
+        dm[0, src] = True; dm[-1, drn] = True; dm[:, -1] = True
         s._ndir = dm.ravel()
         s._si_nodes = np.zeros((nx, ny), bool); s._si_nodes[:, j0:] = True
         s._si_flat = s._si_nodes.ravel()
         # edges leaving the source and drain columns, for the terminal currents
-        s._src_edges = np.where(ex_a < ny)[0]                  # i = 0 -> i = 1
-        s._drn_edges = np.where(ex_b >= (nx - 1) * ny)[0]      # i = nx-2 -> i = nx-1
+        # terminal currents: net flux through every edge with exactly one end on the contact
+        s._contact_edges = {}
+        for name, nodes in (("source", idx(0, src)), ("drain", idx(nx - 1, drn)), ("body", idx(I, ny - 1))):
+            ina, inb = np.isin(s._ea, nodes), np.isin(s._eb, nodes)
+            s._contact_edges[name] = (np.where(ina & ~inb)[0], np.where(inb & ~ina)[0])
 
     # ------------------------------------------------------------------ edge mobility
     def _temperature_factors(self):
@@ -206,7 +211,7 @@ class DD2D(MOS2D):
         A = sp.csr_matrix((vals, (rows, cols)), shape=(N, N))
         # Dirichlet rows (contacts) and dummy rows for oxide nodes
         fix = s._ndir | ~s._si_flat
-        phin_c = np.zeros((s.nx, s.ny)); phin_c[-1, :] = VDS
+        phin_c = s.contact_phi(VDS)
         nval = np.where(s._si_flat, s.ni * np.exp((pf - phin_c.ravel()) / s.vt), 1.0)
         keep = ~fix
         A = A.tocsr()
@@ -255,12 +260,22 @@ class DD2D(MOS2D):
         return s.psi, s.phin.copy()
 
     def solve_dd(self, VG: float, VDS: float, tol: float = 1e-6, maxit: int = 300, damp: float = 1.0,
-                 max_split: int = 4):
-        """Self-consistent drift-diffusion solution at (VG, VDS). Reuses (or extrapolates) the last
-        solutions as the initial guess; splits the bias step if the point does not converge."""
+                 max_split: int = 4, VBS: float | None = None):
+        """Self-consistent drift-diffusion solution at (VG, VDS), source grounded. Reuses (or
+        extrapolates) the last solutions as the initial guess; splits the bias step if the point
+        does not converge.
+
+        VBS  body-source voltage (V); None keeps the present body potential ``vb`` (default 0).
+             Negative VBS reverse-biases the source/drain junctions and raises V_t (body effect).
+        """
         s = self
         t0 = time.perf_counter()
         splits0 = s.splits
+        VB = s.vb if VBS is None else float(VBS)
+        vb_prev = s.VB if s.VB is not None else VB
+        if VB != vb_prev:
+            s._recent = []                    # no extrapolation across a change of body bias
+        s.vb = VB
         if s.psi is None:  # first call: source/drain split of the quasi-Fermi level as the guess
             s.phin = np.where(s.X > 0.5 * (s.xs + s.xd), VDS, 0.0)
             event(LOG, logging.INFO, "device", L_nm=round(s.L * 1e7, 4), tox_nm=round(s.tox * 1e7, 4),
@@ -271,19 +286,20 @@ class DD2D(MOS2D):
         psi, phin, n, its, ok = s._gummel(VG, VDS, phin0, psi0, tol, maxit, damp)
         if not ok and psi0 is not None and s.psi is not None and max_split > 0 and hasattr(s, "VG"):
             # adaptive bias stepping: go half way from the last converged point, then on to the target
-            g_mid, d_mid = 0.5 * (s.VG + VG), 0.5 * (s.VDS + VDS)
+            g_mid, d_mid, b_mid = 0.5 * (s.VG + VG), 0.5 * (s.VDS + VDS), 0.5 * (vb_prev + VB)
             s.splits += 1
             event(LOG, logging.WARNING, "bias_split", vgs=round(VG, 6), vds=round(VDS, 6), gummel=its,
                   mid_vgs=round(g_mid, 6), mid_vds=round(d_mid, 6), depth=s._depth + 1)
             s._depth += 1
             try:
-                s.solve_dd(g_mid, d_mid, tol, maxit, damp, max_split - 1)
+                s.solve_dd(g_mid, d_mid, tol, maxit, damp, max_split - 1, VBS=b_mid)
             finally:
                 s._depth -= 1
+                s.vb = VB
             psi, phin, n, its2, ok = s._gummel(VG, VDS, s.phin.copy(), s.psi, tol, maxit, damp)
             its += its2
         s.psi, s.phin, s.n = psi, phin, n
-        s.VG, s.VDS = VG, VDS
+        s.VG, s.VDS, s.VB = VG, VDS, VB
         s._mu = s._edge_mobility(phin.ravel(), psi)
         s.history.append(its)
         s.converged = ok
@@ -294,19 +310,23 @@ class DD2D(MOS2D):
             cerr = s.continuity_error()
             level = (logging.ERROR if not ok else
                      logging.WARNING if nsplit or cerr > s.CONT_ERR_WARN else logging.INFO)
-            event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), id_A_cm=float(f"{i_d:.6g}"),
-                  id_uA_um=float(f"{i_d * 1e2:.6g}"), qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
+            event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), vbs=round(VB, 6),
+                  id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
+                  qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
                   converged=bool(ok), splits=nsplit, cont_err=float(f"{cerr:.3g}"),
                   time_s=round(time.perf_counter() - t0, 3))
         return psi
 
     # ------------------------------------------------------------------ terminal quantities
     def drain_current(self, at: str = "source") -> float:
-        """Drain current per cm of width (A/cm), from the edge currents at the source (or drain) contact."""
+        """Drain current per cm of width (A/cm), from the net edge currents at the source (or drain)
+        contact. ``at="body"`` gives the electron current into the substrate contact (body current,
+        same sign convention; ~0 without generation)."""
         s = self
-        Jab = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)
-        e = s._src_edges if at == "source" else s._drn_edges
-        return float(-np.sum(Jab[e] * s._ew[e]))
+        Jab = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu) * s._ew
+        out_, in_ = s._contact_edges[at]
+        flow_in = np.sum(Jab[in_]) - np.sum(Jab[out_])        # conventional current into the contact set
+        return float(flow_in if at == "source" else -flow_in)
 
     def continuity_error(self) -> float:
         """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).
@@ -376,6 +396,28 @@ class DD2D(MOS2D):
                     x_top_nm=x[k_top] * 1e7, Ec_top_eV=float(Ec[k_top]),
                     N_top=float(N[k_top]), v_inj=float(v[k_top]), Ex_peak=float(abs(Ex[k_pk])),
                     x_peak_nm=x[k_pk] * 1e7, v_max=float(v[ch].max()))
+
+    def effective_mobility(self) -> dict:
+        """Effective mobility and effective field at mid-channel (use a small V_DS, linear region).
+
+        mu_eff = I_D L / (q N_inv V_DS)                       (cm^2/V s)
+        E_eff  = (Q_dep + Q_inv / 2) / eps_Si = E_s - q N_inv / (2 eps_Si)   (V/cm)
+
+        The surface field E_s comes from the oxide field by Gauss's law (eps_ox E_ox = eps_Si E_s;
+        the oxide holds no charge, so E_ox is exact), so Q_dep = eps_Si E_s - q N_inv includes
+        any body bias. Returns dict(e_eff, mu_eff, n_inv, q_dep) with charges in C/cm^2.
+        """
+        s = self
+        i = int(np.argmin(np.abs(s.x - 0.5 * (s.xs + s.xd))))
+        j0 = s.j0
+        # pure-oxide segment (the edge on the interface uses a mixed permittivity)
+        e_ox = (s.psi[i, j0 - 2] - s.psi[i, j0 - 1]) / (s.y[j0 - 1] - s.y[j0 - 2])
+        e_s = s.kd * EPS0 * e_ox / EPS_SI
+        n_inv = float(np.trapezoid(s.n[i, j0:], s.y[j0:]))
+        q_inv = Q * n_inv
+        mu = s.drain_current() * s.L / (q_inv * s.VDS) if s.VDS > 0 and n_inv > 0 else float("nan")
+        return dict(e_eff=float(e_s - q_inv / (2 * EPS_SI)), mu_eff=float(mu), n_inv=n_inv,
+                    q_dep=float(EPS_SI * e_s - q_inv))
 
     def inversion_charge(self, x: float) -> float:
         """Electron sheet density (cm^-2) at lateral position x, integrated through the silicon."""

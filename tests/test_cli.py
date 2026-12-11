@@ -165,3 +165,23 @@ def test_profile_and_small_signal_outputs(tmp_path):
                      "--out", str(tmp_path / "g"), "--log-dir", str(logs)]) == 0
     hdr = (tmp_path / "g" / "small_signal_VDS_0.05V.csv").read_text(encoding="utf-8").splitlines()[0]
     assert hdr == "VGS_V,ID_uA_per_um_VDS_0.05V,gm_uS_per_um,gm_over_ID_per_V,QG_fC_per_um,Cgg_fF_per_um,fT_GHz"
+
+
+def test_body_bias_options(tmp_path):
+    import json
+    logs = tmp_path / "logs"
+    assert cli.main(["idvg", "--L", "100nm", "--vgs", "0.5,1.0", "--vds", "0.05", "--vbs", "-1", "--no-plot",
+                     "--out", str(tmp_path / "g"), "--log-dir", str(logs)]) == 0
+    log = next((logs / "pmmd-sim").glob("idvg_*.log")).read_text(encoding="utf-8")
+    assert "V_BS = -1 V" in log and "vbs=-1 " in log
+    assert cli.main(["sweep", "--param", "vbs", "--values", "0,-1", "--L", "100nm", "--vg-step", "0.25", "--no-plot",
+                     "--out", str(tmp_path / "s"), "--log-dir", str(logs)]) == 0
+    rows = dict(r.split(",")[:2] for r in (tmp_path / "s" / "body_effect.csv").read_text(encoding="utf-8")
+                .splitlines()[1:])
+    assert 0.1 < float(rows["gamma"]) < float(rows["gamma_theory_long_channel"])
+    assert cli.main(["mueff", "--L", "400nm", "--mobility", "field", "--vgs", "0.8,1.2", "--no-plot",
+                     "--out", str(tmp_path / "m"), "--log-dir", str(logs)]) == 0
+    hdr = (tmp_path / "m" / "mueff.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert hdr == "VGS_V,ID_uA_per_um,N_inv_cm2,E_eff_MV_per_cm,mu_eff_cm2_per_Vs,N_dep_cm2"
+    last = json.loads((tmp_path / "m" / "run.json").read_text(encoding="utf-8"))
+    assert last["summary"]["bias_points"] == 2

@@ -57,6 +57,7 @@ class MOS2D:
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
         s.phi_m = CHI_SI if phi_m is None else float(phi_m)
+        s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
         s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
         s.xs, s.xd = lsd, lsd + L
         if hc is None:
@@ -99,16 +100,35 @@ class MOS2D:
     def _eq(self, net, phi):
         return phi + self.vt * np.arcsinh(net / (2 * self.ni))
 
+    def wall_contacts(self):
+        """Row indices of the source (x = 0) and drain (x = end) contacts: the n+ silicon nodes
+        of each side wall. The p-type wall below the junctions is a zero-flux (Neumann)
+        boundary; the body contact is the substrate row at the bottom."""
+        si = self.y > -1e-12
+        return (np.where(si & (self.net[0, :] > 0))[0], np.where(si & (self.net[-1, :] > 0))[0])
+
+    def contact_phi(self, VDS):
+        """Quasi-Fermi potential of the boundary contact nodes (V): n+ source 0, n+ drain VDS,
+        and the p-type substrate row at the body potential ``vb``."""
+        s = self
+        phi = np.full((s.nx, s.ny), float(s.vb))
+        ntype = s.net > 0
+        phi[0, :] = np.where(ntype[0, :], 0.0, s.vb)
+        phi[-1, :] = np.where(ntype[-1, :], VDS, s.vb)
+        phi[:, -1] = s.vb
+        return phi
+
     def _solve(self, VG, VDS, phin, psi0, tol=1e-9, maxit=80):
         s = self
         nx, ny = s.nx, s.ny
         dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
         gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
         dmask[gate, 0] = True; dval[gate, 0] = VG - (s.phi_m - CHI_SI - s.eg / 2)
-        jsi = np.where(s.Y[0] > -1e-12)[0]
-        dmask[0, jsi] = True; dval[0, jsi] = s._eq(s.net[0, jsi], 0.0)
-        dmask[-1, jsi] = True; dval[-1, jsi] = s._eq(s.net[-1, jsi], VDS)
-        dmask[:, -1] = True; dval[:, -1] = s._eq(s.net[:, -1], 0.0)
+        cphi = s.contact_phi(VDS)
+        src, drn = s.wall_contacts()                  # n+ part of the side walls only
+        dmask[0, src] = True; dval[0, src] = s._eq(s.net[0, src], cphi[0, src])
+        dmask[-1, drn] = True; dval[-1, drn] = s._eq(s.net[-1, drn], cphi[-1, drn])
+        dmask[:, -1] = True; dval[:, -1] = s._eq(s.net[:, -1], cphi[:, -1])
         if psi0 is None:
             psi = np.where(s.si, s._eq(s.net, phin), 0.0)
             for i in range(nx):
@@ -121,7 +141,7 @@ class MOS2D:
         free = ~dmask.ravel()
         it = 0
         for it in range(maxit):  # noqa: B007
-            n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp(-psi / s.vt)
+            n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp((s.vb - psi) / s.vt)
             F = s.A @ psi.ravel() + (Q * (p - n + s.net) * s.vol).ravel()
             Jm = (s.A + sp.diags((-Q * (n + p) / s.vt * s.vol).ravel())).tocsr()[free][:, free]
             d = spla.spsolve(Jm.tocsc(), -F[free])
