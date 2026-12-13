@@ -109,7 +109,9 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   (f_T with `cross(H21, 1)`), and the operating point gains `gmb`, `cgs`, `cgd`, `cgb`,
   `cdg`, `cdd` and `ft_h21`.
 - `tests/test_compact_ac.py` (9 tests); testbench categories `compact` and `ac`, workflow
-  cases `wf_9_rsd` and `wf_10_ac`.
+  cases `wf_9_rsd` and `wf_10_ac`. The premerge check (locally and in CI on every push and
+  PR) runs every pytest test, slow ones included, and the testbench `smoke`, `workflow`,
+  `compact` and `ac` cases, with their CSV tables in the report and job summary.
 
 ### Added: ADE-style session (`pmmd-sim ade`)
 - A light flavour of Cadence ADE L for the MOS solver: one state file

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Pre-merge check: run locally what CI runs on GitHub, before you push or merge.
 #
-#   bash scripts/premerge.sh               # same as CI on a push (~15 min): lint, all pytest, smoke+workflow testbench
-#   bash scripts/premerge.sh --quick       # fast check (~3 min): lint, pytest without slow tests, smoke testbench
+#   bash scripts/premerge.sh               # same as CI on a push (~25 min): lint, all pytest (slow included),
+#                                          #   testbench smoke + workflow + compact (R_SD, virtual-source fit) + ac
+#   bash scripts/premerge.sh --quick       # fast check (~6 min): lint, pytest without slow tests, smoke testbench
 #   bash scripts/premerge.sh --full        # like a release tag / weekly run (~35 min): lint, all pytest, all testbench
 #   bash scripts/premerge.sh --install-hook   # run --quick automatically before every `git push`
 #
@@ -61,7 +62,7 @@ if [ -z "$JOBS" ]; then
 fi
 case $LEVEL in
   quick) PYTEST_ARGS=(-m "not slow"); TB_TAG=smoke ;;
-  ci)    PYTEST_ARGS=();              TB_TAG=smoke,workflow ;;
+  ci)    PYTEST_ARGS=();              TB_TAG=smoke,workflow,compact,ac ;;
   full)  PYTEST_ARGS=();              TB_TAG=all ;;
 esac
 STAMP=$(date +%Y%m%d_%H%M%S)
@@ -149,7 +150,7 @@ run_step "testbench ($TB_TAG)" testbench.log $PY tb/run_tb.py --tag "$TB_TAG" -j
 
 TB_RUN=$(grep -oE 'tb-results/[^ ]+' "$OUT/testbench.log" 2>/dev/null | tail -1)
 if [ -n "$TB_RUN" ] && [ -d "$TB_RUN" ] && [[ "$TB_TAG" == *workflow* || "$TB_TAG" == all ]]; then
-  $PY tb/outputs_summary.py --run "$TB_RUN" --plots "$OUT/plots" > "$OUT/outputs.md" 2>&1 || true
+  $PY tb/outputs_summary.py --run "$TB_RUN" --tag workflow,compact,ac --plots "$OUT/plots" > "$OUT/outputs.md" 2>&1 || true
 fi
 
 # ------------------------------------------------------------------ report

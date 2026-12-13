@@ -48,7 +48,7 @@ def csv_table(path: pathlib.Path) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run", type=pathlib.Path, default=None, help="tb-results/<run> folder (default: newest)")
-    ap.add_argument("--tag", default="workflow", help="cases to summarise (default workflow)")
+    ap.add_argument("--tag", default="workflow", help="cases to summarise: a tag or a comma list (default workflow)")
     ap.add_argument("--plots", type=pathlib.Path, default=None, help="copy the plots here as <case>__<plot>.png")
     ap.add_argument("--cases", type=pathlib.Path, default=ROOT / "tb" / "cases.yaml")
     a = ap.parse_args()
@@ -60,7 +60,8 @@ def main() -> int:
             print("No testbench results.")
             return 0
         run = runs[-1]
-    cases = [c for c in yaml.safe_load(open(a.cases, encoding="utf-8"))["cases"] if a.tag in c.get("tags", [])]
+    tags = {t.strip() for t in a.tag.split(",") if t.strip()}
+    cases = [c for c in yaml.safe_load(open(a.cases, encoding="utf-8"))["cases"] if tags & set(c.get("tags", []))]
     cases = [c for c in cases if (run / c["id"]).is_dir()]
     if not cases:
         print(f"No `{a.tag}` cases in {run.name}.")
@@ -68,7 +69,7 @@ def main() -> int:
     if a.plots:
         a.plots.mkdir(parents=True, exist_ok=True)
 
-    print(f"## Simulation outputs ({a.tag} cases)\n")
+    print(f"## Simulation outputs ({', '.join(sorted(tags))} cases)\n")
     for c in cases:
         d = run / c["id"]
         print(f"### {c['id']}\n\n{c.get('description', '')}\n")

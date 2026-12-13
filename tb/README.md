@@ -108,8 +108,9 @@ python tb/outputs_summary.py            # markdown tables of the workflow output
 Runs locally what CI runs, and prints a pass/fail table:
 
 ```bash
-bash scripts/premerge.sh               # same as CI on a push (~15 min): repo checks, ruff, all pytest, smoke+workflow testbench
-bash scripts/premerge.sh --quick       # ~3 min: no slow tests, smoke testbench only
+bash scripts/premerge.sh               # same as CI on a push (~25 min): repo checks, ruff, all pytest (slow included),
+                                       #   testbench smoke + workflow + compact + ac
+bash scripts/premerge.sh --quick       # ~6 min: no slow tests, smoke testbench only
 bash scripts/premerge.sh --full        # ~35 min: like a release tag: every testbench case
 bash scripts/premerge.sh --install-hook   # run --quick automatically before every git push
 ```
@@ -118,7 +119,8 @@ Repository checks: generated files (`logs/`, `sim-results/`, `tb-results/`, `tes
 be tracked, no merge-conflict markers, `pmmd` installed from this checkout, Python 3.10 or newer;
 warnings for whitespace errors, uncommitted changes, being on `main`, being behind `origin`, and
 `src/` changes without a CHANGELOG entry. Everything is saved in `test-results/premerge_<time>/`
-(`report.md` with the step table, testbench report and workflow CSV tables; one log per step;
+(`report.md` with the step table, testbench report and the CSV tables of the workflow, compact and ac
+cases; one log per step;
 `plots/`). Exit code 0 means ready to push. CI additionally runs pytest on Python 3.10, 3.11 and 3.12.
 
 The same script runs in CI: `.github/workflows/premerge.yml` runs `scripts/premerge.sh --ci` on every

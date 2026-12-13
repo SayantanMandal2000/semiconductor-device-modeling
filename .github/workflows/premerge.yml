@@ -1,6 +1,7 @@
 name: premerge
-# Runs scripts/premerge.sh, the same check you run locally before pushing:
-# repository checks, ruff, pytest and the testbench, with one pass/fail table.
+# Runs scripts/premerge.sh, the same check you run locally before pushing: repository checks,
+# ruff, every pytest test (slow included) and the testbench smoke, workflow, compact (R_SD,
+# virtual-source fit) and ac cases, with one pass/fail table and the CSV results in the summary.
 # Make "premerge" a required status check in the branch ruleset to block merging when it fails.
 on:
   push:
