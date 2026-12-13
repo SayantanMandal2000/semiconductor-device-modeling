@@ -123,6 +123,12 @@ warnings for whitespace errors, uncommitted changes, being on `main`, being behi
 cases; one log per step;
 `plots/`). Exit code 0 means ready to push. CI additionally runs pytest on Python 3.10, 3.11 and 3.12.
 
+Shared settings live in `ci/common.cfg`: testbench tags per level (`TB_TAGS_QUICK`, `TB_TAGS_CI`,
+`TB_TAGS_FULL`), parallel jobs, lint paths, the quick pytest marker, Python versions, branch rules and
+generated folders. `premerge.sh` sources it (`--config FILE` for another one); the workflows load it
+with `bash ci/load_config.sh`, which exports every key to the following steps. Change a value once
+and the local check and CI follow.
+
 The same script runs in CI: `.github/workflows/premerge.yml` runs `scripts/premerge.sh --ci` on every
 push to `mosfet` and every pull request (any level on demand from the Actions tab). In GitHub
 Actions it compares with the PR base or the previous commit, shows failures and warnings as

@@ -112,6 +112,11 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   cases `wf_9_rsd` and `wf_10_ac`. The premerge check (locally and in CI on every push and
   PR) runs every pytest test, slow ones included, and the testbench `smoke`, `workflow`,
   `compact` and `ac` cases, with their CSV tables in the report and job summary.
+- `ci/common.cfg`: one configuration for the premerge script and the CI workflows
+  (testbench tags per level, parallel jobs, lint paths, quick pytest marker, Python
+  version and matrix, branch rules, generated folders); `ci/load_config.sh` exports it in
+  GitHub Actions; `premerge.sh --config FILE`. `tb.yml` now runs the same cases as the
+  premerge check on a push (it ran `smoke,workflow` only).
 
 ### Added: ADE-style session (`pmmd-sim ade`)
 - A light flavour of Cadence ADE L for the MOS solver: one state file

@@ -1,4 +1,5 @@
 name: testbench
+# Case tags, parallel jobs and Python version come from ci/common.cfg.
 on:
   push:
     branches: [mosfet]
@@ -24,9 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Load ci/common.cfg
+        run: bash ci/load_config.sh
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
       - name: Install
@@ -35,14 +39,15 @@ jobs:
       - name: Select cases
         id: sel
         run: |
+          # tags from ci/common.cfg: the same cases as the premerge check on a push / PR
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then t="${{ inputs.tag }}"
-          elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.ref_type }}" = "tag" ]; then t="all"
-          else t="smoke,workflow"; fi        # every push and PR: quick checks + the workflow commands
+          elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.ref_type }}" = "tag" ]; then t="$TB_TAGS_FULL"
+          else t="$TB_TAGS_CI"; fi
           echo "tag=$t" >> "$GITHUB_OUTPUT"
           echo "Running testbench cases: $t"
 
       - name: Run testbench (${{ steps.sel.outputs.tag }})
-        run: python tb/run_tb.py --tag ${{ steps.sel.outputs.tag }} -j 4
+        run: python tb/run_tb.py --tag "${{ steps.sel.outputs.tag }}" -j "$TB_JOBS_MAX"
 
       - name: Job summary
         if: always()
@@ -52,7 +57,7 @@ jobs:
 
       - name: Simulation outputs (CSV tables)
         if: always()
-        run: python tb/outputs_summary.py --plots tb-plots >> "$GITHUB_STEP_SUMMARY"
+        run: python tb/outputs_summary.py --tag "$SUMMARY_TAGS" --plots tb-plots >> "$GITHUB_STEP_SUMMARY"
 
       - name: Show plots in the job summary
         if: >-

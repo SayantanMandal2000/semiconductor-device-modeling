@@ -8,7 +8,11 @@
 #   bash scripts/premerge.sh --install-hook   # run --quick automatically before every `git push`
 #
 # Options: --keep-going (run every step even after a failure), --verbose (stream each step's
-# output), -j N (testbench cases in parallel; default: CPU count, at most 4).
+# output), -j N (testbench cases in parallel; default: CPU count, at most TB_JOBS_MAX),
+# --config FILE (default ci/common.cfg, or $PREMERGE_CONFIG).
+#
+# Settings shared with the CI workflows (testbench tags per level, lint paths, Python versions,
+# branch rules, generated folders) live in ci/common.cfg; this script only orchestrates.
 #
 # Every step's output goes to test-results/premerge_<time>/; report.md there has the table of
 # steps, the git state and the testbench workflow outputs (CSV tables). Exit code 0 = ready to push.
@@ -18,7 +22,7 @@
 # turns failures and warnings into annotations and writes report.md to the job summary.
 set -uo pipefail
 
-LEVEL=ci; KEEP_GOING=0; VERBOSE=0; JOBS=""
+LEVEL=ci; KEEP_GOING=0; VERBOSE=0; JOBS=""; CONFIG="${PREMERGE_CONFIG:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --quick) LEVEL=quick ;;
@@ -27,6 +31,7 @@ while [ $# -gt 0 ]; do
     --keep-going) KEEP_GOING=1 ;;
     --verbose|-v) VERBOSE=1 ;;
     -j) JOBS="$2"; shift ;;
+    --config) CONFIG="$2"; shift ;;
     --install-hook) INSTALL_HOOK=1 ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "premerge: unknown option $1 (see --help)"; exit 2 ;;
@@ -36,6 +41,20 @@ done
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "premerge: run inside the repository"; exit 2; }
 cd "$ROOT"
+
+# ------------------------------------------------------------------ shared configuration
+# defaults, overridden by ci/common.cfg
+PYTHON_MATRIX="3.10 3.11 3.12"; LINT_PATHS="src tests tb"; PYTEST_MARK_QUICK="not slow"
+TB_TAGS_QUICK="smoke"; TB_TAGS_CI="smoke,workflow"; TB_TAGS_FULL="all"; TB_JOBS_MAX=4
+SUMMARY_TAGS="workflow"; DEV_BRANCH="mosfet"; PROTECTED_BRANCH="main"
+GENERATED_DIRS="logs sim-results tb-results test-results"; CHANGELOG_FILE="CHANGELOG.md"
+CONFIG="${CONFIG:-ci/common.cfg}"
+if [ -f "$CONFIG" ]; then
+  # shellcheck disable=SC1090
+  . "$CONFIG"
+else
+  echo "premerge: warning: $CONFIG not found, using built-in defaults"; CONFIG="(built-in defaults)"
+fi
 
 if [ "${INSTALL_HOOK:-0}" = 1 ]; then
   hook="$(git rev-parse --git-path hooks)/pre-push"
@@ -58,12 +77,12 @@ else
 fi
 if [ -z "$JOBS" ]; then
   JOBS=$( (nproc || sysctl -n hw.ncpu || echo 2) 2>/dev/null | head -1 )
-  [ "$JOBS" -gt 4 ] && JOBS=4
+  [ "$JOBS" -gt "$TB_JOBS_MAX" ] && JOBS=$TB_JOBS_MAX
 fi
 case $LEVEL in
-  quick) PYTEST_ARGS=(-m "not slow"); TB_TAG=smoke ;;
-  ci)    PYTEST_ARGS=();              TB_TAG=smoke,workflow,compact,ac ;;
-  full)  PYTEST_ARGS=();              TB_TAG=all ;;
+  quick) PYTEST_ARGS=(-m "$PYTEST_MARK_QUICK"); TB_TAG=$TB_TAGS_QUICK ;;
+  ci)    PYTEST_ARGS=();                         TB_TAG=$TB_TAGS_CI ;;
+  full)  PYTEST_ARGS=();                         TB_TAG=$TB_TAGS_FULL ;;
 esac
 STAMP=$(date +%Y%m%d_%H%M%S)
 OUT="test-results/premerge_$STAMP"
@@ -97,19 +116,22 @@ run_step() {
 }
 
 echo "${B}premerge ($LEVEL)${N}  pytest ${PYTEST_ARGS[*]:-all}, testbench $TB_TAG, -j $JOBS  ->  $OUT"
+echo "config: $CONFIG"
 echo
 
 # ------------------------------------------------------------------ 1. repository checks
 printf "%s▶ repository checks%s\n" "$B" "$N"
 t0=$SECONDS; bad=0
 BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}}"
-[ "$BRANCH" = main ] && warn "you are on 'main', which is the frozen course repository; MOSFET work goes on 'mosfet'"
-tracked=$(git ls-files logs sim-results tb-results test-results | head -5)
+[ "$BRANCH" = "$PROTECTED_BRANCH" ] && warn "you are on '$PROTECTED_BRANCH', which is frozen; the work goes on '$DEV_BRANCH'"
+# shellcheck disable=SC2086
+tracked=$(git ls-files $GENERATED_DIRS | head -5)
 if [ -n "$tracked" ]; then
   echo "  ${R}generated files are tracked by git${N} (remove with 'git rm -r --cached <dir>'):"; echo "$tracked" | sed 's/^/    /'
   bad=1
 fi
-for d in logs/ sim-results/ tb-results/ test-results/; do
+for d in $GENERATED_DIRS; do
+  d="${d%/}/"
   git check-ignore -q "$d" 2>/dev/null || git check-ignore -q "${d}x" 2>/dev/null || warn "$d is not in .gitignore"
 done
 markers=$(git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' 2>/dev/null | head -5)
@@ -130,8 +152,8 @@ BASE="${PREMERGE_BASE:-}"
 [ -z "$BASE" ] && [ $CI = 0 ] && BASE="origin/$BRANCH"
 if [ -n "$BASE" ] && git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
   changed=$(git diff --name-only "$BASE"...HEAD; git diff --name-only HEAD)
-  if echo "$changed" | grep -q '^src/' && ! echo "$changed" | grep -q '^CHANGELOG.md$'; then
-    warn "src/ changed since $(git rev-parse --short "$BASE" 2>/dev/null || echo "$BASE") but CHANGELOG.md did not"
+  if echo "$changed" | grep -q '^src/' && ! echo "$changed" | grep -qx "$CHANGELOG_FILE"; then
+    warn "src/ changed since $(git rev-parse --short "$BASE" 2>/dev/null || echo "$BASE") but $CHANGELOG_FILE did not"
   fi
   if [ $CI = 0 ]; then
     behind=$(git rev-list --count "HEAD..$BASE" 2>/dev/null || echo 0)
@@ -144,13 +166,14 @@ else printf "  %sFAIL%s\n" "$R" "$N"; record "repository checks" FAIL "$dt"; FAI
 
 # ------------------------------------------------------------------ 2-4. the CI steps
 if command -v ruff >/dev/null 2>&1; then RUFF=(ruff); else RUFF=("$PY" -m ruff); fi
-run_step "lint (ruff src tests tb)" ruff.log "${RUFF[@]}" check src tests tb
+# shellcheck disable=SC2086
+run_step "lint (ruff $LINT_PATHS)" ruff.log "${RUFF[@]}" check $LINT_PATHS
 run_step "pytest (${PYTEST_ARGS[*]:-all tests})" pytest.log $PY -m pytest "${PYTEST_ARGS[@]}" -p no:cacheprovider
 run_step "testbench ($TB_TAG)" testbench.log $PY tb/run_tb.py --tag "$TB_TAG" -j "$JOBS"
 
 TB_RUN=$(grep -oE 'tb-results/[^ ]+' "$OUT/testbench.log" 2>/dev/null | tail -1)
 if [ -n "$TB_RUN" ] && [ -d "$TB_RUN" ] && [[ "$TB_TAG" == *workflow* || "$TB_TAG" == all ]]; then
-  $PY tb/outputs_summary.py --run "$TB_RUN" --tag workflow,compact,ac --plots "$OUT/plots" > "$OUT/outputs.md" 2>&1 || true
+  $PY tb/outputs_summary.py --run "$TB_RUN" --tag "$SUMMARY_TAGS" --plots "$OUT/plots" > "$OUT/outputs.md" 2>&1 || true
 fi
 
 # ------------------------------------------------------------------ report
@@ -159,7 +182,8 @@ fi
   echo
   echo "- time: $(date '+%Y-%m-%d %H:%M:%S %z')"
   echo "- branch: $BRANCH @ $(git rev-parse --short HEAD)$( [ "$dirty" != 0 ] && [ $CI = 0 ] && echo " + $dirty uncommitted file(s)")$( [ $CI = 1 ] && echo " (GitHub Actions, compared with $( [ -n "$BASE" ] && git rev-parse --short "$BASE" 2>/dev/null || echo nothing))")"
-  echo "- python: $($PY --version 2>&1); CI also runs 3.10, 3.11 and 3.12"
+  echo "- python: $($PY --version 2>&1); CI also runs pytest on ${PYTHON_MATRIX// /, }"
+  echo "- config: $CONFIG (testbench $TB_TAG, lint $LINT_PATHS)"
   echo
   echo "| step | result | time (s) |"
   echo "|---|---|---|"

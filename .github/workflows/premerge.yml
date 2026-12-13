@@ -2,6 +2,7 @@ name: premerge
 # Runs scripts/premerge.sh, the same check you run locally before pushing: repository checks,
 # ruff, every pytest test (slow included) and the testbench smoke, workflow, compact (R_SD,
 # virtual-source fit) and ac cases, with one pass/fail table and the CSV results in the summary.
+# Settings (testbench tags, lint paths, Python version, branch rules) come from ci/common.cfg.
 # Make "premerge" a required status check in the branch ruleset to block merging when it fails.
 on:
   push:
@@ -32,9 +33,12 @@ jobs:
         with:
           fetch-depth: 0          # history, to compare with the base branch or the previous commit
 
+      - name: Load ci/common.cfg
+        run: bash ci/load_config.sh
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
       - name: Install
