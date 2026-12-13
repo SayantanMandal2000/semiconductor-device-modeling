@@ -55,6 +55,12 @@ class MOS2D:
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
                  body_type="p", doping=None):
         s = self
+        if not sig > 0:
+            raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
+        if lsd < 15e-7:
+            raise ValueError(f"source/drain length lsd must be at least 15 nm, got {lsd * 1e7:g} nm")
+        if not -L / 2 < ov < lsd:
+            raise ValueError(f"gate overlap ov must be between -L/2 and lsd, got {ov * 1e7:g} nm")
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
         s.phi_m = CHI_SI if phi_m is None else float(phi_m)
@@ -101,6 +107,24 @@ class MOS2D:
         j0 = int(np.argmin(np.abs(y))); s.j0 = j0
         vf[:, j0] = (y[j0 + 1] - y[j0]) / 2 / wy[j0]
         s.vol = wx[:, None] * wy[None, :] * vf
+
+    @property
+    def gate_length(self) -> float:
+        """Length of the gate electrode (cm): L + 2 ov (ov < 0: underlapped gate)."""
+        return self.L + 2 * self.ov
+
+    def metallurgical_length(self) -> float:
+        """Distance (cm) between the source and drain metallurgical junctions (net doping = 0)
+        along the silicon surface. Shorter than L by the graded n+ tails, about
+        2 sigma erfcinv(2 N_A / N_sd) for the default profiles."""
+        net = self.net[:, self.j0]
+        sign = np.sign(net)
+        cross = np.where(sign[:-1] * sign[1:] < 0)[0]
+        if len(cross) < 2:
+            return float("nan")
+        x = self.x
+        xj = [x[k] - net[k] * (x[k + 1] - x[k]) / (net[k + 1] - net[k]) for k in (cross[0], cross[-1])]
+        return float(xj[1] - xj[0])
 
     def _eq(self, net, phi):
         return phi + self.vt * np.arcsinh(net / (2 * self.ni))

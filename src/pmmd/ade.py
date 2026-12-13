@@ -42,6 +42,7 @@ DEVICE_VARS = {                               # design variable -> pmmd-sim opti
     "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
     "phi_m": "--phi-m", "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
     "ecrit": "--ecrit", "grid": "--grid", "body_type": "--body-type", "depth": "--depth",
+    "lsd": "--lsd", "ov": "--ov", "sd_sigma": "--sd-sigma",
 }
 BIAS_VARS = ("vgs", "vds", "vbs")
 

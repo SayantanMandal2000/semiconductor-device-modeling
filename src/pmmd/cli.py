@@ -110,6 +110,13 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="simulated silicon depth (default 120nm); deepen it for light body doping")
     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
     g.add_argument("--Nsd", type=float, default=1e20, help="source/drain doping, cm^-3 (default 1e20)")
+    g.add_argument("--lsd", type=length, default=length("40nm"),
+                   help="source/drain length from the side contact to the channel edge (default 40nm)")
+    g.add_argument("--ov", type=length, default=length("3nm"),
+                   help="gate overlap of each source/drain edge (default 3nm); negative = underlap")
+    g.add_argument("--sd-sigma", type=length, default=length("3nm"),
+                   help="width of the error-function source/drain edges, lateral and vertical "
+                        "(default 3nm; larger = more graded junction)")
     g.add_argument("--phi-m", type=float, default=None,
                    help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
     g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
@@ -151,7 +158,8 @@ def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
     return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=a.phi_m,
                 body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
-                depth=getattr(a, "depth", 120e-7))
+                depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
+                sig=getattr(a, "sd_sigma", 3e-7))
 
 
 def make_device(a, **override):
@@ -179,6 +187,9 @@ def describe(a) -> str:
     extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
              + (f", V_BS = {a.vbs:g} V" if a.vbs else "")
              + (f", depth = {a.depth * 1e7:g} nm" if abs(getattr(a, "depth", 120e-7) - 120e-7) > 1e-12 else "")
+             + "".join(f", {lab} = {getattr(a, k) * 1e7:g} nm" for k, lab, dflt in
+                       (("lsd", "l_sd", 40e-7), ("ov", "overlap", 3e-7), ("sd_sigma", "sigma_sd", 3e-7))
+                       if abs(getattr(a, k, dflt) - dflt) > 1e-12)
              + "".join(f", + {p.describe()}" for p in (getattr(a, "dope", None) or [])))
     body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
     return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, {body} = {a.Na:.2g} cm^-3, "
@@ -212,8 +223,10 @@ def write_doping(d: pathlib.Path, a) -> None:
     rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
     write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
     from .logs import event
+    lmet = m.metallurgical_length()
     event(LOG, logging.INFO, "doping", profiles=" + ".join(p.describe() for p in m.doping),
-          net_centre_surface=float(f"{m.net[i, j0]:.4g}"))
+          net_centre_surface=float(f"{m.net[i, j0]:.4g}"), L_gate_nm=round(m.gate_length * 1e7, 3),
+          L_met_nm=round(lmet * 1e7, 3))
     if a.no_plot:
         return
     plt, ieee = figure()
@@ -235,7 +248,10 @@ def write_doping(d: pathlib.Path, a) -> None:
         ax[k].set_ylim(1e14, 1e21); ax[k].set_xlabel(lab); ax[k].legend(fontsize=5)
     ax[1].set_ylabel(r"concentration (cm$^{-3}$)")
     ax[1].set_title(f"(b) vertical, channel centre x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
-    ax[2].set_title("(c) lateral, at the surface", fontsize=6)
+    ax[2].axvspan((m.xs - m.ov) * 1e7, (m.xd + m.ov) * 1e7, color="0.85", lw=0, zorder=0, label="gate")
+    ax[2].legend(fontsize=5)
+    ax[2].set_title(f"(c) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
+                    f"$L_{{met}}$ = {lmet * 1e7:.1f} nm", fontsize=6)
     fig.tight_layout(); fig.savefig(d / "doping.png")
     if not SHOW.get("backend"):      # with --show the figure stays open and gets its own window
         plt.close(fig)
@@ -908,8 +924,10 @@ def cmd_ac(a) -> int:
     return 0
 
 
-SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "mu0": float, "vsat": vsat_arg,
-             "ecrit": float, "T": positive, "phi_m": float, "vbs": float}
+SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "lsd": length, "ov": length,
+             "sd_sigma": length, "mu0": float, "vsat": vsat_arg, "ecrit": float, "T": positive, "phi_m": float,
+             "vbs": float}
+NM_PARAMS = ("L", "tox", "xj", "depth", "lsd", "ov", "sd_sigma")
 
 
 def body_effect(a, vbs, vt) -> dict:
@@ -939,11 +957,11 @@ def cmd_sweep(a) -> int:
         t0 = time.perf_counter()
         res, _ = figures_of_merit(a)
         results.append(res)
-        shown = v * 1e7 if a.param in ("L", "tox", "xj") else v
+        shown = v * 1e7 if a.param in NM_PARAMS else v
         rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
                      res["i_on"], res["i_off"], res["on_off"]])
         say(f"  {a.param} = {shown:g}: done in {time.perf_counter() - t0:.0f} s")
-    unit = " (nm)" if a.param in ("L", "tox", "xj") else (" (V)" if a.param == "vbs" else "")
+    unit = " (nm)" if a.param in NM_PARAMS else (" (V)" if a.param == "vbs" else "")
     hdr = [f"{a.param}{unit}", "V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)",
            "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"]
     write_csv(d / "sweep.csv", hdr, rows)
@@ -980,7 +998,9 @@ def cmd_doping(a) -> int:
     """Doping profile only (no bias solve): doping.csv and doping.png; --show opens it."""
     d = out_dir(a, "doping"); start_log(d, "doping", a)
     say(f"doping profile  |  {describe(a)}")
-    make_device(a)                                   # depletion-depth and body-type warnings
+    m = make_device(a)                               # depletion-depth and body-type warnings
+    say(f"  channel: gate length {m.gate_length * 1e7:.4g} nm (L + 2 x overlap), S/D edges {m.L * 1e7:.4g} nm "
+        f"apart (L), metallurgical length {m.metallurgical_length() * 1e7:.4g} nm")
     rows = list(csv.reader(open(d / "doping.csv", encoding="utf-8")))[1:]
     for cut in ("vertical", "lateral"):
         v = [r for r in rows if r[0] == cut]
@@ -1145,7 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs", "--vov",
-                 "--vgs-out", "--vg-max"}
+                 "--vgs-out", "--vg-max", "--ov", "--phi-m"}
 
 
 def _join_negative_values(argv: list[str]) -> list[str]:

@@ -50,7 +50,28 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   (with the `--depth` to use).
 - Tests: `tests/test_doping.py` (regions, species sums, parser, legacy S/D formula,
   long-channel V_t at 1e17 and 1e18 within 30 mV of theory, surface layer raises V_t);
-  testbench tag `doping` (8 cases).
+  testbench tag `doping`.
+
+### Added: doping (stage 2: graded boxes, source/drain geometry)
+- `Box` profile: a rectangle with error-function edges of width sigma (product of one
+  edge function per side: conc inside, conc/2 on an edge, conc/4 at a corner, dose =
+  conc x area); open edges at +-inf; sigma = 0 gives sharp edges.
+  `--dope box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`, e.g. source/drain extensions
+  `box:n:2e19:-inf,48nm,0,10nm:2nm`.
+- Source/drain geometry on the command line, the ADE state and `sweep`: `--lsd` (S/D
+  length, default 40 nm), `--ov` (gate overlap of each S/D edge, default 3 nm; negative =
+  underlap) and `--sd-sigma` (S/D edge width, default 3 nm). The defaults are the old
+  fixed values: results are bit-identical. Invalid geometry is rejected.
+- `MOS2D.gate_length` (L + 2 ov) and `MOS2D.metallurgical_length()` (distance between the
+  junctions at the surface); `pmmd-sim doping` prints both, the run log records them and
+  `doping.png` shades the gate and shows both in panel (c).
+- `sweep` prints all length parameters (`depth`, `lsd`, `ov`, `sd_sigma`) in nm.
+- Results (L = 100 nm): S/D sigma 1 / 3 / 6 nm gives L_met 96 / 89 / 80 nm, V_t,lin
+  0.121 / 0.117 / 0.105 V and DIBL 21.5 / 22.8 / 26.3 mV/V; a 6 nm underlap lowers I_on by
+  2.6 %, while overlap beyond 0 nm changes nothing in DC.
+- Tests: box values, dose, sharp box = uniform box, parser and errors, metallurgical length
+  against L - 2 sigma erfcinv(2 N_A / N_sd), geometry validation and defaults, I_lin trends;
+  testbench cases for box profiles, the geometry options, the sigma sweep and underlap.
 
 ### Added: analysis outputs
 - Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume

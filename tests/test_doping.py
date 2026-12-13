@@ -164,3 +164,106 @@ def test_cli_rejects_bad_dope():
 def test_depletion_width_helper(check):
     w = doping.depletion_width_max(1e17, 0.025852, 9.65e9, 0.0)
     check("W_dep,max at 1e17", w * 1e7, 104, rel=0.03, unit="nm")
+
+
+# ------------------------------------------------------------------- stage 2: graded boxes
+
+from pmmd.doping import Box  # noqa: E402
+
+
+def _fine_grid():
+    x = np.linspace(-50 * NM, 150 * NM, 801)
+    y = np.linspace(-50 * NM, 150 * NM, 801)
+    return np.meshgrid(x, y, indexing="ij")
+
+
+def test_box_sharp_equals_uniform_box():
+    X, Y = _grid()
+    a = Box("n", 1e19, 20 * NM, 60 * NM, 0, 30 * NM).concentration(X, Y)
+    b = Uniform("n", 1e19, Region.box(20 * NM, 60 * NM, 0, 30 * NM)).concentration(X, Y)
+    inside = (X > 21 * NM) & (X < 59 * NM) & (Y > 1 * NM) & (Y < 29 * NM)
+    outside = (X < 19 * NM) | (X > 61 * NM) | (Y > 31 * NM)
+    assert np.all(a[inside] == 1e19) and np.all(a[outside] == 0) and np.all(b[inside] == a[inside])
+
+
+def test_box_graded_edges_and_dose(check):
+    X, Y = _fine_grid()
+    s = 3 * NM
+    c = Box("n", 1e19, 20 * NM, 80 * NM, 10 * NM, 60 * NM, sig=s).concentration(X, Y)
+    at = lambda x, y: c[np.argmin(np.abs(X[:, 0] - x)), np.argmin(np.abs(Y[0] - y))]     # noqa: E731
+    check("centre of the box", at(50 * NM, 35 * NM), 1e19, rel=1e-9, unit="cm^-3")
+    check("on an edge (half)", at(20 * NM, 35 * NM), 5e18, rel=1e-6, unit="cm^-3")
+    check("at a corner (quarter)", at(20 * NM, 10 * NM), 2.5e18, rel=1e-6, unit="cm^-3")
+    dose = np.trapezoid(np.trapezoid(c, Y[0], axis=1), X[:, 0])
+    check("dose = conc x area", dose, 1e19 * 60 * NM * 50 * NM, rel=1e-3, unit="cm^-1")
+
+
+def test_box_open_edges():
+    X, Y = _grid()
+    c = Box("p", 3e18, y1=30 * NM, y2=60 * NM, sig=0.0).concentration(X, Y)
+    assert np.all(c[(Y > 31 * NM) & (Y < 59 * NM)] == 3e18) and np.all(c[(Y < 29 * NM) | (Y > 61 * NM)] == 0)
+
+
+@pytest.mark.parametrize("spec, x1, x2, sig", [
+    ("box:n:1e19:30nm,60nm,0,10nm", 30 * NM, 60 * NM, 0.0),
+    ("box:n:1e19:30nm,60nm,0,10nm:2nm", 30 * NM, 60 * NM, 2 * NM),
+    ("box:p:3e18:-inf,inf,30nm,60nm:sigma=3nm", -np.inf, np.inf, 3 * NM),
+])
+def test_parse_box(spec, x1, x2, sig):
+    p = doping.parse(spec)
+    assert isinstance(p, Box) and (p.x1, p.x2) == (x1, x2) and p.sig == pytest.approx(sig)
+    assert doping.parse(p.describe()).describe() == p.describe()          # round trip
+
+
+@pytest.mark.parametrize("spec", [
+    "box:n:1e19:60nm,30nm,0,10nm", "box:n:1e19:30nm,60nm,0", "box:n:1e19:30nm,60nm,0,10nm:-2nm",
+    "box:n:1e19", "uniform:p:1e18:layer:inf-60nm",
+])
+def test_parse_box_errors(spec):
+    with pytest.raises(ValueError):
+        doping.parse(spec)
+
+
+@pytest.mark.parametrize("sig", [1 * NM, 3 * NM, 6 * NM])
+def test_metallurgical_length_theory(sig, check):
+    """L_met = L - 2 sigma erfcinv(2 N_A / N_sd) for the error-function source/drain edges."""
+    from scipy.special import erfcinv
+    m = MOS2D(L=100 * NM, hc=1 * NM, sig=sig)
+    check(f"L_met at sigma = {sig / NM:g} nm", m.metallurgical_length() / NM,
+          100 - 2 * sig / NM * erfcinv(2 * 1e18 / 1e20), abs=0.8, unit="nm")
+
+
+def test_gate_length_and_validation():
+    assert MOS2D(L=100 * NM, ov=-5 * NM).gate_length == pytest.approx(90 * NM)
+    for kw in (dict(sig=0.0), dict(lsd=10 * NM), dict(ov=-60 * NM), dict(ov=50 * NM)):
+        with pytest.raises(ValueError):
+            MOS2D(L=100 * NM, **kw)
+
+
+def test_sd_geometry_defaults_unchanged():
+    """--lsd 40nm --ov 3nm --sd-sigma 3nm are the old fixed values: same doping, bit for bit."""
+    a = MOS2D(L=60 * NM, hc=2 * NM)
+    b = MOS2D(L=60 * NM, hc=2 * NM, lsd=40 * NM, ov=3 * NM, sig=3 * NM)
+    assert np.array_equal(a.net, b.net) and np.array_equal(a.x, b.x)
+
+
+@pytest.mark.slow
+def test_overlap_and_grading_trends(check_range):
+    """Linear-region current at V_GS = 1 V: underlap lowers it, a more graded junction
+    (shorter metallurgical channel) raises it."""
+    def ilin(**kw):
+        d = DD2D(L=100 * NM, hc=2 * NM, vsat=1e7, **kw)
+        d.solve_dd(1.0, 0.05)
+        return d.drain_current() * 100
+    base = ilin()
+    check_range("I_lin(underlap -6 nm) / I_lin(default)", ilin(ov=-6 * NM) / base, 0.3, 0.99)
+    check_range("I_lin(sigma 6 nm) / I_lin(default)", ilin(sig=6 * NM) / base, 1.01, 1.5)
+
+
+def test_cli_sd_geometry_options():
+    from pmmd.cli import _join_negative_values, build_parser, device_kwargs
+    a = build_parser().parse_args(_join_negative_values(
+        ["idvg", "--lsd", "50nm", "--ov", "-4nm", "--sd-sigma", "5nm"]))
+    kw = device_kwargs(a)
+    assert kw["lsd"] == pytest.approx(50 * NM) and kw["ov"] == pytest.approx(-4 * NM)
+    assert kw["sig"] == pytest.approx(5 * NM)

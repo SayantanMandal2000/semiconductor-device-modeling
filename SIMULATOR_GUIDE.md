@@ -109,6 +109,9 @@ Every command accepts the same device and model options:
 | `--depth` | 120nm | simulated silicon depth |
 | `--xj` | 20nm | source/drain junction depth |
 | `--Nsd` | 1e20 | source/drain doping |
+| `--lsd` | 40nm | source/drain length (side contact to channel edge) |
+| `--ov` | 3nm | gate overlap of each source/drain edge; negative = underlap |
+| `--sd-sigma` | 3nm | width of the error-function source/drain edges |
 | `--phi-m` | 4.05 | gate work function, eV (n⁺ poly) |
 | `--T` | 300 | temperature, K |
 | `--vbs` | 0 | body-source voltage (negative = reverse bias) |
@@ -139,7 +142,15 @@ flowchart LR
     SUM["N_A = Σ p profiles<br/>N_D = Σ n profiles<br/>net = N_D − N_A"] --> SOLVER["Poisson + mobility"]
 ```
 
-Format: `--dope uniform:TYPE:CONC[:REGION]`
+Two formats:
+- `--dope uniform:TYPE:CONC[:REGION]`: constant doping with sharp edges.
+- `--dope box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`: a rectangle with error-function edges of
+  width SIGMA (default 0, sharp). Use `-inf` or `inf` for an open edge.
+
+x is measured from the left (source) side wall and y down from the silicon surface. The
+source edge is at x = `--lsd` (40 nm) and the drain edge at x = lsd + L.
+
+Uniform regions:
 
 | Region | Example | Where |
 |---|---|---|
@@ -173,6 +184,39 @@ pmmd-sim extract --body-doping 1e17
   warning: maximum depletion width 104 nm is close to the simulated depth 120 nm
            (bottom contact distorts the result); use --depth 208nm
 pmmd-sim extract --body-doping 1e17 --depth 210nm       # no warning
+```
+
+### Graded boxes and the source/drain geometry
+
+A graded box is a product of one edge function per side,
+N = conc · e(x−x1) · e(x2−x) · e(y−y1) · e(y2−y) with e(u) = ½ erfc(−u/σ),
+so N = conc inside, conc/2 on an edge and conc/4 at a corner. Example: shallow source/drain
+extensions reaching 8 nm under the gate, with deeper main junctions:
+
+```bash
+pmmd-sim doping --xj 30nm \
+  --dope box:n:2e19:-inf,48nm,0,10nm:2nm \
+  --dope box:n:2e19:132nm,inf,0,10nm:2nm --out results/ext --show
+```
+```
+  channel: gate length 106 nm (L + 2 x overlap), S/D edges 100 nm apart (L), metallurgical length 80.2 nm
+```
+![graded box extensions](docs/simulator/img/doping_box.png)
+
+Panel (c) shades the gate and gives the gate length and the metallurgical length (distance
+between the junctions at the surface).
+
+The built-in source/drain has three geometry options, also sweepable:
+
+| Option | Effect (L = 100 nm) |
+|---|---|
+| `--sd-sigma` 1 / 3 / 6 nm | more graded junction: L_met 96 / 89 / 80 nm, V_t,lin 0.121 / 0.117 / 0.105 V, DIBL 21.5 / 22.8 / 26.3 mV/V |
+| `--ov -6nm` (underlap) | junction edge left ungated: I_on 718 instead of 737 µA/µm |
+| `--lsd` | longer source/drain: more series resistance with `--mobility doping` |
+
+```bash
+pmmd-sim sweep --param sd_sigma --values 1nm,3nm,6nm
+pmmd-sim sweep --param ov --values -6nm,0nm,3nm,6nm
 ```
 
 Effect of a +5e17 surface layer on the default device (`extract`):
@@ -272,7 +316,7 @@ V_t,sat (constant current)     0.095       V
 ```bash
 pmmd-sim sweep --param L --values 200nm,100nm,60nm --out results/sweep
 ```
-Sweepable: `L, tox, xj, Na, depth, mu0, vsat, ecrit, T, phi_m, vbs`.
+Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, mu0, vsat, ecrit, T, phi_m, vbs`.
 ```
 L (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)  I_on/I_off
 ---------------------------------------------------------------------------------------------------
@@ -438,7 +482,7 @@ specs:   all pass
 ![ade waveforms](docs/simulator/img/ade_waveforms.png)
 
 Device variables in the state: `L, tox, Na, xj, mobility, vsat, T, vgs, vds, vbs`, and also
-`body_type` and `depth`.
+`body_type`, `depth`, `lsd`, `ov` and `sd_sigma`.
 
 ---
 
@@ -564,4 +608,5 @@ See [tb/README.md](tb/README.md) for the testbench cases and check types.
 | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
 | slow runs | `--grid fine`, long channels, many points | keep `--grid fast` while exploring |
 | `--show cannot be used with --no-plot` | conflicting options | drop one |
-| `error: argument --dope: species must be 'n' or 'p'` (or similar) | wrong `--dope` format | `uniform:TYPE:CONC[:REGION]`, see [Doping](#4-doping) |
+| `error: argument --dope: species must be 'n' or 'p'` (or similar) | wrong `--dope` format | `uniform:TYPE:CONC[:REGION]` or `box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`, see [Doping](#4-doping) |
+| `gate overlap ov must be between -L/2 and lsd` | impossible geometry | keep -L/2 < ov < lsd, lsd >= 15 nm, sd-sigma > 0 |

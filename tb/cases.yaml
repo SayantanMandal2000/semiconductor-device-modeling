@@ -3281,3 +3281,68 @@ cases:
   - stdout_contains: 'vertical cut: N_A 1e+18 .. 4e+18'
   - files: [doping.csv, doping.png, run.json]
   - csv_value: {file: doping.csv, column: NA_cm3, row: 0, expected: 1.5e+18, rel: 1.0e-6}
+- id: dope_box_graded
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: graded box profiles (S/D extensions) shorten the metallurgical channel
+  args: [doping, --xj, 30nm, --dope, 'box:n:2e19:-inf,48nm,0,10nm:2nm', --dope, 'box:n:2e19:132nm,inf,0,10nm:2nm']
+  checks:
+  - exit_code: 0
+  - stdout_contains: box:n:2e+19:-inf,48nm,0nm,10nm:sigma=2nm
+  - stdout_contains: metallurgical length 80.2 nm
+  - files: [doping.csv, doping.png]
+- id: dope_sd_geometry
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: --lsd, negative --ov (underlap) and --sd-sigma reach the device
+  args: [doping, --lsd, 50nm, --ov, -5nm, --sd-sigma, 6nm]
+  checks:
+  - exit_code: 0
+  - stdout_contains: l_sd = 50 nm, overlap = -5 nm, sigma_sd = 6 nm
+  - stdout_contains: gate length 90 nm
+  - stdout_contains: metallurgical length 80.15 nm
+  - file_contains: {file: run.log, text: L_gate_nm=90}
+- id: dope_box_bad_spec
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a box with x2 < x1 is rejected
+  args: [doping, --dope, 'box:n:1e19:60nm,30nm,0,10nm']
+  checks:
+  - exit_code: 2
+  - stderr_contains: box needs x1 < x2
+- id: dope_sd_sigma_sweep
+  tags:
+  - regression
+  - physics
+  - doping
+  description: a more graded S/D junction (larger sigma) shortens the channel, so V_t falls and DIBL, I_on and I_off rise
+  args: [sweep, --param, sd_sigma, --values, '1nm,3nm,6nm']
+  checks:
+  - exit_code: 0
+  - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: 'V_t,lin (V)', direction: decreasing}
+  - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: DIBL (mV/V), direction: increasing}
+  - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: I_on (uA/um), direction: increasing}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1166, abs: 0.002}
+  - csv_value: {file: sweep.csv, column: DIBL (mV/V), row: -1, expected: 26.26, abs: 0.5}
+- id: dope_underlap
+  tags:
+  - regression
+  - physics
+  - doping
+  description: a 6 nm gate underlap leaves the junctions ungated and lowers I_on against the default 3 nm overlap
+  args: [extract, --ov, -6nm]
+  checks:
+  - exit_code: 0
+  - fom: {quantity: i_on, expected: 718.2, rel: 0.01}
+  - compare:
+      a: {fom: i_on}
+      b: {case: dope_surface_vt_ref, fom: i_on}
+      op: ratio
+      min: 0.95
+      max: 0.99

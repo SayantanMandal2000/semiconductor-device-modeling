@@ -69,7 +69,7 @@ command with real output and plots, workflows and troubleshooting.
 | Structure | MOSFET-centred layout and documentation | ✔ mosfet-v0.1.0 |
 | Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd-sim` CLI and regression testbench | ✔ mosfet-v0.2.0 |
 | Real-device effects | mobility models, temperature, work function, body bias, series resistance (L-array), virtual-source fit, AC small-signal, ADE-style session | ✔ on `mosfet`, towards v0.3.0 |
-| Doping profiles | uniform layers ✔; box with graded edges, Gaussian implant, erfc diffusion, delta layer, profile from file | in progress |
+| Doping profiles | uniform layers ✔; graded boxes and source/drain geometry ✔; Gaussian implant, erfc diffusion, delta layer, profile from file | in progress |
 | Quantum effects | 1D Schrödinger–Poisson: subbands, charge centroid, V_t shift | planned |
 | Gate stack | high-k / metal gate: EOT, gate leakage, work-function engineering | planned |
 | Advanced devices | GAA nanosheet; ballistic and quasi-ballistic transport | planned |

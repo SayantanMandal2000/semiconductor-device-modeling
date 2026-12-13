@@ -1,4 +1,4 @@
-"""Doping profiles for the 2D device (stage 1: uniform doping).
+"""Doping profiles for the 2D device (stage 1: uniform doping; stage 2: graded boxes).
 
 A device's doping is a list of profiles. Each profile has a species, ``"n"`` (donors) or
 ``"p"`` (acceptors), and gives a non-negative concentration (cm^-3) on the mesh; the solver
@@ -14,12 +14,32 @@ Regions (all in the silicon, y >= 0 below the gate oxide; x along the channel):
     Region.layer(y1, y2)            y1 <= y <= y2 (a buried slab)
     Region.box(x1, x2, y1, y2)      a rectangle
 
-Text form, used by ``pmmd-sim --dope``: ``uniform:TYPE:CONC[:REGION]`` with REGION one of
-``body``, ``surface:15nm``, ``layer:20nm-50nm``, ``box:10nm,50nm,0,30nm`` (lengths in nm, um or
-cm; a bare number is cm).
+Profiles:
 
-Later stages add graded boxes, Gaussian implants, diffused (erfc) and delta profiles and
-profiles read from a file.
+    Uniform(species, conc, region)              constant in a region, sharp edges
+    Box(species, conc, x1, x2, y1, y2, sig)     rectangle with error-function edges of width sig;
+                                                an edge at +-inf is open (no grading there)
+    SourceDrain(...)                            the built-in n+ source and drain (two graded boxes)
+
+A graded box is a product of edge functions, one per side:
+
+    N(x, y) = conc * e(x - x1) * e(x2 - x) * e(y - y1) * e(y2 - y),    e(u) = erfc(-u / sig) / 2
+
+so N = conc deep inside, conc/2 on an edge and conc/4 at a corner; sig = 0 gives sharp edges.
+Its dose is conc (x2 - x1)(y2 - y1) when the box is much larger than sig.
+
+Text form, used by ``pmmd-sim --dope`` (lengths in nm, um or cm; a bare number is cm):
+
+    uniform:TYPE:CONC[:REGION]            REGION = body | surface:15nm | layer:20nm-50nm |
+                                                   box:10nm,50nm,0,30nm
+    box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]     graded box, SIGMA default 0 (sharp); X1 or Y1 may be
+                                          -inf and X2 or Y2 inf for an open edge
+
+x is measured from the left (source) side wall, y down from the silicon surface; the source
+edge is at x = lsd and the drain edge at x = lsd + L.
+
+Later stages add Gaussian implants, diffused (erfc) and delta profiles and profiles read from
+a file.
 """
 from __future__ import annotations
 
@@ -122,6 +142,50 @@ class Uniform(Profile):
         return f"uniform:{self.species}:{self.conc:.3g}:{self.region.describe()}"
 
 
+def _edge(u, sig: float):
+    """Edge function: 1 for u >> sig, 1/2 at u = 0, 0 for u << -sig; a step when sig = 0."""
+    if sig > 0:
+        return 0.5 * erfc(-u / sig)
+    return np.where(u >= 0, 1.0, 0.0)
+
+
+@dataclass
+class Box(Profile):
+    """Rectangle x1 <= x <= x2, y1 <= y <= y2 with error-function edges of width ``sig`` (cm);
+    infinite limits are open edges. ``sig = 0`` gives sharp edges."""
+    conc: float = 0.0
+    x1: float = -math.inf
+    x2: float = math.inf
+    y1: float = -math.inf
+    y2: float = math.inf
+    sig: float = 0.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not self.conc >= 0:
+            raise ValueError(f"concentration must be >= 0, got {self.conc}")
+        if not (self.x2 > self.x1 and self.y2 > self.y1):
+            raise ValueError(f"box needs x1 < x2 and y1 < y2, got {self.x1}, {self.x2}, {self.y1}, {self.y2}")
+        if not self.sig >= 0:
+            raise ValueError(f"sigma must be >= 0, got {self.sig}")
+
+    def concentration(self, X, Y):
+        s = self
+        f = np.full(np.shape(X), float(s.conc))
+        for lo, hi, U in ((s.x1, s.x2, X), (s.y1, s.y2, Y)):
+            if math.isfinite(lo):
+                f = f * _edge(U - lo, s.sig)
+            if math.isfinite(hi):
+                f = f * _edge(hi - U, s.sig)
+        return f
+
+    def describe(self) -> str:
+        def nm(v):
+            return f"{v * 1e7:g}nm" if math.isfinite(v) else ("inf" if v > 0 else "-inf")
+        return (f"box:{self.species}:{self.conc:.3g}:{nm(self.x1)},{nm(self.x2)},{nm(self.y1)},{nm(self.y2)}"
+                f":sigma={self.sig * 1e7:g}nm")
+
+
 @dataclass
 class SourceDrain(Profile):
     """The default n+ source and drain: boxes from the side walls to the channel edges x_s and x_d,
@@ -157,6 +221,8 @@ def sum_species(profiles: list[Profile], X, Y) -> tuple[np.ndarray, np.ndarray]:
 
 # ------------------------------------------------------------------ text form (CLI)
 def _len(text: str) -> float:
+    if text.strip().lower() in ("inf", "+inf", "-inf"):
+        return -math.inf if text.strip().startswith("-") else math.inf
     m = re.fullmatch(r"\s*([-+0-9.eE]+)\s*(nm|um|cm|m)?\s*", text)
     if not m:
         raise ValueError(f"bad length {text!r}")
@@ -164,11 +230,13 @@ def _len(text: str) -> float:
 
 
 def parse(spec: str) -> Profile:
-    """``uniform:TYPE:CONC[:REGION]`` -> Uniform profile (see the module docstring)."""
+    """``uniform:...`` or ``box:...`` text -> profile (see the module docstring)."""
     parts = spec.split(":")
     kind = parts[0].strip().lower()
+    if kind == "box":
+        return _parse_box(spec, parts)
     if kind != "uniform":
-        raise ValueError(f"unknown doping type {kind!r} (stage 1 knows: uniform)")
+        raise ValueError(f"unknown doping type {kind!r} (known: uniform, box)")
     if len(parts) < 3:
         raise ValueError(f"expected uniform:TYPE:CONC[:REGION], got {spec!r}")
     species, conc = parts[1].strip().lower(), float(parts[2])
@@ -192,7 +260,24 @@ def parse(spec: str) -> Profile:
             region = Region.box(*v)
         else:
             raise ValueError(f"unknown region {rk!r}: body, surface:D, layer:Y1-Y2, box:X1,X2,Y1,Y2")
+    for v in (region.x1, region.x2, region.y1, region.y2):
+        if v is not None and not math.isfinite(v):
+            raise ValueError("inf limits are only allowed in box:TYPE:CONC:... profiles")
     return Uniform(species, conc, region)
+
+
+def _parse_box(spec: str, parts: list[str]) -> Box:
+    if len(parts) not in (4, 5):
+        raise ValueError(f"expected box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA], got {spec!r}")
+    species, conc = parts[1].strip().lower(), float(parts[2])
+    v = [_len(t) for t in parts[3].split(",")]
+    if len(v) != 4:
+        raise ValueError(f"box needs X1,X2,Y1,Y2, got {parts[3]!r}")
+    sig = 0.0
+    if len(parts) == 5:
+        arg = parts[4].strip()
+        sig = _len(arg.split("=", 1)[1] if arg.lower().startswith("sigma=") else arg)
+    return Box(species, conc, *v, sig=sig)
 
 
 # ------------------------------------------------------------------ checks
