@@ -54,8 +54,8 @@ def test_cli_show_opens_the_run_figures(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(plt, "show", lambda: shown.append(len(plt.get_fignums())))
     rc = cli.main(["idvd", "--L", "100nm", "--vgs", "1.0", "--vds", "0.05,0.2", "--show",
                    "--out", str(tmp_path / "r"), "--log-dir", str(tmp_path / "logs")])
-    assert rc == 0 and shown == [1]
-    assert "close the window to finish" in capsys.readouterr().out
+    assert rc == 0 and shown == [2]                                            # idvd.png + doping.png
+    assert "close the windows to finish" in capsys.readouterr().out
     log = next((tmp_path / "logs" / "pmmd-sim").glob("idvd_*.log")).read_text(encoding="utf-8")
     assert "display  backend=Agg" in log
 
@@ -73,3 +73,15 @@ def test_cli_show_rejects_no_plot(tmp_path):
     with pytest.raises(SystemExit) as e:
         cli.main(["idvd", "--vgs", "1.0", "--vds", "0.05", "--show", "--no-plot", "--out", str(tmp_path)])
     assert e.value.code == 2
+
+
+def test_cli_doping_command_shows_the_profile(tmp_path, monkeypatch, capsys):
+    shown = []
+    monkeypatch.setattr(display, "pick_backend", lambda: ("Agg", ""))
+    monkeypatch.setattr(plt, "show", lambda: shown.append(len(plt.get_fignums())))
+    rc = cli.main(["doping", "--dope", "uniform:p:5e17:surface:15nm", "--show",
+                   "--out", str(tmp_path / "r"), "--log-dir", str(tmp_path / "logs")])
+    out = capsys.readouterr().out
+    assert rc == 0 and shown == [1] and "close the window to finish" in out
+    assert "vertical cut: N_A 1e+18 .. 1.5e+18" in out
+    assert {"doping.csv", "doping.png"} <= {f.name for f in (tmp_path / "r").iterdir()}

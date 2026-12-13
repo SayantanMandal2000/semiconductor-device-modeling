@@ -7,6 +7,7 @@
     pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
 
     pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
+    pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show
     pmmd-sim mueff   --L 400nm --mobility field --vbs -1
     pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
     pmmd-sim rsd --mobility doping            # series resistance (L-array)
@@ -83,6 +84,14 @@ def positive(text: str) -> float:
     return v
 
 
+def doping_spec(text: str):
+    from .doping import parse
+    try:
+        return parse(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def vsat_arg(text: str):
     return None if str(text).lower() in ("none", "off", "0") else float(text)
 
@@ -91,7 +100,14 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("device")
     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
     g.add_argument("--tox", type=length, default=length("2nm"), help="oxide thickness (default 2nm)")
-    g.add_argument("--Na", type=float, default=1e18, help="body doping, cm^-3 (default 1e18)")
+    g.add_argument("--Na", "--body-doping", dest="Na", type=float, default=1e18,
+                   help="body doping, cm^-3 (default 1e18)")
+    g.add_argument("--body-type", choices=("p", "n"), default="p", help="body dopant type (default p: n-MOSFET)")
+    g.add_argument("--dope", action="append", type=doping_spec, default=None, metavar="SPEC",
+                   help="extra doping, repeatable: uniform:TYPE:CONC[:REGION], REGION = body | surface:15nm | "
+                        "layer:20nm-50nm | box:X1,X2,Y1,Y2 (e.g. uniform:p:5e17:surface:15nm)")
+    g.add_argument("--depth", type=length, default=length("120nm"),
+                   help="simulated silicon depth (default 120nm); deepen it for light body doping")
     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
     g.add_argument("--Nsd", type=float, default=1e20, help="source/drain doping, cm^-3 (default 1e20)")
     g.add_argument("--phi-m", type=float, default=None,
@@ -121,22 +137,52 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="INFO: one line per bias point; DEBUG: also every Gummel iteration (default INFO)")
 
 
+_WARNED: set = set()
+
+
+def _warn_once(key, text: str) -> None:
+    if key not in _WARNED:
+        _WARNED.add(key)
+        say(f"  warning: {text}")
+        LOG.warning("warning  %s", text)
+
+
+def device_kwargs(a) -> dict:
+    """MOS2D/DD2D keyword arguments for the device and doping options."""
+    return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=a.phi_m,
+                body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
+                depth=getattr(a, "depth", 120e-7))
+
+
 def make_device(a, **override):
+    from .doping import depletion_width_max
     from .solvers import DD2D
-    kw = dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid],
-              mobility=a.mobility, ecrit=a.ecrit, T=a.T, phi_m=a.phi_m)
+    kw = dict(device_kwargs(a), mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid], mobility=a.mobility, ecrit=a.ecrit)
     vbs = override.pop("vbs", a.vbs)
     kw.update(override)
     d = DD2D(**kw)
     d.vb = float(vbs)                 # body bias held for every point of the run
+    if d.body_type == "n":
+        _warn_once("ntype", "n-type body: the n+ source and drain are not isolated by a junction, and this "
+                            "electron-only solver cannot model a p-MOSFET; use the results with care")
+    elif a.Na > 0:
+        w = depletion_width_max(a.Na, d.vt, d.ni, max(-float(vbs), 0.0))
+        if w > 0.8 * d.depth:
+            _warn_once(("depth", a.Na, d.depth), f"maximum depletion width {w * 1e7:.0f} nm is close to the simulated "
+                       f"depth {d.depth * 1e7:.0f} nm (bottom contact distorts the result); use --depth "
+                       f"{max(2 * w, 1.5 * d.depth) * 1e7:.0f}nm")
     return d
 
 
 def describe(a) -> str:
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
     extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
-             + (f", V_BS = {a.vbs:g} V" if a.vbs else ""))
-    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, N_a = {a.Na:.2g} cm^-3, x_j = {a.xj * 1e7:g} nm{extra}, "
+             + (f", V_BS = {a.vbs:g} V" if a.vbs else "")
+             + (f", depth = {a.depth * 1e7:g} nm" if abs(getattr(a, "depth", 120e-7) - 120e-7) > 1e-12 else "")
+             + "".join(f", + {p.describe()}" for p in (getattr(a, "dope", None) or [])))
+    body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
+    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, {body} = {a.Na:.2g} cm^-3, "
+            f"x_j = {a.xj * 1e7:g} nm{extra}, "
             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
 
@@ -152,6 +198,49 @@ RUN = {}
 ARGV: list[str] = []
 
 
+def write_doping(d: pathlib.Path, a) -> None:
+    """doping.csv (vertical cut at the channel centre, lateral cut at the surface) and doping.png."""
+    from .solvers.poisson2d_bulk import MOS2D
+    try:
+        m = MOS2D(**device_kwargs(a), hc=GRIDS[a.grid])
+    except Exception as exc:  # noqa: BLE001 - the run itself will report a bad device
+        LOG.warning("warning  doping output skipped: %s", exc)
+        return
+    i = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd))))
+    j0 = m.j0
+    rows = [["vertical", (m.y[j] * 1e7), m.nd[i, j], m.na[i, j], m.net[i, j]] for j in range(j0, m.ny)]
+    rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
+    write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
+    from .logs import event
+    event(LOG, logging.INFO, "doping", profiles=" + ".join(p.describe() for p in m.doping),
+          net_centre_surface=float(f"{m.net[i, j0]:.4g}"))
+    if a.no_plot:
+        return
+    plt, ieee = figure()
+    fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.4), gridspec_kw=dict(width_ratios=[1.4, 1, 1]))
+    X, Y = m.X[:, j0:] * 1e7, m.Y[:, j0:] * 1e7
+    net = m.net[:, j0:]
+    sl = np.sign(net) * np.log10(np.maximum(np.abs(net), 1e10) / 1e10)
+    lim = max(np.abs(sl).max(), 1)
+    pc = ax[0].pcolormesh(X, Y, sl, cmap="RdBu_r", vmin=-lim, vmax=lim, shading="auto", rasterized=True)
+    ax[0].contour(X, Y, net, levels=[0], colors="k", linewidths=0.6)
+    ax[0].invert_yaxis(); ax[0].set_xlabel("x (nm)"); ax[0].set_ylabel("depth y (nm)")
+    ax[0].set_title("(a) net doping (red n, blue p); line = junction", fontsize=6)
+    cb = fig.colorbar(pc, ax=ax[0], pad=0.02)
+    cb.set_label(r"sign $\cdot$ log$_{10}$(|net| / $10^{10}$ cm$^{-3}$)", fontsize=5)
+    for k, (pos, cut, lab) in enumerate((((m.y[j0:]) * 1e7, (m.nd[i, j0:], m.na[i, j0:]), "depth y (nm)"),
+                                          (m.x * 1e7, (m.nd[:, j0], m.na[:, j0]), "x (nm)")), start=1):
+        ax[k].semilogy(pos, np.maximum(cut[0], 1e10), label="$N_D$")
+        ax[k].semilogy(pos, np.maximum(cut[1], 1e10), label="$N_A$")
+        ax[k].set_ylim(1e14, 1e21); ax[k].set_xlabel(lab); ax[k].legend(fontsize=5)
+    ax[1].set_ylabel(r"concentration (cm$^{-3}$)")
+    ax[1].set_title(f"(b) vertical, channel centre x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
+    ax[2].set_title("(c) lateral, at the surface", fontsize=6)
+    fig.tight_layout(); fig.savefig(d / "doping.png")
+    if not SHOW.get("backend"):      # with --show the figure stays open and gets its own window
+        plt.close(fig)
+
+
 def start_log(d: pathlib.Path, cmd: str, a) -> None:
     """Start the run log: logs/pmmd-sim/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
     from . import logs
@@ -161,6 +250,7 @@ def start_log(d: pathlib.Path, cmd: str, a) -> None:
     logs.add_file(d / "run.log")
     logs.set_output(d)
     RUN.update(log=path, out=d)
+    write_doping(d, a)
 
 
 def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
@@ -818,7 +908,7 @@ def cmd_ac(a) -> int:
     return 0
 
 
-SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "mu0": float, "vsat": vsat_arg,
+SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "mu0": float, "vsat": vsat_arg,
              "ecrit": float, "T": positive, "phi_m": float, "vbs": float}
 
 
@@ -886,6 +976,21 @@ def cmd_sweep(a) -> int:
     return 0
 
 
+def cmd_doping(a) -> int:
+    """Doping profile only (no bias solve): doping.csv and doping.png; --show opens it."""
+    d = out_dir(a, "doping"); start_log(d, "doping", a)
+    say(f"doping profile  |  {describe(a)}")
+    make_device(a)                                   # depletion-depth and body-type warnings
+    rows = list(csv.reader(open(d / "doping.csv", encoding="utf-8")))[1:]
+    for cut in ("vertical", "lateral"):
+        v = [r for r in rows if r[0] == cut]
+        na = [float(r[3]) if float(r[3]) >= 1 else 0.0 for r in v]
+        nd = [float(r[2]) if float(r[2]) >= 1 else 0.0 for r in v]
+        say(f"  {cut:8s} cut: N_A {min(na):.3g} .. {max(na):.3g}, N_D {min(nd):.3g} .. {max(nd):.3g} cm^-3")
+    say(); say(f"results: {d}")
+    return 0
+
+
 def cmd_maps(a) -> int:
     d = out_dir(a, "maps"); start_log(d, "maps", a)
     say(f"device maps at V_GS = {a.vgs:g} V, V_DS = {a.vds:g} V  |  {describe(a)}")
@@ -932,6 +1037,10 @@ def build_parser() -> argparse.ArgumentParser:
                "'start:stop:step'. Results go to sim-results/<command>_<time>/.")
     p.add_argument("--version", action="version", version=f"pmmd-sim {__version__}")
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    s = sub.add_parser("doping", help="doping profile only (no solve): 2D net map, vertical and lateral cuts")
+    add_device_args(s)
+    s.set_defaults(func=cmd_doping)
 
     s = sub.add_parser("idvg", help="transfer characteristics I_D-V_GS")
     add_device_args(s)

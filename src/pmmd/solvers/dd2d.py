@@ -164,7 +164,7 @@ class DD2D(MOS2D):
             return np.full(self._ea.size, self.mu0 * kT_mu)
         if not hasattr(self, "_mu_ct"):
             from ..materials import mobility_ct
-            total = (self.net + 2 * self.Na).ravel()      # N_D + N_A, since net = N_D - N_A
+            total = self.dtot.ravel()                    # N_D + N_A from the doping profiles
             self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), "n") * kT_mu
         return self._mu_ct
 

@@ -11,9 +11,9 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
-from scipy.special import erfc
 
 from ..constants import CHI_SI, EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
+from ..doping import SourceDrain, Uniform, sum_species
 
 VT = KB_EV * 300.0          # 300 K values, kept for backward compatibility
 NI = NI_SI_300
@@ -52,7 +52,8 @@ class MOS2D:
     """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
-                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None):
+                 depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
+                 body_type="p", doping=None):
         s = self
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
@@ -67,9 +68,13 @@ class MOS2D:
         s.y = np.concatenate([np.linspace(-tox, 0, ny_ox), ys[1:]])
         s.X, s.Y = np.meshgrid(s.x, s.y, indexing="ij")
         s.si = s.Y > -1e-12
-        nd = Nsd * 0.25 * (erfc((s.X - s.xs) / sig) * erfc((s.Y - xj) / sig)
-                           + erfc((s.xd - s.X) / sig) * erfc((s.Y - xj) / sig))
-        s.net = np.where(s.si, nd - Na, 0.0)
+        # doping: uniform body + n+ source/drain + any extra profiles (pmmd.doping)
+
+        s.body_type, s.Nsd, s.sig, s.depth = body_type, Nsd, sig, depth
+        s.doping = [Uniform(body_type, Na), SourceDrain("n", Nsd, s.xs, s.xd, xj, sig)] + list(doping or [])
+        s.nd, s.na = sum_species(s.doping, s.X, s.Y)
+        s.net = s.nd - s.na
+        s.dtot = s.net + 2 * s.na                     # N_D + N_A (doping-dependent mobility)
         ed = kdiel * EPS0
         s.eps = np.where(s.Y > 1e-12, EPS_SI, np.where(s.Y < -1e-12, ed, 0.5 * (EPS_SI + ed)))
         s.ov = ov

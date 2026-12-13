@@ -41,7 +41,7 @@ DV = 0.01                                     # V, step for the small-signal der
 DEVICE_VARS = {                               # design variable -> pmmd-sim option
     "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
     "phi_m": "--phi-m", "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
-    "ecrit": "--ecrit", "grid": "--grid",
+    "ecrit": "--ecrit", "grid": "--grid", "body_type": "--body-type", "depth": "--depth",
 }
 BIAS_VARS = ("vgs", "vds", "vbs")
 

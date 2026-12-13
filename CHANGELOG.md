@@ -32,6 +32,26 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   V_t = V_t0 + gamma (sqrt(2 phi_F + V_SB) - sqrt(2 phi_F)), and compares it with the
   long-channel theory sqrt(2 q eps_Si N_a)/C_ox (`body_effect.csv`).
 
+### Added: doping (stage 0 and 1)
+- Doping is now a list of profiles, each one type (`n` donor or `p` acceptor), summed
+  per species: N_D = sum of n profiles, N_A = sum of p profiles, net = N_D - N_A.
+  The body (`--Na`) and the n+ source/drain are the first two entries; results with no
+  extra profile are bit-identical to before (`pmmd.doping`).
+- Uniform profiles on a region: `--dope uniform:TYPE:CONC[:REGION]` (repeatable), region
+  `body`, `surface:15nm`, `layer:30nm-60nm` or `box:X1,X2,Y1,Y2`; lengths in nm/um/cm/m,
+  a bare number is cm. `--body-doping` is an alias of `--Na`; `--body-type {p,n}`;
+  `--depth` sets the simulated silicon depth (default 120 nm, sweepable).
+- Every run writes `doping.csv` (vertical cut at the channel centre, lateral cut at the
+  surface: N_D, N_A, net) and `doping.png` (net-doping map with the junction line and the
+  two cuts); with `--show` the doping figure opens in its own matplotlib window.
+- `pmmd-sim doping`: the doping profile only, no bias solve (about 2 s), with
+  `--show` to open it.
+- Warnings: an n-type body, and a maximum depletion width close to the simulated depth
+  (with the `--depth` to use).
+- Tests: `tests/test_doping.py` (regions, species sums, parser, legacy S/D formula,
+  long-channel V_t at 1e17 and 1e18 within 30 mV of theory, surface layer raises V_t);
+  testbench tag `doping` (8 cases).
+
 ### Added: analysis outputs
 - Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume
   flux at the gate electrode, overlaps included), `extract.gate_capacitance`,

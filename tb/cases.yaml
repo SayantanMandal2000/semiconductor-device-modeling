@@ -3,7 +3,7 @@
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body | workflow | ade | compact | ac
+#                       smallsignal | body | workflow | ade | compact | ac | doping
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -3171,3 +3171,113 @@ cases:
   - exit_code: 0
   - stdout_contains: fmin
   - stdout_contains: cross(H21, 1) / 1e9
+- id: dope_uniform_layers
+  tags:
+  - smoke
+  - cli
+  - device
+  - doping
+  description: two extra uniform p layers (surface + buried) are added on top of the body doping
+  args:
+  - idvg
+  - --L
+  - 100nm
+  - --vgs
+  - '0:1:0.25'
+  - --vds
+  - '0.05'
+  - --dope
+  - uniform:p:5e17:surface:15nm
+  - --dope
+  - uniform:p:3e18:layer:30nm-60nm
+  checks:
+  - exit_code: 0
+  - stdout_contains: uniform:p:5e+17:surface:15nm
+  - files: [doping.csv, doping.png, idvg.csv]
+  - csv_value: {file: doping.csv, column: NA_cm3, row: 0, expected: 1.5e+18, rel: 1.0e-6}
+  - csv_range: {file: doping.csv, column: NA_cm3, min: 1.0e+18, max: 4.0e+18}
+  - csv_value: {file: idvg.csv, column: ID_uA_per_um_VDS_0.05V, row: -1, expected: 163.7, rel: 0.02}
+- id: dope_alias_na
+  tags:
+  - smoke
+  - cli
+  - doping
+  - consistency
+  description: --body-doping is the same option as --Na
+  args: [idvg, --L, 100nm, --vgs, '0:1:0.5', --vds, '0.05', --body-doping, 5e17]
+  checks:
+  - exit_code: 0
+  - compare:
+      a: {file: idvg.csv, column: ID_uA_per_um_VDS_0.05V, row: -1}
+      b: {case: dope_alias_na_ref, file: idvg.csv, column: ID_uA_per_um_VDS_0.05V, row: -1}
+      op: ratio
+      expected: 1.0
+      rel: 1.0e-9
+- id: dope_alias_na_ref
+  tags:
+  - smoke
+  - cli
+  - doping
+  - consistency
+  description: reference run with --Na for dope_alias_na
+  args: [idvg, --L, 100nm, --vgs, '0:1:0.5', --vds, '0.05', --Na, 5e17]
+  checks:
+  - exit_code: 0
+- id: dope_depth_warning
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: light body doping warns that the depletion region reaches the bottom contact
+  args: [idvg, --L, 100nm, --vgs, '0:0.5:0.5', --vds, '0.05', --body-doping, 1e17]
+  checks:
+  - exit_code: 0
+  - stdout_contains: use --depth 208nm
+- id: dope_depth_ok
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: no depletion warning once --depth is large enough
+  args: [idvg, --L, 100nm, --vgs, '0:0.5:0.5', --vds, '0.05', --body-doping, 1e17, --depth, 210nm]
+  checks:
+  - exit_code: 0
+  - file_not_contains: {file: run.log, text: maximum depletion width}
+- id: dope_surface_vt
+  tags:
+  - regression
+  - physics
+  - doping
+  description: a +5e17 p surface layer (15 nm) raises V_t and lowers I_off against the default device
+  args: [extract, --dope, uniform:p:5e17:surface:15nm]
+  checks:
+  - exit_code: 0
+  - fom: {quantity: vt_lin, expected: 0.173, abs: 0.01}
+  - compare:
+      a: {fom: vt_lin}
+      b: {case: dope_surface_vt_ref, fom: vt_lin}
+      op: diff
+      min: 0.03
+      max: 0.09
+- id: dope_surface_vt_ref
+  tags:
+  - regression
+  - physics
+  - doping
+  description: default device, reference for dope_surface_vt
+  args: [extract]
+  checks:
+  - exit_code: 0
+  - fom: {quantity: vt_lin, expected: 0.1166, abs: 0.005}
+- id: dope_command
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: pmmd-sim doping writes the profile without a bias solve
+  args: [doping, --dope, 'uniform:p:5e17:surface:15nm', --dope, 'uniform:p:3e18:layer:30nm-60nm']
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'vertical cut: N_A 1e+18 .. 4e+18'
+  - files: [doping.csv, doping.png, run.json]
+  - csv_value: {file: doping.csv, column: NA_cm3, row: 0, expected: 1.5e+18, rel: 1.0e-6}
