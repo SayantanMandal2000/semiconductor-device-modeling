@@ -101,3 +101,14 @@ def test_operating_point_matches_extract(check, check_range):
     check_range("ADE op: intrinsic gain gm/gds", op["gain"], 20, 35)
     check_range("ADE op: f_T", op["ft"], 100, 150, unit="GHz")
     assert op["region"] == "saturation"
+
+
+def test_ac_waveforms_and_transit_frequency():
+    from pmmd import ac as acmod
+    ss = dict(gm=13.43, gds=0.5124, cgg=1.705e-11, cgd=2.26e-12, cdg=7.4e-12, cdd=3e-13)   # S/cm, F/cm
+    acw = ade.ac_sweep({"_ss": ss}, {"fmin": 1e8, "fmax": 1e13, "ppd": 20})
+    assert set(acw["waves"]) == {"H21", "Y11", "Y21"}
+    rows = ade.evaluate_outputs([{"name": "fT", "expr": "cross(H21, 1) / 1e9", "spec": "> 100"},
+                                 {"name": "Y21_1G", "expr": "value(Y21, 1e9)"}], None, None, acw)
+    assert rows[0]["value"] == pytest.approx(acmod.transit_frequency(ss) / 1e9, rel=0.01)
+    assert rows[0]["status"] == "pass" and rows[1]["value"] == pytest.approx(1343, rel=0.01)

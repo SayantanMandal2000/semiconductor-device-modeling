@@ -353,6 +353,44 @@ class DD2D(MOS2D):
         flux = (s.A @ s.psi.ravel()).reshape(s.nx, s.ny)
         return float(-np.sum(flux[gate, 0]))
 
+    def drain_charge(self) -> float:
+        """Intrinsic drain charge Q_D (C per cm of width) by the Ward-Dutton partition: the channel
+        electrons weighted by their position, (x - x_s)/(x_d - x_s), between the junctions.
+        In a long channel Q_D = Q_inv/2 in the linear region and 2/5 Q_inv in saturation."""
+        s = self
+        ch = (s.x >= s.xs) & (s.x <= s.xd)
+        w = (s.x[ch] - s.xs) / (s.xd - s.xs)
+        col = np.trapezoid(s.n[ch][:, s.j0:], s.y[s.j0:], axis=1)          # electrons per cm^2 at each x
+        return float(-Q * np.trapezoid(w * col, s.x[ch]))
+
+    def small_signal(self, dv: float = 0.01) -> dict:
+        """Quasi-static small-signal parameters at the present bias, by finite differences.
+
+        Conductances (S/cm): gm = dI_D/dV_G, gds = dI_D/dV_D, gmb = dI_D/dV_B.
+        Capacitances (F/cm), with the source as reference: C_ij = -dQ_i/dV_j (i != j),
+        C_ii = dQ_i/dV_i; gate row from Q_G (Gauss's law at the gate), drain row from the
+        Ward-Dutton drain charge. C_gs = C_gg - C_gd - C_gb. Valid below ~f_T (quasi-static).
+        The device is left solved at the original bias.
+        """
+        s = self
+        vg, vd, vb = s.VG, s.VDS, s.vb
+        base = dict(i=s.drain_current(), qg=s.gate_charge(), qd=s.drain_charge())
+        d = {}
+        for name, (g, dd, b) in dict(g=(dv, 0, 0), d=(0, dv, 0), b=(0, 0, dv)).items():
+            vals = []
+            for sign in (+1, -1):
+                s.solve_dd(vg + sign * g, max(vd + sign * dd, 0.0), VBS=vb + sign * b)
+                vals.append((s.drain_current(), s.gate_charge(), s.drain_charge(), s.VDS))
+            step = (vals[0][3] - vals[1][3]) if name == "d" else 2 * dv
+            d[name] = [(vals[0][k] - vals[1][k]) / step for k in range(3)]
+        s.solve_dd(vg, vd, VBS=vb)
+        di = {k: v[0] for k, v in d.items()}
+        dqg = {k: v[1] for k, v in d.items()}
+        dqd = {k: v[2] for k, v in d.items()}
+        cgg, cgd, cgb = dqg["g"], -dqg["d"], -dqg["b"]
+        return dict(gm=di["g"], gds=di["d"], gmb=di["b"], cgg=cgg, cgd=cgd, cgb=cgb, cgs=cgg - cgd - cgb,
+                    cdg=-dqd["g"], cdd=dqd["d"], cdb=-dqd["b"], id=base["i"], qg=base["qg"], qd=base["qd"])
+
     def channel_profile(self) -> dict:
         """Quantities along the channel (x) at the present bias, as arrays over the x grid:
 

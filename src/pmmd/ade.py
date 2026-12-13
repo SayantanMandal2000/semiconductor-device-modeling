@@ -14,11 +14,12 @@ A session is one state file (like ADE "Save State"), ``ade_state.yaml`` by defau
 
 Output expressions use the operating-point names
 
-    id (uA/um)  gm (uS/um)  gds (uS/um)  gm_id (1/V)  gain (V/V)  vth (V)  vov (V)
-    qg (fC/um)  cgg (fF/um)  ft (GHz)  region
+    id (uA/um)  gm gds gmb (uS/um)  gm_id (1/V)  gain (V/V)  vth vov (V)  qg (fC/um)
+    cgg cgs cgd cgb cdg cdd (fF/um)  ft (GHz, g_m/2 pi C_gg)  ft_h21 (GHz, |h21| = 1)  region
 
 the DC waveforms ``ID`` (uA/um), ``GM`` or ``GDS`` (uS/um) and ``GMID`` (1/V) against the sweep
-variable, and calculator functions in the ADE spirit:
+variable, the AC waveforms ``H21`` (|h21|), ``Y11`` and ``Y21`` (|Y|, uS/um) against frequency (Hz),
+and calculator functions in the ADE spirit:
 
     value(w, x)  ymax(w)  ymin(w)  cross(w, level)  deriv(w)  xmax(w)  log10(v)  abs(v)
 
@@ -50,6 +51,7 @@ DEFAULT_STATE = {
     "analyses": {
         "op": {"enable": True},
         "dc": {"enable": True, "sweep": "vgs", "from": 0.0, "to": 1.2, "step": 0.1},
+        "ac": {"enable": True, "fmin": 1e8, "fmax": 1e13, "ppd": 10},
         "param": {"enable": False, "var": "L", "values": ["200nm", "100nm", "60nm"]},
     },
     "outputs": [
@@ -62,6 +64,8 @@ DEFAULT_STATE = {
         {"name": "region", "expr": "region"},
         {"name": "Cgg", "expr": "cgg", "unit": "fF/um"},
         {"name": "fT", "expr": "ft", "unit": "GHz", "spec": "> 100"},
+        {"name": "Cgd", "expr": "cgd", "unit": "fF/um"},
+        {"name": "fT_h21", "expr": "cross(H21, 1) / 1e9", "unit": "GHz"},
         {"name": "gm_max", "expr": "ymax(GM)", "unit": "uS/um"},
         {"name": "Vt_cc", "expr": "cross(ID, 0.1)", "unit": "V"},
         {"name": "Ion/Ioff", "expr": "value(ID, 1.2) / value(ID, 0)", "unit": ""},
@@ -134,20 +138,17 @@ def bias(dv: dict) -> tuple[float, float, float]:
 
 # ------------------------------------------------------------------ analyses
 def operating_point(dv: dict) -> dict:
-    """DC operating point at (vgs, vds, vbs) with small-signal parameters, like a Spectre OP."""
+    """DC operating point at (vgs, vds, vbs) with small-signal parameters, like a Spectre OP.
+    The raw small-signal values (S/cm, F/cm) for the AC analysis are under ``_ss``."""
+    from .ac import in_units, transit_frequency
     from .cli import UA_PER_UM, make_device
     a = namespace(dv)
     vgs, vds, _ = bias(dv)
     d = make_device(a)
     for v in sorted({min(vds, 0.05), *np.arange(0.05, vds, 0.25), vds}):      # ramp the drain
         d.solve_dd(vgs, float(v))
-    i0, q0 = d.drain_current() * UA_PER_UM, d.gate_charge() * 1e11
-    d.solve_dd(vgs + DV, vds); ip, qp = d.drain_current() * UA_PER_UM, d.gate_charge() * 1e11
-    d.solve_dd(vgs - DV, vds); im, qm = d.drain_current() * UA_PER_UM, d.gate_charge() * 1e11
-    d.solve_dd(vgs, vds + DV); idp = d.drain_current() * UA_PER_UM
-    d.solve_dd(vgs, max(vds - DV, 0.0)); idm = d.drain_current() * UA_PER_UM
-    gm, gds = (ip - im) / (2 * DV), (idp - idm) / (vds + DV - max(vds - DV, 0.0))
-    cgg = (qp - qm) / (2 * DV)
+    ss = d.small_signal(DV)
+    u = in_units(ss)
     # threshold: constant current I_CRIT on a coarse transfer curve at this V_DS
     t = make_device(a)
     vg = np.round(np.arange(-0.2, max(vgs, 0.4) + 1e-9, 0.1), 6)
@@ -158,9 +159,21 @@ def operating_point(dv: dict) -> dict:
     vth = cross(Wave(vg, np.array(it)), I_CRIT)
     vov = vgs - vth if not math.isnan(vth) else float("nan")
     region = ("subthreshold" if vov <= 0 else "triode" if vds < vov else "saturation") if not math.isnan(vov) else "?"
-    return dict(id=i0, gm=gm, gds=gds, gm_id=gm / i0 if i0 > 0 else float("nan"),
-                gain=gm / gds if gds > 0 else float("inf"), vth=vth, vov=vov, qg=q0, cgg=cgg,
-                ft=gm * 1e-6 / (2 * math.pi * cgg * 1e-15) / 1e9 if cgg > 0 else float("nan"), region=region)
+    gm, gds, cgg = u["gm"], u["gds"], u["cgg"]
+    return dict(id=u["id"], gm=gm, gds=gds, gmb=u["gmb"], gm_id=gm / u["id"] if u["id"] > 0 else float("nan"),
+                gain=gm / gds if gds > 0 else float("inf"), vth=vth, vov=vov, qg=u["qg"], cgg=cgg, cgs=u["cgs"],
+                cgd=u["cgd"], cgb=u["cgb"], cdg=u["cdg"], cdd=u["cdd"],
+                ft=gm * 1e-6 / (2 * math.pi * cgg * 1e-15) / 1e9 if cgg > 0 else float("nan"),
+                ft_h21=transit_frequency(ss) / 1e9, region=region, _ss=ss)
+
+
+def ac_sweep(op: dict, spec: dict) -> dict:
+    """AC waveforms at the operating point: H21 = |h21|, Y11 and Y21 (|Y|, uS/um) versus f (Hz)."""
+    from .ac import US, frequencies, y_parameters
+    f = frequencies(float(spec.get("fmin", 1e8)), float(spec.get("fmax", 1e13)), int(spec.get("ppd", 10)))
+    y = y_parameters(op["_ss"], f)
+    return dict(var="freq", x=f, waves={"H21": Wave(f, np.abs(y["h21"])), "Y11": Wave(f, np.abs(y["y11"]) * US),
+                                        "Y21": Wave(f, np.abs(y["y21"]) * US)})
 
 
 def dc_sweep(dv: dict, spec: dict) -> dict:
@@ -263,10 +276,11 @@ def check_spec(val, spec: str | None) -> str:
     return "pass" if ok else "fail"
 
 
-def evaluate_outputs(outputs: list[dict], op: dict | None, dc: dict | None) -> list[dict]:
-    names = dict(op or {})
-    if dc:
-        names.update(dc["waves"])
+def evaluate_outputs(outputs: list[dict], op: dict | None, dc: dict | None, acw: dict | None = None) -> list[dict]:
+    names = {k: v for k, v in (op or {}).items() if not k.startswith("_")}
+    for sweep in (dc, acw):
+        if sweep:
+            names.update(sweep["waves"])
     rows = []
     for o in outputs:
         try:

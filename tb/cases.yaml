@@ -3,7 +3,7 @@
 # Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body | workflow | ade
+#                       smallsignal | body | workflow | ade | compact | ac
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -2940,6 +2940,8 @@ cases:
     - op.csv
     - dc.csv
     - waveforms.png
+    - ac.csv
+    - ac.png
     - run.json
   - stdout_contains: 'specs:   all pass'
   - csv_value:
@@ -2971,3 +2973,201 @@ cases:
   - file_contains:
       file: run.log
       text: ade_output  output=Av
+- id: wf_9_rsd
+  tags:
+  - regression
+  - workflow
+  - compact
+  description: 'workflow 9: source/drain series resistance by the L-array method (pmmd-sim rsd)'
+  args:
+  - rsd
+  checks:
+  - exit_code: 0
+  - files:
+    - rsd.csv
+    - rsd_fit.csv
+    - rsd.png
+    - run.json
+  - csv_rows:
+      file: rsd.csv
+      rows: 5
+  - csv_value:
+      file: rsd_fit.csv
+      column: value
+      row: 0
+      expected: 6.62
+      rel: 0.05
+  - csv_value:
+      file: rsd_fit.csv
+      column: value
+      row: 4
+      expected: 1.0
+      abs: 0.0001
+  - csv_monotonic:
+      file: rsd.csv
+      column: Vt_V
+      direction: increasing
+  - stdout_contains: pmmd-sim vsfit --rs
+- id: cmp_rsd_doping
+  tags:
+  - regression
+  - physics
+  - compact
+  description: 'L-array R_SD with doping-dependent mobility: several times the constant-mobility value'
+  args:
+  - rsd
+  - --mobility
+  - doping
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_value:
+      file: rsd_fit.csv
+      column: value
+      row: 0
+      expected: 52.67
+      rel: 0.03
+  - compare:
+      a:
+        file: rsd_fit.csv
+        column: value
+        row: 0
+      b:
+        case: wf_9_rsd
+        file: rsd_fit.csv
+        column: value
+        row: 0
+      op: ratio
+      min: 4
+      max: 12
+- id: cmp_vsfit
+  tags:
+  - regression
+  - compact
+  description: 'virtual-source (MVS) fit with R_s from the L-array: physical parameters, fit error'
+  args:
+  - vsfit
+  - --rs
+  - '3.3'
+  checks:
+  - exit_code: 0
+  - files:
+    - mvs_params.csv
+    - vsfit.csv
+    - vsfit.png
+    - run.json
+  - csv_rows:
+      file: mvs_params.csv
+      rows: 8
+  - csv_value:
+      file: mvs_params.csv
+      column: value
+      row: 1
+      expected: 1.12
+      rel: 0.05
+  - csv_value:
+      file: mvs_params.csv
+      column: value
+      row: 3
+      expected: 5900000.0
+      rel: 0.05
+  - csv_range:
+      file: vsfit.csv
+      column: error_pct
+      min: -25
+      max: 25
+  - file_contains:
+      file: run.log
+      text: mvs_fit
+- id: wf_10_ac
+  tags:
+  - regression
+  - workflow
+  - ac
+  description: 'workflow 10: AC small-signal: capacitance matrix, Y-parameters, |h21| and f_T (pmmd-sim ac)'
+  args:
+  - ac
+  checks:
+  - exit_code: 0
+  - files:
+    - cv.csv
+    - y_params.csv
+    - ac.png
+    - run.json
+  - csv_rows:
+      file: cv.csv
+      rows: 6
+  - csv_monotonic:
+      file: cv.csv
+      column: Cgg_fF_per_um
+      direction: increasing
+  - csv_value:
+      file: cv.csv
+      column: fT_GHz
+      row: 4
+      expected: 139.4
+      rel: 0.03
+  - compare:
+      a:
+        file: cv.csv
+        column: Cgg_fF_per_um
+        row: 4
+      b:
+        case: wf_3_extract
+        fom: cgg_on
+      op: ratio
+      expected: 1.0
+      rel: 0.02
+  - csv_rows:
+      file: y_params.csv
+      rows: 306
+- id: ac_long_channel_ward_dutton
+  tags:
+  - regression
+  - physics
+  - ac
+  description: 'AC, L = 400 nm in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L (Meyer, Ward-Dutton)'
+  args:
+  - ac
+  - --L
+  - 400nm
+  - --vsat
+  - none
+  - --vgs
+  - '1.2'
+  - --vds
+  - '1.5'
+  - --no-plot
+  checks:
+  - exit_code: 0
+  - csv_range:
+      file: cv.csv
+      column: Cgs_fF_per_um
+      min: 4.28
+      max: 4.83
+  - csv_range:
+      file: cv.csv
+      column: Cdg_fF_per_um
+      min: 1.66
+      max: 2.0
+  - csv_range:
+      file: cv.csv
+      column: Cdd_fF_per_um
+      min: -0.07
+      max: 0.35
+- id: ade_ac_outputs
+  tags:
+  - smoke
+  - cli
+  - ade
+  - ac
+  description: ADE state lists the ac analysis and its outputs
+  args:
+  - ade
+  - show
+  - --state
+  - '{root}/tb/ade_state.yaml'
+  checks:
+  - exit_code: 0
+  - stdout_contains: fmin
+  - stdout_contains: cross(H21, 1) / 1e9

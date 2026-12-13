@@ -9,6 +9,9 @@
     pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
     pmmd-sim mueff   --L 400nm --mobility field --vbs -1
     pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
+    pmmd-sim rsd --mobility doping            # series resistance (L-array)
+    pmmd-sim vsfit --rs 3.3                   # virtual-source compact-model fit
+    pmmd-sim ac --vgs 0.2:1.2:0.2 --vds 1.0   # capacitances, Y-parameters, f_T
     pmmd-sim sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
 
 Every command prints a table and writes CSV, PNG and a log to
@@ -44,6 +47,17 @@ def length(text: str) -> float:
     if not m:
         raise argparse.ArgumentTypeError(f"not a length: {text!r} (use e.g. 100nm, 0.1um)")
     return float(m.group(1)) * UNITS[m.group(2) or "cm"]
+
+
+def lengths(text: str) -> np.ndarray:
+    """'60,80,100nm' or '60nm,0.1um' -> lengths in cm; a bare number takes the unit of the last item."""
+    items = [t.strip() for t in str(text).split(",") if t.strip()]
+    m = re.search(r"(nm|um|cm|m)\s*$", items[-1]) if items else None
+    unit = m.group(1) if m else "cm"
+    out = [length(t if re.search(r"[a-z]\s*$", t) else t + unit) for t in items]
+    if len(out) < 3:
+        raise argparse.ArgumentTypeError("give at least three lengths, e.g. 60,80,100,150,200nm")
+    return np.array(sorted(out))
 
 
 def voltages(text: str) -> np.ndarray:
@@ -539,9 +553,10 @@ def cmd_ade(a) -> int:
         for v in values:
             t0 = time.perf_counter()
             dvk = {**dv, var: v}
-            op = ade.operating_point(dvk) if "op" in on else None
+            op = ade.operating_point(dvk) if ("op" in on or "ac" in on) else None
             dc = ade.dc_sweep(dvk, on["dc"]) if "dc" in on else None
-            rows = ade.evaluate_outputs(st["outputs"], op, dc)
+            acw = ade.ac_sweep(op, on["ac"]) if "ac" in on else None
+            rows = ade.evaluate_outputs(st["outputs"], op if "op" in on else None, dc, acw)
             results.append((v, rows)); curves.append((v, dc))
             say(f"  {var} = {v}: done in {time.perf_counter() - t0:.0f} s")
         names = [r["name"] for r in results[0][1]]
@@ -555,9 +570,22 @@ def cmd_ade(a) -> int:
         dc_list = [(f"{var} = {v}", c) for v, c in curves if c]
         last_op = None
     else:
-        op = ade.operating_point(dv) if "op" in on else None
+        op = ade.operating_point(dv) if ("op" in on or "ac" in on) else None
         dc = ade.dc_sweep(dv, on["dc"]) if "dc" in on else None
-        rows = ade.evaluate_outputs(st["outputs"], op, dc)
+        acw = ade.ac_sweep(op, on["ac"]) if "ac" in on else None
+        if acw:
+            names = list(acw["waves"])
+            write_csv(d / "ac.csv", ["f_Hz"] + [f"{n}" for n in names],
+                      [[x] + [acw["waves"][n].y[i] for n in names] for i, x in enumerate(acw["x"])])
+        rows = ade.evaluate_outputs(st["outputs"], op if "op" in on else None, dc, acw)
+        if acw and not a.no_plot:
+            plt, ieee = figure()
+            fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.7))
+            ax.loglog(acw["x"], acw["waves"]["H21"].y)
+            ax.axhline(1, color="0.5", lw=0.6, ls="--")
+            ax.set_xlabel("$f$ (Hz)"); ax.set_ylabel(r"$|h_{21}|$")
+            ax.set_title(f"pmmd ADE: AC at V_GS = {dv.get('vgs')} V, V_DS = {dv.get('vds')} V", fontsize=7)
+            fig.tight_layout(); fig.savefig(d / "ac.png")
         say(); say(" Results"); say(_ade_results(rows))
         write_csv(d / "outputs.csv", ["name", "expression", "value", "unit", "spec", "status"],
                   [[r["name"], r["expr"], r["value"], r["unit"], r["spec"], r["status"]] for r in rows])
@@ -567,11 +595,13 @@ def cmd_ade(a) -> int:
         n_fail = sum(r["status"] == "fail" for r in rows)
         n_na = sum(r["status"] == "n/a" for r in rows)
         dc_list = [("", dc)] if dc else []
-        last_op = op
+        last_op = op if "op" in on else None
     if last_op:
-        units = dict(id="uA_per_um", gm="uS_per_um", gds="uS_per_um", gm_id="per_V", gain="V_per_V", vth="V",
-                     vov="V", qg="fC_per_um", cgg="fF_per_um", ft="GHz")
-        write_csv(d / "op.csv", [f"{k}_{units[k]}" if k in units else k for k in last_op], [list(last_op.values())])
+        units = dict(id="uA_per_um", gm="uS_per_um", gds="uS_per_um", gmb="uS_per_um", gm_id="per_V",
+                     gain="V_per_V", vth="V", vov="V", qg="fC_per_um", ft="GHz", ft_h21="GHz",
+                     **{c: "fF_per_um" for c in ("cgg", "cgs", "cgd", "cgb", "cdg", "cdd")})
+        keys = [k for k in last_op if not k.startswith("_")]
+        write_csv(d / "op.csv", [f"{k}_{units[k]}" if k in units else k for k in keys], [[last_op[k] for k in keys]])
     for label, dc in dc_list:
         names = list(dc["waves"])
         suffix = re.sub(r"[^0-9A-Za-z.]+", "_", label).strip("_")
@@ -597,6 +627,194 @@ def cmd_ade(a) -> int:
     say(); say(f"results: {d}")
     say(f"specs:   {'all pass' if n_fail == 0 else f'{n_fail} fail'}"
         + (f" ({n_na} not evaluated: enable the analysis they need)" if n_na else ""))
+    return 0
+
+
+def cmd_rsd(a) -> int:
+    from .compact import l_array_rsd
+    from .extract import vt_max_gm
+    d = out_dir(a, "rsd"); start_log(d, "rsd", a)
+    Ls = a.lengths
+    say(f"series resistance (L-array) at V_DS = {a.vds:g} V, L = {', '.join(f'{x * 1e7:g}' for x in Ls)} nm  |  "
+        f"{describe(a)}")
+    vg = voltages(f"{a.vg_min}:{a.vg_max}:{a.vg_step}")
+    vov = np.asarray(a.vov, dtype=float)
+    rows, R = [], []
+    for L in Ls:
+        t0 = time.perf_counter()
+        dev = make_device(a, L=float(L))
+        i = np.array([solve_point(dev, float(v), a.vds) for v in vg])
+        vt = vt_max_gm(vg, i, a.vds)
+        if vt + vov.max() > vg.max():
+            raise ValueError(f"V_t + V_ov = {vt + vov.max():.2f} V is above --vg-max {vg.max():g} V at L = "
+                             f"{L * 1e7:g} nm; raise --vg-max or lower --vov")
+        r = a.vds / np.interp(vt + vov, vg, i) * 1e6                    # ohm um
+        R.append(r)
+        rows.append([L * 1e7, vt, *r])
+        say(f"  L = {L * 1e7:g} nm: V_t = {vt:.3f} V, R_tot = " + ", ".join(f"{x:.4g}" for x in r)
+            + f" ohm um  ({time.perf_counter() - t0:.0f} s)")
+    fit = l_array_rsd(Ls * 1e7, vov, np.array(R))
+    hdr = ["L_nm", "Vt_V"] + [f"Rtot_ohm_um_Vov_{v:g}V" for v in vov]
+    write_csv(d / "rsd.csv", hdr, rows)
+    write_csv(d / "rsd_fit.csv", ["quantity", "value", "unit"],
+              [["R_SD", fit["rsd"], "ohm um"], ["R_S_per_side", fit["rsd"] / 2, "ohm um"], ["dL", fit["dl_nm"], "nm"],
+               ["crossing_spread", fit["spread"], "ohm um"], ["linearity_r2_min", fit["r2_min"], ""]]
+              + [[f"r_ch_Vov_{v:g}V", b, "ohm um / nm"] for v, b in zip(vov, fit["slopes"], strict=True)])
+    from .logs import event
+    event(LOG, logging.INFO, "rsd", rsd_ohm_um=round(fit["rsd"], 3), dl_nm=round(fit["dl_nm"], 3),
+          spread=round(fit["spread"], 3), r2_min=round(fit["r2_min"], 6))
+    say(); say(table(["V_ov (V)", "r_ch (ohm um/nm)", "R(L=0) (ohm um)"],
+                     [[v, b, ai] for v, b, ai in zip(vov, fit["slopes"], fit["intercepts"], strict=True)],
+                     ["{:.2f}", "{:.4g}", "{:.4g}"]))
+    say(f"  R_SD = {fit['rsd']:.4g} ohm um  (R_S = R_D = {fit['rsd'] / 2:.4g} ohm um),  dL = {fit['dl_nm']:+.2f} nm;"
+        f"  lines cross within {fit['spread']:.2g} ohm um, linearity r^2 >= {fit['r2_min']:.5f}")
+    say(f"  for the virtual-source fit: pmmd-sim vsfit --rs {fit['rsd'] / 2:.4g} ...")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+        Lp = np.linspace(min(fit["dl_nm"], 0) - 5, Ls.max() * 1e7 * 1.05, 50)
+        for k, v in enumerate(vov):
+            line, = ax.plot(Ls * 1e7, np.array(R)[:, k], "o", label=f"$V_{{ov}}$ = {v:g} V")
+            ax.plot(Lp, fit["intercepts"][k] + fit["slopes"][k] * Lp, "-", lw=0.7, color=line.get_color())
+        ax.plot([fit["dl_nm"]], [fit["rsd"]], "k*", ms=8, label=f"$R_{{SD}}$ = {fit['rsd']:.3g} $\\Omega\\mu$m")
+        ax.set_xlabel("$L$ (nm)"); ax.set_ylabel(r"$R_{tot} = V_{DS}/I_D$ ($\Omega\mu$m)")
+        ax.set_xlim(left=Lp[0]); ax.set_ylim(bottom=0); ax.legend(fontsize=6)
+        ax.set_title("L-array series resistance", fontsize=8)
+        fig.tight_layout(); fig.savefig(d / "rsd.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def cmd_vsfit(a) -> int:
+    from . import compact
+    from .constants import Q
+    from .extract import dibl, subthreshold_swing, vt_constant_current
+    d = out_dir(a, "vsfit"); start_log(d, "vsfit", a)
+    say(f"virtual-source (MVS) model fit  |  {describe(a)}")
+    vg = voltages(f"{a.vg_min}:{a.vg_max}:{a.vg_step}")
+    vdo = voltages(f"0.05:{a.vds_sat}:0.05")
+    curves, qinv = [], []
+    for vd in (a.vds_lin, a.vds_sat):
+        dev, i = make_device(a), []
+        for v in vg:
+            i.append(solve_point(dev, float(v), vd))
+            if vd == a.vds_lin and v >= vg.max() - 0.4 - 1e-9:
+                qinv.append((float(v), dev.effective_mobility()["n_inv"] * Q))
+        curves.append((vg, np.full_like(vg, vd), np.array(i)))
+        say(f"  transfer at V_DS = {vd:g} V: {len(vg)} points")
+    for vgo in a.vgs_out:
+        dev = make_device(a)
+        curves.append((np.full_like(vdo, vgo), vdo, np.array([solve_point(dev, float(vgo), float(v)) for v in vdo])))
+        say(f"  output at V_GS = {vgo:g} V: {len(vdo)} points")
+    q = np.array(qinv)
+    cinv = a.cinv if a.cinv else compact.cinv_from_charge(q[:, 0], q[:, 1])
+    fit = compact.fit_mvs(curves, a.L, cinv, a.T, fix_rs=a.rs)
+    p = fit["params"]
+    # reference values from the simulated curves
+    lin, sat = curves[0][2], curves[1][2]
+    ss = subthreshold_swing(vg, lin, a.icrit / 1e3, a.icrit / 10)
+    phit = make_device(a).vt
+    ref = dict(n_ss=ss / (np.log(10) * phit),
+               dibl=dibl(vt_constant_current(vg, lin, a.icrit), vt_constant_current(vg, sat, a.icrit),
+                         a.vds_lin, a.vds_sat))
+    rows = [["vt0", p["vt0"], "V", "threshold at V_DS = 0", ""],
+            ["n0", p["n0"], "", "subthreshold factor", f"SS / (ln10 V_T) = {ref['n_ss']:.3f}"],
+            ["delta", p["delta"], "V/V", "DIBL", f"DIBL = {ref['dibl']:.4f}"],
+            ["vx0", p["vx0"], "cm/s", "virtual-source velocity",
+             f"v_sat = {a.vsat:.3g}" if a.vsat else "no v_sat"],
+            ["mu", p["mu"], "cm^2/V s", "apparent mobility", f"mu0 = {a.mu0:g} ({a.mobility})"],
+            ["rs", p["rs"], "ohm um", "series resistance per side", "fixed (--rs)" if a.rs is not None else "fitted"],
+            ["beta", fit["beta"], "", "saturation transition", ""],
+            ["cinv", cinv, "F/cm^2", "inversion capacitance", "--cinv" if a.cinv else "dQ_inv/dV_GS (solver)"]]
+    write_csv(d / "mvs_params.csv", ["parameter", "value", "unit", "meaning", "reference"], rows)
+    write_csv(d / "vsfit.csv", ["VGS_V", "VDS_V", "ID_sim_uA_per_um", "ID_mvs_uA_per_um", "error_pct"],
+              [[x, y, s_, m_, 100 * (m_ / s_ - 1)] for x, y, s_, m_ in
+               zip(fit["vgs"], fit["vds"], fit["id"], fit["model"], strict=True)])
+    say(); say(ltable(["parameter", "value", "unit", "meaning", "compare with"],
+                      [[r[0], f"{r[1]:.4g}", r[2], r[3], r[4]] for r in rows]))
+    say(f"  fit error (rms): all {fit['rms_pct']:.1f} %, subthreshold {fit['rms_sub_pct']:.1f} %, "
+        f"linear {fit['rms_lin_pct']:.1f} %, saturation {fit['rms_sat_pct']:.1f} %; "
+        f"worst above threshold {fit['max_on_pct']:.0f} %  ({fit['n_points']} points)")
+    if a.rs is None:
+        say("  tip: R_s trades off against mu in a free fit; pin it from the L-array: pmmd-sim rsd, then --rs R_SD/2")
+    from .logs import event
+    event(LOG, logging.INFO, "mvs_fit", **{k: float(f"{v:.5g}") for k, v in p.items()}, beta=round(fit["beta"], 3),
+          cinv=float(f"{cinv:.4g}"), rms_pct=round(fit["rms_pct"], 2), max_on_pct=round(fit["max_on_pct"], 1))
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.36))
+        for (x, y, i), lab in zip(curves[:2], (f"{a.vds_lin:g} V", f"{a.vds_sat:g} V"), strict=True):
+            mdl = compact.mvs_current(x, y, p, a.L, cinv, a.T, beta=fit["beta"])
+            for k in (0, 1):
+                (ax[k].semilogy if k == 0 else ax[k].plot)(x, i, "o", ms=2.5, label=f"DD2D, $V_{{DS}}$ = {lab}")
+                (ax[k].semilogy if k == 0 else ax[k].plot)(x, mdl, "-", lw=0.8, color=ax[k].lines[-1].get_color())
+        for x, y, i in curves[2:]:
+            mdl = compact.mvs_current(x, y, p, a.L, cinv, a.T, beta=fit["beta"])
+            ax[2].plot(y, i, "o", ms=2.5); ax[2].plot(y, mdl, "-", lw=0.8, color=ax[2].lines[-1].get_color(),
+                                                     label=f"$V_{{GS}}$ = {x[0]:g} V")
+        ax[0].set_ylim(bottom=1e-4)
+        for k, (xl, t) in enumerate([("$V_{GS}$ (V)", "(a) transfer, log"), ("$V_{GS}$ (V)", "(b) transfer"),
+                                     ("$V_{DS}$ (V)", "(c) output")]):
+            ax[k].set_xlabel(xl); ax[k].set_title(t, fontsize=7)
+        ax[0].set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax[1].legend(fontsize=5); ax[2].legend(fontsize=5)
+        fig.suptitle("symbols: drift-diffusion, lines: MVS model", fontsize=7)
+        fig.tight_layout(); fig.savefig(d / "vsfit.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def cmd_ac(a) -> int:
+    from . import ac
+    d = out_dir(a, "ac"); start_log(d, "ac", a)
+    vgs = np.sort(np.asarray(a.vgs, dtype=float))
+    f = ac.frequencies(a.fmin, a.fmax, a.ppd)
+    say(f"AC small-signal (quasi-static) at V_DS = {a.vds:g} V, V_GS = {', '.join(f'{v:g}' for v in vgs)} V, "
+        f"f = {a.fmin:.3g} to {a.fmax:.3g} Hz  |  {describe(a)}")
+    dev = make_device(a)
+    for v in sorted({min(a.vds, 0.05), *np.arange(0.05, a.vds, 0.25), a.vds}):     # ramp the drain
+        solve_point(dev, float(vgs[0]), float(v))
+    rows, yrows, curves = [], [], []
+    from .logs import event
+    for vg in vgs:
+        solve_point(dev, float(vg), a.vds)
+        ss = dev.small_signal(a.dv)
+        u, ft = ac.in_units(ss), ac.transit_frequency(ss)
+        y = ac.y_parameters(ss, f)
+        curves.append((vg, y))
+        rows.append([vg, u["id"], u["gm"], u["gds"], u["gmb"], u["cgg"], u["cgs"], u["cgd"], u["cgb"], u["cdg"],
+                     u["cdd"], u["cdb"], ft / 1e9])
+        for k, fk in enumerate(f):
+            yrows.append([vg, fk] + [comp(y[n][k]) * ac.US for n in ("y11", "y12", "y21", "y22")
+                                     for comp in (np.real, np.imag)] + [abs(y["h21"][k])])
+        event(LOG, logging.INFO, "ac_point", vgs=round(float(vg), 6), vds=a.vds, gm_uS_um=round(u["gm"], 4),
+              cgg_fF_um=round(u["cgg"], 5), cgd_fF_um=round(u["cgd"], 5), cdg_fF_um=round(u["cdg"], 5),
+              ft_GHz=round(ft / 1e9, 4))
+    hdr = ["VGS_V", "ID_uA_per_um", "gm_uS_per_um", "gds_uS_per_um", "gmb_uS_per_um", "Cgg_fF_per_um",
+           "Cgs_fF_per_um", "Cgd_fF_per_um", "Cgb_fF_per_um", "Cdg_fF_per_um", "Cdd_fF_per_um", "Cdb_fF_per_um",
+           "fT_GHz"]
+    write_csv(d / "cv.csv", hdr, rows)
+    write_csv(d / "y_params.csv", ["VGS_V", "f_Hz"] + [f"{p}{n}_uS_per_um" for n in ("Y11", "Y12", "Y21", "Y22")
+                                                       for p in ("Re", "Im")] + ["abs_h21"], yrows)
+    say(); say(table(["V_GS (V)", "g_m (uS/um)", "g_ds (uS/um)", "C_gg", "C_gs", "C_gd", "C_dg (fF/um)", "f_T (GHz)"],
+                     [[r[0], r[2], r[3], r[5], r[6], r[7], r[9], r[12]] for r in rows],
+                     ["{:.3g}", "{:.4g}", "{:.4g}", "{:.4g}", "{:.4g}", "{:.4g}", "{:.4g}", "{:.4g}"]))
+    say("  Y11 = jwC_gg, Y12 = -jwC_gd, Y21 = g_m - jwC_dg, Y22 = g_ds + jwC_dd;  f_T where |h21| = 1  "
+        "(quasi-static: indicative only above f_T)")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.4))
+        R = np.array(rows)
+        for col, lab in ((5, "$C_{gg}$"), (6, "$C_{gs}$"), (7, "$C_{gd}$"), (9, "$C_{dg}$")):
+            ax[0].plot(R[:, 0], R[:, col], "o-", ms=3, label=lab)
+        ax[0].set_xlabel("$V_{GS}$ (V)"); ax[0].set_ylabel(r"$C$ (fF/$\mu$m)"); ax[0].legend(fontsize=6)
+        ax[0].set_title(f"(a) capacitances, $V_{{DS}}$ = {a.vds:g} V", fontsize=7)
+        for vg, y in curves:
+            ax[1].loglog(y["f"], np.abs(y["h21"]), label=f"{vg:g} V")
+        ax[1].axhline(1, color="0.5", lw=0.6, ls="--")
+        ax[1].set_xlabel("$f$ (Hz)"); ax[1].set_ylabel(r"$|h_{21}|$"); ax[1].legend(title="$V_{GS}$", fontsize=5)
+        ax[1].set_title("(b) current gain", fontsize=7)
+        fig.tight_layout(); fig.savefig(d / "ac.png")
+    say(); say(f"results: {d}")
     return 0
 
 
@@ -756,6 +974,38 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
     s.set_defaults(func=cmd_maps)
 
+    s = sub.add_parser("ac", help="AC small-signal: capacitance matrix (C-V), Y-parameters, |h21| and f_T")
+    add_device_args(s)
+    s.add_argument("--vgs", type=voltages, default=voltages("0.2:1.2:0.2"), help="V_GS values (default 0.2:1.2:0.2)")
+    s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
+    s.add_argument("--fmin", type=float, default=1e8); s.add_argument("--fmax", type=float, default=1e13)
+    s.add_argument("--ppd", type=int, default=10, help="frequency points per decade (default 10)")
+    s.add_argument("--dv", type=float, default=0.01, help="voltage step for the derivatives (default 0.01 V)")
+    s.set_defaults(func=cmd_ac)
+
+    s = sub.add_parser("rsd", help="source/drain series resistance by the L-array method")
+    add_device_args(s)
+    s.add_argument("--lengths", type=lengths, default=lengths("60,80,100,150,200nm"),
+                   help="gate lengths (default 60,80,100,150,200nm); --L is not used")
+    s.add_argument("--vov", type=voltages, default=voltages("0.4,0.6,0.8,1.0"),
+                   help="gate overdrives V_GS - V_t (default 0.4,0.6,0.8,1.0)")
+    s.add_argument("--vds", type=float, default=0.05, help="small V_DS (default 0.05)")
+    s.add_argument("--vg-min", type=float, default=-0.1); s.add_argument("--vg-max", type=float, default=1.4)
+    s.add_argument("--vg-step", type=float, default=0.05)
+    s.set_defaults(func=cmd_rsd)
+
+    s = sub.add_parser("vsfit", help="fit the MIT virtual-source (MVS) compact model to the simulated curves")
+    add_device_args(s)
+    s.add_argument("--rs", type=float, default=None,
+                   help="series resistance per side, ohm um (e.g. half the rsd result); default: fitted")
+    s.add_argument("--cinv", type=float, default=None, help="inversion capacitance, F/cm^2 (default: from the solver)")
+    s.add_argument("--vds-lin", type=float, default=0.05); s.add_argument("--vds-sat", type=float, default=1.0)
+    s.add_argument("--vgs-out", type=voltages, default=voltages("0.6,0.8,1.0"), help="V_GS of the output curves")
+    s.add_argument("--vg-min", type=float, default=-0.1); s.add_argument("--vg-max", type=float, default=1.2)
+    s.add_argument("--vg-step", type=float, default=0.05)
+    s.add_argument("--icrit", type=float, default=0.1, help="constant-current threshold for SS and DIBL, uA/um")
+    s.set_defaults(func=cmd_vsfit)
+
     s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")
     s.add_argument("action", choices=("init", "set", "show", "run"), help="init | set NAME=VALUE ... | show | run")
     s.add_argument("assignments", nargs="*", help="for set: design variables as NAME=VALUE (e.g. L=60nm vds=0.8)")
@@ -785,7 +1035,8 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs"}
+VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs", "--vov",
+                 "--vgs-out", "--vg-max"}
 
 
 def _join_negative_values(argv: list[str]) -> list[str]:

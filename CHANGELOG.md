@@ -6,6 +6,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 
 ### Branch `mosfet`, towards mosfet-v0.3.0 (not released yet)
 Mobility models, temperature, gate work function, body bias, small-signal and channel
+analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
@@ -84,6 +85,32 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   in the system image viewer (Windows Photos from Windows and WSL, `open`, `xdg-open`)
   and says why. New module `pmmd.plotting.show`.
 
+### Added: compact-model extraction and AC analysis
+- Series resistance by the L-array method (`pmmd-sim rsd`, `compact.l_array_rsd`): R_tot =
+  V_DS/I_D versus L at fixed gate overdrives (V_t by maximum g_m for each L); the lines'
+  common point gives R_SD and dL (`rsd.csv`, `rsd_fit.csv`, `rsd.png`). Default device:
+  6.6 ohm um with constant mobility (n+ sheet-resistance estimate 8.3), 52.7 ohm um with
+  doping-dependent mobility; R_tot is linear in L to r^2 > 0.9999.
+- MIT virtual-source (MVS) compact model (`compact.mvs_current`, Khakifirooz et al. 2009)
+  and its fit to the simulated transfer and output curves (`pmmd-sim vsfit`,
+  `compact.fit_mvs`): V_T0, n0, delta, v_x0, mu, beta and R_s (or R_s fixed with `--rs`,
+  e.g. half the L-array R_SD); C_inv from the solver's dQ_inv/dV_GS. Prints each
+  parameter next to its device reference (SS-derived n, DIBL, v_sat, mu0) and the fit
+  error by region (`mvs_params.csv`, `vsfit.csv`, `vsfit.png`). On the default device:
+  n0 = 1.12 (SS gives 1.21), v_x0 = 5.9e6 cm/s, about 8 % rms; the constant-v_x0 model
+  misses the super-linear growth of the saturation current with overdrive.
+- Quasi-static AC small-signal analysis: `DD2D.drain_charge()` (Ward-Dutton partition),
+  `DD2D.small_signal()` (g_m, g_ds, g_mb and the capacitance matrix C_gg, C_gs, C_gd,
+  C_gb, C_dg, C_dd, C_db by finite differences), `pmmd.ac` (Y-parameters, h21, f_T at
+  |h21| = 1) and `pmmd-sim ac` (C-V curves `cv.csv`, `y_params.csv`, `ac.png`). Long
+  channel (L = 400 nm): linear C_gs = C_gd = C_dg = C_ox W L/2; saturation C_gs = 0.651
+  (2/3) and C_dg = 0.263 (Ward-Dutton 4/15) of C_ox W L.
+- ADE session: `ac` analysis with the waveforms `H21`, `Y11`, `Y21` versus frequency
+  (f_T with `cross(H21, 1)`), and the operating point gains `gmb`, `cgs`, `cgd`, `cgb`,
+  `cdg`, `cdd` and `ft_h21`.
+- `tests/test_compact_ac.py` (9 tests); testbench categories `compact` and `ac`, workflow
+  cases `wf_9_rsd` and `wf_10_ac`.
+
 ### Added: ADE-style session (`pmmd-sim ade`)
 - A light flavour of Cadence ADE L for the MOS solver: one state file
   (`ade_state.yaml`, like a saved ADE state) with design variables (device and bias),
@@ -114,7 +141,7 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - Testbench: new categories `mobility`, `solver`, `smallsignal`, `body` and `workflow`
   (the seven everyday commands exactly as a user runs them, with golden values and
   cross-checks between commands), the `file_contains` check kind and log checks;
-  77 cases and 450 checks.
+  83 cases and 481 checks.
 - CI (`tb.yml`): every push runs the `smoke` and `workflow` cases and shows the CSV
   results as tables (`tb/outputs_summary.py`) and the plots in the job summary.
 - `scripts/premerge.sh`: runs locally what CI runs (repository checks, ruff, pytest,
