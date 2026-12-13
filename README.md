@@ -2,6 +2,7 @@
 
 [![tests](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml/badge.svg?branch=mosfet)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml)
 [![branch](https://img.shields.io/badge/branch-mosfet-blue)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/tree/mosfet)
+[![guide](https://img.shields.io/badge/guide-pmmd--sim-orange)](SIMULATOR_GUIDE.md)
 [![license](https://img.shields.io/badge/code-MIT-green)](LICENSE)
 
 > **This is the `mosfet` branch:** an extended study of MOSFET physics and modeling,
@@ -17,6 +18,7 @@ or against an independent numerical solution.
 |---|---|
 | **13 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
+| **`pmmd-sim` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
 | **95 figures** | IEEE-style |
 
@@ -29,18 +31,50 @@ or against an independent numerical solution.
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
 
+## Device simulator: `pmmd-sim`
+
+A TCAD-style 2D drift-diffusion simulator for planar bulk n-MOSFETs (Scharfetter-Gummel,
+Gummel iteration with Newton Poisson). One command builds the device, solves every bias
+point and writes tables, plots and a run log.
+
+```bash
+pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0     # transfer curves
+pmmd-sim extract --show                                    # V_t, SS, DIBL, I_on, I_off, g_m, f_T
+pmmd-sim sweep --param L --values 200nm,100nm,60nm         # short-channel effects
+pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
+pmmd-sim ade run                                           # ADE-style session with specs
+```
+
+| Command | Gives |
+|---|---|
+| `idvg`, `idvd` | transfer and output characteristics, small-signal per bias point |
+| `extract`, `sweep` | figures of merit, alone or versus L, t_ox, x_j, N_a, depth, μ0, v_sat, T, φ_m, V_BS |
+| `maps`, `profile` | 2D potential and electron density; band edge, charge, velocity and field along the channel |
+| `mueff` | effective mobility versus effective field |
+| `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
+| `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |
+| `doping` | 2D net doping map and cuts; `--dope uniform:TYPE:CONC[:REGION]` on every command |
+| `ade` | design variables, op / dc / ac / param analyses, calculator outputs with pass/fail specs |
+
+Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
+with velocity saturation; temperature; gate work function; body bias.
+
+**[Read the simulator guide →](SIMULATOR_GUIDE.md)**: how it works, every option, every
+command with real output and plots, workflows and troubleshooting.
+
 ## Roadmap
 
 | Stage | Content | Status |
 |---|---|---|
-| Structure | MOSFET-centred layout and documentation | ✔ this release |
-| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o | planned |
-| Real-device effects | inversion-layer mobility, CLM and DIBL in the output curves, series resistance | planned |
+| Structure | MOSFET-centred layout and documentation | ✔ mosfet-v0.1.0 |
+| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd-sim` CLI and regression testbench | ✔ mosfet-v0.2.0 |
+| Real-device effects | mobility models, temperature, work function, body bias, series resistance (L-array), virtual-source fit, AC small-signal, ADE-style session | ✔ on `mosfet`, towards v0.3.0 |
+| Doping profiles | uniform layers ✔; box with graded edges, Gaussian implant, erfc diffusion, delta layer, profile from file | in progress |
 | Quantum effects | 1D Schrödinger–Poisson: subbands, charge centroid, V_t shift | planned |
 | Gate stack | high-k / metal gate: EOT, gate leakage, work-function engineering | planned |
 | Advanced devices | GAA nanosheet; ballistic and quasi-ballistic transport | planned |
 
-Every new model is validated against the 2D simulator once it exists.
+Every new model is validated against the 2D simulator.
 
 ## Quick start
 
@@ -49,33 +83,55 @@ git clone -b mosfet https://github.com/SayantanMandal2000/semiconductor-device-m
 cd semiconductor-device-modeling
 python -m venv .venv && source .venv/bin/activate    # Windows: source .venv/Scripts/activate
 pip install -e ".[dev,notebooks]"
-pytest
+pytest -m "not slow"                                 # fast tests
+pmmd-sim extract                                     # first simulation
 jupyter lab notebooks/
 ```
 
 ```python
 from pmmd.scaling import natural_length
-from pmmd.solvers import DG2D
+from pmmd.solvers import DD2D, DG2D
 
 natural_length("frank_taur", 9e-7, 1.5e-7) * 1e7   # 5.28 nm, FinFET natural length
 ss, dibl = DG2D(20e-7).ss_dibl()                   # 0.089 V/dec, 0.196 V/V at L = 20 nm
+
+d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd-sim
+d.solve_dd(1.0, 1.0)                               # V_GS = 1 V, V_DS = 1 V
+d.drain_current() * 100                            # 737.4 uA/um
 ```
 
 ## Layout
 
 ```
-├── src/pmmd/        analytical models (mos, mosfet, scaling, ...) and solvers (Poisson1D, MOS2D, DG2D)
-├── notebooks/       1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
-├── tests/           physical limits, solver convergence, reference values
-├── figures/         IEEE-style figures used by the derivation pages
-└── scripts/         run_notebooks.py
+├── src/pmmd/             analytical models (mos, mosfet, scaling, ...), doping, extraction, compact
+│                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
+├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
+├── tests/                physical limits, solver convergence, reference values
+├── tb/                   pmmd-sim regression testbench: cases.yaml, run_tb.py
+├── ci/                   common.cfg: shared settings for premerge and the CI workflows
+├── scripts/              premerge.sh, run_notebooks.py
+├── figures/              IEEE-style figures used by the derivation pages
+├── docs/simulator/img/   plots used by the simulator guide
+└── SIMULATOR_GUIDE.md    how to run pmmd-sim
 ```
+
+Simulation results (`results/`, `sim-results/`), testbench and test reports (`tb-results/`,
+`test-results/`) and run logs (`logs/`) are generated locally and ignored by git.
+
+## Checks before pushing
+
+```bash
+bash scripts/premerge.sh --quick      # lint, fast tests, smoke testbench (~6 min)
+bash scripts/premerge.sh              # what CI runs on a push (~25 min)
+```
+CI runs the same script on every push to `mosfet`, with the results, details and plots in
+the job summary. See [tb/README.md](tb/README.md) for the testbench.
 
 ## Workflow on this branch
 
-All work reaches `mosfet` through pull requests from feature branches (`feat/...`, `docs/...`),
-with **base: `mosfet`**. This branch is never merged into `main`. Releases are tagged
-`mosfet-vX.Y.Z`.
+Work goes directly onto `mosfet`, checked by `scripts/premerge.sh` locally and by CI on every
+push. This branch is never merged into `main`. Releases are tagged `mosfet-vX.Y.Z`; changes
+since the last release are listed under *Unreleased* in the [CHANGELOG](CHANGELOG.md).
 
 ## Licence
 
