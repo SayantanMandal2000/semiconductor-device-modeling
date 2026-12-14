@@ -281,3 +281,78 @@ def test_ade_geometry_and_dope_variables():
                                                     "box:n:2e+19:-inf,48nm,0nm,10nm:sigma=2nm"]
     with pytest.raises(ValueError):
         namespace({"dope": "box:n:1e19:60nm,30nm,0,10nm"})
+
+
+# ------------------------------------------------------------------- stage 3: Gaussian implants
+
+from pmmd.doping import Gaussian  # noqa: E402
+
+
+def test_gaussian_peak_and_dose(check):
+    g = Gaussian("p", 9e12, 45 * NM, 10 * NM)
+    y = np.linspace(-50 * NM, 200 * NM, 5001)
+    c = g.concentration(np.zeros_like(y), y)
+    check("peak = dose / (sqrt(2 pi) straggle)", c.max(), 9e12 / (np.sqrt(2 * np.pi) * 10 * NM), rel=1e-9,
+          unit="cm^-3")
+    check("peak depth = R_p", y[np.argmax(c)] / NM, 45, abs=0.06, unit="nm")
+    check("integral = dose", np.trapezoid(c, y), 9e12, rel=1e-6, unit="cm^-2")
+
+
+def test_gaussian_dose_in_silicon():
+    """A shallow implant loses the part above the surface (in the oxide)."""
+    assert Gaussian("p", 1e12, 0.0, 5 * NM).dose_in_silicon() == pytest.approx(5e11)
+    assert Gaussian("p", 1e12, 45 * NM, 10 * NM).dose_in_silicon() == pytest.approx(1e12, rel=1e-5)
+    X, Y = _fine_grid()
+    nd, na = sum_species([Gaussian("p", 1e12, 0.0, 5 * NM)], X, Y)
+    dose = np.trapezoid(na[400], Y[400])                    # one column; oxide part removed
+    assert dose == pytest.approx(5e11, rel=0.02)
+
+
+def test_gaussian_mask_window():
+    """Through a window x1..x2 with lateral straggle: full inside, half on the mask edge."""
+    g = Gaussian("p", 3e12, 20 * NM, 6 * NM, 40 * NM, 60 * NM, sig_x=3 * NM)
+    x = np.array([30, 40, 50, 60, 70]) * NM
+    c = g.concentration(x, np.full_like(x, 20 * NM)) / g.peak
+    assert c[2] == pytest.approx(1, abs=1e-3) and c[1] == pytest.approx(0.5, abs=1e-3)
+    assert c[3] == pytest.approx(0.5, abs=1e-3) and c[0] < 0.01 and c[4] < 0.01
+
+
+@pytest.mark.parametrize("spec", [
+    "gauss:p:7.5e11:10nm:4nm", "gauss:p:9e12:45nm:10nm", "gauss:n:1e15:0nm:5nm:-inf,xs+5nm:4nm",
+    "gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm", "gaussian:p:1e13:0.03um:0.01um",
+])
+def test_parse_gauss_round_trip(spec):
+    p = doping.parse(spec)
+    assert isinstance(p, Gaussian) and doping.parse(p.describe()).describe() == p.describe()
+
+
+@pytest.mark.parametrize("spec", [
+    "gauss:p:0:10nm:4nm", "gauss:p:1e12:10nm:0", "gauss:p:1e12:10nm", "gauss:p:1e12:10nm:4nm:60nm,30nm",
+    "gauss:p:1e12:10nm:4nm:30nm", "gauss:p:1e12:10nm:4nm:30nm,60nm:-1nm", "gauss:x:1e12:10nm:4nm",
+])
+def test_parse_gauss_errors(spec):
+    with pytest.raises(ValueError):
+        doping.parse(spec)
+
+
+def test_gaussian_bind_follows_device():
+    g = doping.parse("gauss:p:3e12:20nm:6nm:xd-15nm,xd+5nm:3nm")
+    b = g.bind(40 * NM, 140 * NM)
+    assert (b.x1, b.x2) == pytest.approx((125 * NM, 145 * NM))
+    m = MOS2D(L=100 * NM, hc=2 * NM, doping=[g])
+    assert m.na.max() > 2.9e18                                 # 1e18 body + ~2e18 pocket peak
+
+
+@pytest.mark.slow
+def test_implant_vt_shift_theory(check):
+    """Shallow implant in a long channel: dV_t = q D (1 - y_mean / W_dep) / C_ox."""
+    g = Gaussian("p", 3e11, 8 * NM, 3 * NM)
+    vgs = np.round(np.arange(-0.25, 0.31, 0.05), 4)
+    base = DD2D(L=1000 * NM, hc=5 * NM, Na=1e17, depth=250 * NM)
+    imp = DD2D(L=1000 * NM, hc=5 * NM, Na=1e17, depth=250 * NM, doping=[g])
+    _, phif = _vt_theory(base, 1e17)
+    vt0 = float(np.interp(2 * phif, _vt_surface(base, vgs), vgs))
+    vt1 = float(np.interp(2 * phif, _vt_surface(imp, vgs), vgs))
+    wdep = np.sqrt(2 * EPS_SI * 2 * phif / (Q * 1e17))
+    theory = Q * g.dose_in_silicon() * (1 - 8 * NM / wdep) / (base.kd * EPS0 / base.tox)
+    check("V_t shift of a 3e11 cm^-2 implant", (vt1 - vt0) * 1e3, theory * 1e3, rel=0.12, unit="mV")

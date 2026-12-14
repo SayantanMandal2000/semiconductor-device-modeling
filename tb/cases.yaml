@@ -3453,3 +3453,36 @@ cases:
   - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 1, expected: 33.31, rel: 0.02}
   - csv_value: {file: summary.csv, column: g_ds (uS/um), row: 1, expected: 39.26, rel: 0.02}
   - csv_rows: {file: baseline/idvd.csv, rows: 21}
+- id: dope_gauss_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: Gaussian implant on the command line (punch-through stopper, 9e12 cm^-2 at 45 nm)
+  args: [doping, --dope, 'gauss:p:9e12:45nm:10nm']
+  checks:
+  - exit_code: 0
+  - stdout_contains: gauss:p:9e+12:45nm:10nm
+  - stdout_contains: 'vertical cut: N_A 1e+18 .. 4.56e+18'
+  - files: [doping.csv, doping.png]
+- id: dope_gauss_halo_type
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: Gaussian halo pockets through mask windows at the S/D edges, from the library
+  args: [doping, --doping-type, gauss_halo, --L, 60nm]
+  checks:
+  - exit_code: 0
+  - stdout_contains: gauss:p:3e+12:20nm:6nm:xs-5nm,xs+15nm:3nm
+  - stdout_contains: gate length 66 nm
+- id: dope_gauss_bad_spec
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a Gaussian implant with zero straggle is rejected
+  args: [doping, --dope, 'gauss:p:1e12:10nm:0']
+  checks:
+  - exit_code: 2
+  - stderr_contains: straggle must be > 0

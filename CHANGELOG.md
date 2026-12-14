@@ -128,9 +128,27 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - Testbench case `compare_types_design` (regression): the punch-through stopper lowers
   g_ds and raises the intrinsic gain from 25 to 33 V/V.
 
+### Added: doping (stage 3: Gaussian implants)
+- `Gaussian` profile: N = DOSE / (sqrt(2 pi) DRP) exp(-(y - RP)^2 / (2 DRP^2)), optionally
+  through a mask window X1..X2 with lateral straggle (xs/xd positions allowed);
+  `--dope gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]`, dose in cm^-2. The part above the silicon
+  surface is dropped (`Gaussian.dose_in_silicon()`).
+- Library types `gauss_vt_implant`, `gauss_punch_stop` (same dose as the box versions),
+  `gauss_halo` and `gauss_retrograde`.
+- `doping.png` has a fourth panel, the acceptor map N_A on its own colour scale, so
+  implants and halo pockets are visible (panels: net, N_A, vertical cut, lateral cut).
+- Validation: peak, peak depth and integral of the profile; the V_t shift of a shallow
+  implant in a long channel against dV_t = q D (1 - y_mean/W_dep) / C_ox (within 12 %,
+  simulated 23.8 mV against 25.6 mV for 3e11 cm^-2).
+- Result (L = 100 nm): at the same dose the box and the Gaussian versions agree within
+  7 mV in V_t and 0.2 mV/V in DIBL; what matters is the dose and its depth, not the shape.
+- Tests in `tests/test_doping.py`; testbench cases `dope_gauss_cli`,
+  `dope_gauss_halo_type`, `dope_gauss_bad_spec` (smoke).
+
 ### Fixed (unreleased features)
 - An error raised before a run log was open printed a stray log line; it is now only
   recorded when a log is open.
+- `sweep_compare.png`: the x-axis labels no longer overlap the panel titles of the next row.
 
 ### Added: analysis outputs
 - Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume

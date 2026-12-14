@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -144,10 +144,15 @@ flowchart LR
     SUM["N_A = Σ p profiles<br/>N_D = Σ n profiles<br/>net = N_D − N_A"] --> SOLVER["Poisson + mobility"]
 ```
 
-Two formats:
+Three formats:
 - `--dope uniform:TYPE:CONC[:REGION]`: constant doping with sharp edges.
 - `--dope box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`: a rectangle with error-function edges of
-  width SIGMA (default 0, sharp). Use `-inf` or `inf` for an open edge.
+  width SIGMA (default 0, sharp). Use `-inf` or `inf` for an open edge. X1 and X2 can be
+  given from the source or drain edge, `xs+8nm` or `xd-15nm`, so the box follows the
+  device when L or lsd change.
+- `--dope gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]`: an ion implant, Gaussian in depth. DOSE in
+  cm⁻², peak depth RP, straggle DRP; optionally through a mask window X1,X2 (`xs`/`xd`
+  allowed) with lateral straggle SIGX. Peak concentration = DOSE / (2.507 · DRP).
 
 x is measured from the left (source) side wall and y down from the silicon surface. The
 source edge is at x = `--lsd` (40 nm) and the drain edge at x = lsd + L.
@@ -176,8 +181,9 @@ results: results/doping
 
 ![doping profile](docs/simulator/img/doping.png)
 
-(a) net doping map with the junction line, (b) vertical cut at the channel centre,
-(c) lateral cut at the surface. Every command writes this `doping.png` and `doping.csv`.
+(a) net doping map with the junction line, (b) acceptor map N_A (implants and pockets),
+(c) vertical cut at the channel centre, (d) lateral cut at the surface. Every command writes
+this `doping.png` and `doping.csv`.
 
 Light body doping needs a deeper device; the simulator tells you:
 
@@ -228,6 +234,53 @@ Effect of a +5e17 surface layer on the default device (`extract`):
 | V_t,lin | 0.117 V | 0.173 V |
 | I_off | 4.7e-3 µA/µm | 7.4e-4 µA/µm |
 | SS | 72.2 mV/dec | 72.2 mV/dec |
+
+### Gaussian implants
+
+Real doping is made by ion implantation: a dose (atoms per cm²) lands around a projected
+range R_p with a spread ΔR_p.
+
+```bash
+pmmd-sim doping --dope gauss:p:9e12:45nm:10nm --show                   # punch-through stopper
+pmmd-sim doping --dope gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm \
+                --dope gauss:p:3e12:20nm:6nm:xd-15nm,xd+5nm:3nm --show # halo pockets through a mask
+pmmd-sim extract --doping-type gauss_vt_implant
+```
+
+![Gaussian halo pockets](docs/simulator/img/doping_gauss_halo.png)
+
+Panel (b) shows the acceptors alone, so implants and pockets stand out; (a) is the net
+doping with the junctions, (c) and (d) the vertical and lateral cuts.
+
+**Check against theory.** A shallow implant of dose D at mean depth ȳ shifts V_t by
+q·D·(1 − ȳ/W_dep)/C_ox. Long channel, N_A = 1e17:
+
+| Implant | simulated ΔV_t | theory |
+|---|---|---|
+| 1e11 cm⁻² at 8 nm | 8.0 mV | 8.5 mV |
+| 3e11 cm⁻² at 8 nm | 23.8 mV | 25.6 mV |
+| 3e11 cm⁻² at 15 nm | 22.1 mV | 23.8 mV |
+
+**Box against Gaussian** (L = 100 nm, `pmmd-sim compare`):
+
+| Type | ΔV_t,lin vs baseline | DIBL (mV/V) | I_on (µA/µm) |
+|---|---|---|---|
+| vt_implant (box, 7.5e11 in 15 nm) | +57 mV | 21.6 | 664 |
+| gauss_vt_implant (same dose, at 10 nm) | +50 mV | 21.4 | 673 |
+| punch_stop (box, 9e12 at 30–60 nm) | +17 mV | 16.2 | 690 |
+| gauss_punch_stop (same dose, at 45 nm) | +23 mV | 16.2 | 683 |
+| halo_box (peak 2e18) | +14 mV | 21.6 | 710 |
+| gauss_halo (peak 2e18, 25 % less dose) | +11 mV | 21.9 | 717 |
+| retrograde_step (2.7e18 from 25 nm) | −71 mV | 17.3 | 802 |
+| gauss_retrograde (peak at 70 nm) | −77 mV | 22.1 | 829 |
+
+At the same dose the shape hardly matters: V_t follows the dose and its mean depth (the
+Gaussian V_t implant sits deeper, 10 nm against 7.5 nm, so it shifts V_t a little less, as
+the formula predicts), and DIBL is the same. What matters is *where* the doping is: the
+Gaussian retrograde well puts its doping at 70 nm, below the region that controls
+punch-through (about 20–60 nm), so it loses most of the DIBL benefit of the box version.
+
+![box against Gaussian doping](docs/simulator/img/compare_gauss_doping.png)
 
 ### Doping types: library and comparison
 
@@ -862,5 +915,5 @@ See [tb/README.md](tb/README.md) for the testbench cases and check types.
 | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
 | slow runs | `--grid fine`, long channels, many points | keep `--grid fast` while exploring |
 | `--show cannot be used with --no-plot` | conflicting options | drop one |
-| `error: argument --dope: species must be 'n' or 'p'` (or similar) | wrong `--dope` format | `uniform:TYPE:CONC[:REGION]` or `box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`, see [Doping](#4-doping) |
+| `error: argument --dope: species must be 'n' or 'p'` (or similar) | wrong `--dope` format | `uniform:TYPE:CONC[:REGION]`, `box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]` or `gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]`, see [Doping](#4-doping) |
 | `gate overlap ov must be between -L/2 and lsd` | impossible geometry | keep -L/2 < ov < lsd, lsd >= 15 nm, sd-sigma > 0 |

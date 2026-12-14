@@ -323,7 +323,7 @@ def _sweep_overlay(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
     cols = list(range(1, len(header)))
     nc = 4
     nr = (len(cols) + nc - 1) // nc
-    fig, axs = plt.subplots(nr, nc, figsize=ieee.figsize(2, 0.3 * nr))
+    fig, axs = plt.subplots(nr, nc, figsize=ieee.figsize(2, 0.36 * nr))
     axs = np.atleast_2d(axs)
     xlog = header[0].split(" ")[0] in ("L", "Na")
     for ax, j in zip(axs.ravel(), cols, strict=False):
@@ -339,7 +339,7 @@ def _sweep_overlay(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
     for ax in axs.ravel()[len(cols):]:
         ax.axis("off")
     axs.ravel()[0].legend(fontsize=4)
-    fig.tight_layout()
+    fig.tight_layout(h_pad=1.2)                          # keep the x labels clear of the next row
     fig.savefig(out / "sweep_compare.png")
     if not keep_open:
         plt.close(fig)

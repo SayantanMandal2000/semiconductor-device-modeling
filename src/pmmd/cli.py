@@ -239,7 +239,8 @@ def write_doping(d: pathlib.Path, a) -> None:
     if a.no_plot:
         return
     plt, ieee = figure()
-    fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.4), gridspec_kw=dict(width_ratios=[1.4, 1, 1]))
+    fig, ax = plt.subplots(1, 4, figsize=ieee.figsize(2, 0.34), gridspec_kw=dict(width_ratios=[1.3, 1.3, 1, 1]))
+    ax = [ax[0], ax[2], ax[3], ax[1]]                 # (a) net, (d) N_A next to it, then the cuts
     X, Y = m.X[:, j0:] * 1e7, m.Y[:, j0:] * 1e7
     net = m.net[:, j0:]
     sl = np.sign(net) * np.log10(np.maximum(np.abs(net), 1e10) / 1e10)
@@ -250,16 +251,24 @@ def write_doping(d: pathlib.Path, a) -> None:
     ax[0].set_title("(a) net doping (red n, blue p); line = junction", fontsize=6)
     cb = fig.colorbar(pc, ax=ax[0], pad=0.02)
     cb.set_label(r"sign $\cdot$ log$_{10}$(|net| / $10^{10}$ cm$^{-3}$)", fontsize=5)
+    na = np.log10(np.maximum(m.na[:, j0:], 1e15))      # acceptors alone: implants and pockets show up
+    lo, hi = np.percentile(na, 1), max(na.max(), np.percentile(na, 1) + 0.5)
+    pa = ax[3].pcolormesh(X, Y, na, cmap="viridis", vmin=lo, vmax=hi, shading="auto", rasterized=True)
+    ax[3].contour(X, Y, net, levels=[0], colors="w", linewidths=0.5)
+    ax[3].invert_yaxis(); ax[3].set_xlabel("x (nm)")
+    ax[3].set_title("(b) acceptors $N_A$ (implants, pockets)", fontsize=6)
+    cb = fig.colorbar(pa, ax=ax[3], pad=0.02)
+    cb.set_label(r"log$_{10}$ $N_A$ (cm$^{-3}$)", fontsize=5)
     for k, (pos, cut, lab) in enumerate((((m.y[j0:]) * 1e7, (m.nd[i, j0:], m.na[i, j0:]), "depth y (nm)"),
                                           (m.x * 1e7, (m.nd[:, j0], m.na[:, j0]), "x (nm)")), start=1):
         ax[k].semilogy(pos, np.maximum(cut[0], 1e10), label="$N_D$")
         ax[k].semilogy(pos, np.maximum(cut[1], 1e10), label="$N_A$")
         ax[k].set_ylim(1e14, 1e21); ax[k].set_xlabel(lab); ax[k].legend(fontsize=5)
     ax[1].set_ylabel(r"concentration (cm$^{-3}$)")
-    ax[1].set_title(f"(b) vertical, channel centre x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
+    ax[1].set_title(f"(c) vertical, channel centre x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
     ax[2].axvspan((m.xs - m.ov) * 1e7, (m.xd + m.ov) * 1e7, color="0.85", lw=0, zorder=0, label="gate")
     ax[2].legend(fontsize=5)
-    ax[2].set_title(f"(c) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
+    ax[2].set_title(f"(d) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
                     f"$L_{{met}}$ = {lmet * 1e7:.1f} nm", fontsize=6)
     fig.tight_layout(); fig.savefig(d / "doping.png")
     if not SHOW.get("backend"):      # with --show the figure stays open and gets its own window
