@@ -1,0 +1,346 @@
+"""Batch runs from a YAML deck: one pmmd-sim command over several named device variants
+(typically different doping), with comparison tables and plots.
+
+Deck format::
+
+    command: extract                 # any pmmd-sim device command (default: extract)
+    common:                          # options shared by every variant
+      L: 100nm
+      grid: fast
+    variants:                        # name -> options of that variant (merged over common)
+      baseline: {}
+      vt_implant:
+        dope: uniform:p:5e17:surface:15nm
+      graded_sd:
+        sd_sigma: 6nm
+      extensions:
+        xj: 30nm
+        dope:
+          - box:n:2e19:-inf,48nm,0,10nm:2nm
+          - box:n:2e19:132nm,inf,0,10nm:2nm
+
+Values are passed as written (write ranges like ``vgs: 0:1.2:0.05`` without quotes);
+``true`` gives a bare option without a value, ``false`` leaves it out.
+Keys are pmmd-sim option names without the dashes (``sd_sigma`` -> ``--sd-sigma``,
+``phi_m`` -> ``--phi-m``); ``dope`` takes one profile or a list; a variant's ``dope`` is
+added to the common ``dope``. Every variant is checked before anything runs.
+
+Output folder::
+
+    <out>/<variant>/            the normal results of each run (CSV, PNG, run.json, run.log)
+    <out>/summary.csv           one row per variant: status, time, L_gate, L_met and the
+                                figures of merit (extract) or end-point currents (idvg/idvd)
+    <out>/doping_compare.png    vertical and lateral net-doping cuts of all variants
+    <out>/<curve>_compare.png   I-V curves of all variants (idvg, idvd and extract)
+    <out>/fom_compare.png       bar chart of the figures of merit (extract, design)
+    <out>/design_compare.png    every design curve of all variants (design)
+    <out>/sweep_compare.csv/png every figure of merit against the swept parameter, one line
+                                per variant (sweep)
+    <out>/batch.log             commands, exit codes and times
+
+A variant may name a doping type from the library (``doping_type: vt_implant``, see
+pmmd.doping_lib); ``pmmd-sim compare`` builds such a deck from the library by itself.
+"""
+from __future__ import annotations
+
+import csv
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+COMMANDS = ("doping", "idvg", "idvd", "extract", "design", "sweep", "profile", "maps", "mueff", "ac")
+RESERVED = {"out", "show", "no_plot", "log_dir"}           # set by batch itself
+FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm", "V_t,max-gm (V)"),
+               ("ss_lin", "SS (mV/dec)"), ("ss_sat", "SS,sat (mV/dec)"), ("dibl", "DIBL (mV/V)"),
+               ("i_on", "I_on (uA/um)"), ("i_off", "I_off (uA/um)"), ("on_off", "I_on/I_off"),
+               ("gm_max", "g_m,max (uS/um)"), ("gm_id_max", "g_m/I_D max (1/V)"),
+               ("cgg_on", "C_gg (fF/um)"), ("ft_on", "f_T (GHz)"), ("gds_sat", "g_ds (uS/um)"),
+               ("ro", "r_o (V um/uA)"), ("intrinsic_gain", "gain g_m/g_ds (V/V)"), ("cgd_sat", "C_gd (fF/um)")]
+BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on (uA/um)", "I_off (uA/um)",
+              "g_m,max (uS/um)", "f_T (GHz)", "g_m/I_D max (1/V)", "C_gg (fF/um)", "g_ds (uS/um)",
+              "gain g_m/g_ds (V/V)"]
+
+
+def load(path) -> dict:
+    import yaml
+    with open(path, encoding="utf-8") as f:
+        # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
+        # base-60 number 60.5 and some exponents as text; pmmd-sim parses the values itself
+        deck = yaml.load(f, Loader=yaml.BaseLoader) or {}
+    if not isinstance(deck, dict) or not isinstance(deck.get("variants"), dict) or not deck["variants"]:
+        raise ValueError(f"{path}: the deck needs a 'variants:' mapping with at least one variant")
+    deck.setdefault("command", "extract")
+    deck.setdefault("common", {})
+    if deck["command"] not in COMMANDS:
+        raise ValueError(f"{path}: command must be one of {', '.join(COMMANDS)}, got {deck['command']!r}")
+    for name in deck["variants"]:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(name)):
+            raise ValueError(f"variant name {name!r}: use letters, digits, '_', '-' or '.' (it names a folder)")
+    return deck
+
+
+def _as_list(v) -> list:
+    if v is None:
+        return []
+    return [str(x) for x in v] if isinstance(v, (list, tuple)) else [str(v)]
+
+
+def variant_args(deck: dict, name: str) -> list[str]:
+    """pmmd-sim arguments (after the command) of one variant: common options, overridden by
+    the variant's, with the two ``dope`` lists concatenated."""
+    common, own = dict(deck.get("common") or {}), dict(deck["variants"][name] or {})
+    for src in (common, own):
+        bad = RESERVED & set(src)
+        if bad:
+            raise ValueError(f"variant {name!r}: {', '.join(sorted(bad))} is set by the batch command itself")
+    dope = _as_list(common.pop("dope", None)) + _as_list(own.pop("dope", None))
+    opts = {**common, **own}
+    argv = []
+    for k, v in opts.items():
+        flag = "--" + str(k).replace("_", "-") if k not in ("L", "Na", "Nsd") else f"--{k}"
+        text = str(v).strip()
+        if text.lower() in ("", "false", "no", "off", "null", "~"):
+            continue
+        argv += [flag] if text.lower() in ("true", "yes", "on") else [f"{flag}={text}"]
+    return argv + [f"--dope={d}" for d in dope]
+
+
+def check(deck: dict) -> dict[str, list[str]]:
+    """Arguments of every variant, each parsed by pmmd-sim's own parser (errors name the variant)."""
+    from .cli import build_parser
+    parser, out = build_parser(), {}
+    for name in deck["variants"]:
+        argv = [deck["command"], *variant_args(deck, name)]
+        try:
+            import contextlib
+            import io
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                ns = parser.parse_args(argv)
+        except SystemExit:
+            msg = err.getvalue().strip().splitlines()[-1] if err.getvalue().strip() else "invalid options"
+            raise ValueError(f"variant {name!r}: {msg.split('error: ', 1)[-1]}") from None
+        if getattr(ns, "doping_type", None):
+            from .doping_lib import apply
+            try:
+                apply(ns, argv, parser)
+            except ValueError as exc:
+                raise ValueError(f"variant {name!r}: {exc}") from None
+        out[name] = argv
+    return out
+
+
+def _run_one(name: str, argv: list[str], out: pathlib.Path, log_dir, no_plot: bool) -> dict:
+    d = out / name
+    d.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, "-m", "pmmd.cli", *argv, f"--out={d}"]
+    if log_dir:
+        cmd.append(f"--log-dir={log_dir}")
+    if no_plot:
+        cmd.append("--no-plot")
+    env = dict(os.environ, PMMD_SHOW="0")
+    t0 = time.perf_counter()
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    (d / "stdout.txt").write_text(p.stdout, encoding="utf-8")
+    (d / "stderr.txt").write_text(p.stderr, encoding="utf-8")
+    return {"variant": name, "rc": p.returncode, "time_s": time.perf_counter() - t0, "cmd": cmd,
+            "error": (p.stderr.strip().splitlines() or [""])[-1]}
+
+
+def _read_csv(path: pathlib.Path):
+    with open(path, encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    return rows[0], rows[1:]
+
+
+def _lengths(d: pathlib.Path) -> tuple[float, float]:
+    try:
+        text = (d / "run.log").read_text(encoding="utf-8")
+    except OSError:
+        return float("nan"), float("nan")
+    g = re.search(r"L_gate_nm=([-0-9.eE+]+)", text)
+    m = re.search(r"L_met_nm=([-0-9.eE+naN]+)", text)
+    return (float(g[1]) if g else float("nan")), (float(m[1]) if m else float("nan"))
+
+
+def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[list]]:
+    header = ["variant", "status", "time (s)", "L_gate (nm)", "L_met (nm)"]
+    extra: list[str] = []
+    rows = []
+    for r in results:
+        d = out / r["variant"]
+        lg, lm = _lengths(d)
+        vals: dict[str, float] = {}
+        if (d / "sweep.csv").exists():
+            h, data = _read_csv(d / "sweep.csv")
+            if data:
+                vals = {f"{h[0]} values": float(len(data))}
+                for j, col in enumerate(h[1:], 1):
+                    vals[f"{col} @ {h[0].split(' ')[0]} = {data[-1][0]}"] = float(data[-1][j])
+        elif (d / "figures_of_merit.csv").exists():
+            _, fr = _read_csv(d / "figures_of_merit.csv")
+            q = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
+            vals = {label: q[k] for k, label in FOM_COLUMNS if k in q}
+        else:
+            for f in ("idvg.csv", "idvd.csv"):
+                if (d / f).exists():
+                    h, data = _read_csv(d / f)
+                    if data:
+                        x = h[0].split("_")[0]
+                        for j, col in enumerate(h[1:], 1):
+                            vals[f"{col} at {x} = {data[-1][0]}"] = float(data[-1][j])
+                    break
+        for k in vals:
+            if k not in extra:
+                extra.append(k)
+        rows.append((r, lg, lm, vals))
+    header += extra
+    table = [[r["variant"], "ok" if r["rc"] == 0 else f"FAIL ({r['rc']})", r["time_s"], lg, lm]
+             + [vals.get(k, float("nan")) for k in extra] for r, lg, lm, vals in rows]
+    with open(out / "summary.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        for row in table:
+            w.writerow([f"{v:.6g}" if isinstance(v, float) else v for v in row])
+    return header, table
+
+
+def plots(results: list[dict], out: pathlib.Path, keep_open: bool) -> list[pathlib.Path]:
+    """doping_compare.png and the I-V comparison; returns the files written."""
+    from .cli import figure
+    import numpy as np
+    plt, ieee = figure()
+    cmap = plt.get_cmap("tab10")
+    color = lambda k: cmap(k % 10)                       # noqa: E731 - one colour per variant
+    ok = [r["variant"] for r in results if r["rc"] == 0 and (out / r["variant"] / "doping.csv").exists()]
+    files = []
+    if ok:
+        fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.42))
+        for k, name in enumerate(ok):
+            _, rows = _read_csv(out / name / "doping.csv")
+            for i, cut in enumerate(("vertical", "lateral")):
+                pts = np.array([[float(r[1]), float(r[4])] for r in rows if r[0] == cut])
+                ax[i].semilogy(pts[:, 0], np.maximum(np.abs(pts[:, 1]), 1e10), color=color(k),
+                               ls=("-", "--", "-.", ":")[k % 4], label=name)
+        ax[0].set(xlabel="depth y (nm)", ylabel=r"|net doping| (cm$^{-3}$)", ylim=(1e14, 1e21))
+        ax[0].set_title("(a) vertical, channel centre", fontsize=7)
+        ax[1].set(xlabel="x (nm)", ylim=(1e14, 1e21))
+        ax[1].set_title("(b) lateral, at the surface (dips = junctions)", fontsize=7)
+        ax[1].legend(fontsize=5)
+        fig.tight_layout(); fig.savefig(out / "doping_compare.png"); files.append(out / "doping_compare.png")
+        if not keep_open:
+            plt.close(fig)
+    for f, xl in (("idvg.csv", r"$V_{GS}$ (V)"), ("idvd.csv", r"$V_{DS}$ (V)")):
+        have = [n for n in ok if (out / n / f).exists()]
+        if not have:
+            continue
+        log = f == "idvg.csv"
+        fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+        styles = ["-", "--", ":", "-."]
+        for k, name in enumerate(have):
+            h, rows = _read_csv(out / name / f)
+            data = np.array([[float(v) for v in r] for r in rows])
+            for j, col in enumerate(h[1:], 1):
+                lab = f"{name}, {col.rsplit('_', 1)[-1]}"
+                y = np.maximum(data[:, j], 1e-9) if log else data[:, j]
+                ax.plot(data[:, 0], y, color=color(k), ls=styles[(j - 1) % 4], label=lab)
+        if log:
+            ax.set_yscale("log")
+        ax.set(xlabel=xl, ylabel=r"$I_D$ ($\mu$A/$\mu$m)")
+        ax.legend(fontsize=4)
+        fig.tight_layout()
+        name = f.replace(".csv", "_compare.png")
+        fig.savefig(out / name); files.append(out / name)
+        if not keep_open:
+            plt.close(fig)
+    have = [n for n in ok if (out / n / "idvd.csv").exists() and (out / n / "small_signal.csv").exists()]
+    if have:
+        from .design_plots import design_figure
+        fig = design_figure(out, [(out / n, n, color(k)) for k, n in enumerate(have)],
+                            "design curves of all variants")
+        fig.savefig(out / "design_compare.png"); files.append(out / "design_compare.png")
+        if not keep_open:
+            plt.close(fig)
+    files += _fom_bars(plt, ieee, ok, out, color, keep_open)
+    files += _sweep_overlay(plt, ieee, ok, out, color, keep_open)
+    return files
+
+
+def _fom_bars(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
+    """fom_compare.png: one bar panel per figure of merit, one bar per variant."""
+    import numpy as np
+    have = [n for n in ok if (out / n / "figures_of_merit.csv").exists()]
+    if not have:
+        return []
+    labels = dict(FOM_COLUMNS)
+    vals = {}
+    for n in have:
+        _, rows = _read_csv(out / n / "figures_of_merit.csv")
+        q = {r[0]: float(r[1]) for r in rows if len(r) > 1 and r[1]}
+        vals[n] = {labels[k]: q[k] for k in labels if k in q}
+    panels = [p for p in BAR_PANELS if any(p in v for v in vals.values())]
+    nr = (len(panels) + 3) // 4
+    fig, axs = plt.subplots(nr, 4, figsize=ieee.figsize(2, 0.28 * nr))
+    axs = np.atleast_2d(axs)
+    for ax, p in zip(axs.ravel(), panels, strict=False):
+        y = [vals[n].get(p, float("nan")) for n in have]
+        ax.bar(range(len(have)), y, color=[color(k) for k in range(len(have))])
+        if p.startswith("I_off"):
+            ax.set_yscale("log")
+        ax.set_title(p, fontsize=6)
+        ax.set_xticks(range(len(have)))
+        ax.set_xticklabels(have, rotation=60, ha="right", fontsize=4)
+        ax.tick_params(axis="y", labelsize=5)
+    for ax in axs.ravel()[len(panels):]:
+        ax.axis("off")
+    fig.tight_layout()
+    fig.savefig(out / "fom_compare.png")
+    if not keep_open:
+        plt.close(fig)
+    return [out / "fom_compare.png"]
+
+
+def _sweep_overlay(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
+    """sweep_compare.csv (all variants, long format) and sweep_compare.png (each figure of
+    merit against the swept parameter, one line per variant)."""
+    import numpy as np
+    have = [n for n in ok if (out / n / "sweep.csv").exists()]
+    if not have:
+        return []
+    header, table = None, []
+    data = {}
+    for n in have:
+        h, rows = _read_csv(out / n / "sweep.csv")
+        header = h
+        data[n] = np.array([[float(v) for v in r] for r in rows])
+        table += [[n, *r] for r in rows]
+    with open(out / "sweep_compare.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["variant", *header])
+        w.writerows(table)
+    cols = list(range(1, len(header)))
+    nc = 4
+    nr = (len(cols) + nc - 1) // nc
+    fig, axs = plt.subplots(nr, nc, figsize=ieee.figsize(2, 0.3 * nr))
+    axs = np.atleast_2d(axs)
+    xlog = header[0].split(" ")[0] in ("L", "Na")
+    for ax, j in zip(axs.ravel(), cols, strict=False):
+        for k, n in enumerate(have):
+            ax.plot(data[n][:, 0], data[n][:, j], "o-", color=color(k), ms=2, label=n)
+        if header[j].startswith(("I_off", "I_on/I_off")):
+            ax.set_yscale("log")
+        if xlog:
+            ax.set_xscale("log")
+        ax.set_title(header[j], fontsize=6)
+        ax.set_xlabel(header[0], fontsize=5)
+        ax.tick_params(labelsize=5)
+    for ax in axs.ravel()[len(cols):]:
+        ax.axis("off")
+    axs.ravel()[0].legend(fontsize=4)
+    fig.tight_layout()
+    fig.savefig(out / "sweep_compare.png")
+    if not keep_open:
+        plt.close(fig)
+    return [out / "sweep_compare.csv", out / "sweep_compare.png"]

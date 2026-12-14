@@ -1,0 +1,15 @@
+# testbench deck for `pmmd-sim batch` (case batch_doping_deck): doping only, a few seconds
+command: doping
+common:
+  L: 100nm
+variants:
+  baseline: {}
+  vt_implant:
+    dope: uniform:p:5e17:surface:15nm
+  graded_sd:
+    sd_sigma: 6nm
+  sd_extensions:
+    xj: 30nm
+    dope:
+      - box:n:2e19:-inf,48nm,0,10nm:2nm
+      - box:n:2e19:132nm,inf,0,10nm:2nm

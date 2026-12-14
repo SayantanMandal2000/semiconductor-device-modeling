@@ -1,0 +1,6 @@
+# invalid deck for the testbench case batch_bad_deck
+command: doping
+variants:
+  ok: {}
+  broken:
+    dope: box:n:1e19:60nm,30nm,0,10nm

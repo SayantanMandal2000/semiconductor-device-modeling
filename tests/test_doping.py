@@ -267,3 +267,17 @@ def test_cli_sd_geometry_options():
     kw = device_kwargs(a)
     assert kw["lsd"] == pytest.approx(50 * NM) and kw["ov"] == pytest.approx(-4 * NM)
     assert kw["sig"] == pytest.approx(5 * NM)
+
+
+def test_ade_geometry_and_dope_variables():
+    from pmmd.ade import namespace
+    from pmmd.cli import device_kwargs
+    a = namespace({"L": "100nm", "lsd": "50nm", "ov": "-6nm", "sd_sigma": "6nm",
+                   "dope": "uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"})
+    kw = device_kwargs(a)
+    assert kw["lsd"] == pytest.approx(50 * NM) and kw["ov"] == pytest.approx(-6 * NM)
+    assert kw["sig"] == pytest.approx(6 * NM)
+    assert [p.describe() for p in kw["doping"]] == ["uniform:p:5e+17:surface:15nm",
+                                                    "box:n:2e+19:-inf,48nm,0nm,10nm:sigma=2nm"]
+    with pytest.raises(ValueError):
+        namespace({"dope": "box:n:1e19:60nm,30nm,0,10nm"})

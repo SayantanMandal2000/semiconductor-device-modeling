@@ -1,0 +1,52 @@
+# pmmd-sim batch deck: compare doping variants of the default 100 nm n-MOSFET.
+#
+#   pmmd-sim batch decks/doping_variants.yaml -j 2 --show
+#   pmmd-sim batch decks/doping_variants.yaml --check      # check the deck, run nothing
+#
+# command:  any device command: doping | idvg | idvd | extract | profile | maps | mueff | ac
+# common:   options shared by every variant (pmmd-sim option names without the dashes:
+#           sd_sigma -> --sd-sigma, phi_m -> --phi-m)
+# variants: name -> its own options, merged over common; 'dope' takes one profile or a
+#           list and is added to the common 'dope'
+#   dope formats: uniform:TYPE:CONC[:REGION]   REGION = body | surface:D | layer:Y1-Y2 | box:X1,X2,Y1,Y2
+#                 box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]   graded box, -inf/inf for open edges,
+#                                                     X1, X2 may be xs+D / xd-D (from the S/D edges)
+#   doping_type:  a named type from decks/doping_types.yaml; the variant's own options and
+#                 dope are added on top of it (custom input over a library recipe)
+#   x from the source side wall (source edge at x = lsd = 40 nm, drain edge at lsd + L),
+#   y down from the silicon surface.
+
+command: extract
+
+common:
+  L: 100nm
+  grid: fast
+
+variants:
+  baseline: {}                         # uniform p body 1e18, n+ S/D
+
+  vt_implant:                          # +5e17 p in the top 15 nm: raises V_t
+    dope: uniform:p:5e17:surface:15nm
+
+  punch_stop:                          # buried p layer under the junctions
+    dope: uniform:p:3e18:layer:30nm-60nm
+
+  graded_sd:                           # more graded S/D edges: shorter channel
+    sd_sigma: 6nm
+
+  underlap:                            # gate does not cover the junction edges
+    ov: -6nm
+
+  sd_extensions:                       # deeper main junctions + shallow extensions
+    xj: 30nm
+    dope:
+      - box:n:2e19:-inf,48nm,0,10nm:2nm
+      - box:n:2e19:132nm,inf,0,10nm:2nm
+
+  light_body:                          # light body needs a deeper device
+    Na: 1e17
+    depth: 210nm
+
+  halo_plus_implant:                   # library type + custom profile on top
+    doping_type: halo_box
+    dope: uniform:p:5e17:surface:15nm

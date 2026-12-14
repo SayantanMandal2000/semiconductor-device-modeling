@@ -11,6 +11,7 @@ design_variables:
   vgs: 1.0
   vds: 1.0
   vbs: 0
+  dope: uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm
 analyses:
   op: {enable: true}
   dc: {enable: true, sweep: vgs, from: 0.0, to: 1.2, step: 0.1}

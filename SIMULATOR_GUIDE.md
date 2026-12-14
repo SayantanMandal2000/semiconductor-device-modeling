@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping)
+4. [Doping](#4-doping) (profiles, graded boxes, [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -106,6 +106,8 @@ Every command accepts the same device and model options:
 | `--Na`, `--body-doping` | 1e18 | body doping, cm⁻³ |
 | `--body-type` | p | body dopant type (p = n-MOSFET) |
 | `--dope SPEC` | none | extra doping profile, repeatable (see [Doping](#4-doping)) |
+| `--doping-type NAME` | none | named doping type from `decks/doping_types.yaml` (see [Doping types](#doping-types-library-and-comparison)) |
+| `--doping-lib FILE` | decks/doping_types.yaml | another doping-type library |
 | `--depth` | 120nm | simulated silicon depth |
 | `--xj` | 20nm | source/drain junction depth |
 | `--Nsd` | 1e20 | source/drain doping |
@@ -211,7 +213,7 @@ The built-in source/drain has three geometry options, also sweepable:
 | Option | Effect (L = 100 nm) |
 |---|---|
 | `--sd-sigma` 1 / 3 / 6 nm | more graded junction: L_met 96 / 89 / 80 nm, V_t,lin 0.121 / 0.117 / 0.105 V, DIBL 21.5 / 22.8 / 26.3 mV/V |
-| `--ov -6nm` (underlap) | junction edge left ungated: I_on 718 instead of 737 µA/µm |
+| `--ov -6nm` (underlap) | junction edge left ungated: I_on 718 instead of 737 µA/µm; lower C_gd and C_gg in `ac` |
 | `--lsd` | longer source/drain: more series resistance with `--mobility doping` |
 
 ```bash
@@ -227,6 +229,138 @@ Effect of a +5e17 surface layer on the default device (`extract`):
 | I_off | 4.7e-3 µA/µm | 7.4e-4 µA/µm |
 | SS | 72.2 mV/dec | 72.2 mV/dec |
 
+### Doping types: library and comparison
+
+Named doping recipes live in **`decks/doping_types.yaml`**. Each type has a description,
+its profiles (`dope`) and device options (`options`); later doping stages add new types
+there.
+
+```yaml
+doping_types:
+  vt_implant:
+    description: +5e17 p in the top 15 nm (threshold-adjust implant)
+    dope: uniform:p:5e17:surface:15nm
+  sd_extensions:
+    description: deeper main junctions (30 nm) with shallow 2e19 extensions 8 nm under the gate
+    options: {xj: 30nm}
+    dope:
+      - box:n:2e19:-inf,xs+8nm,0,10nm:2nm
+      - box:n:2e19:xd-8nm,inf,0,10nm:2nm
+  light_body:
+    description: lightly doped body 1e17 in a deeper device
+    options: {Na: 1e17, depth: 210nm}
+```
+
+```bash
+pmmd-sim compare --list                                    # the types in the library
+pmmd-sim extract --doping-type vt_implant                  # use one type
+pmmd-sim extract --doping-type light_body --Na 2e17        # command line wins over the type
+pmmd-sim idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + custom profile
+```
+
+```mermaid
+flowchart LR
+    LIB["decks/doping_types.yaml<br/>named types"] --> T["--doping-type NAME"]
+    CLI["command-line options<br/>(--Na, --xj, ...)"] --> M
+    T --> M["device = defaults<br/>← type options<br/>← command-line options"]
+    T --> P["profiles = type dope<br/>+ --dope (custom)"]
+    M --> RUN["any command"]
+    P --> RUN
+    LIB --> CMP["pmmd-sim compare<br/>--types ... [--sweep P --values ...]"]
+    CMP --> OUT["summary.csv, fom_compare.png<br/>sweep_compare.csv/png<br/>doping_compare.png, idvg_compare.png"]
+```
+
+**Compare all types in one run** (every figure of merit):
+```bash
+pmmd-sim compare --types all -j 2 --show
+```
+```
+         variant  L_met  V_t,lin  V_t,sat     SS   DIBL   I_on      I_off   g_m,max  C_gg   f_T
+        baseline  89.12   0.1166  0.09491  72.19  22.79  737.5   0.004731     1332  1.697 124.9
+      vt_implant  89.85   0.1732   0.1527  72.24  21.63  663.9   0.000739     1308  1.685 123.5
+      punch_stop  89.12   0.1336   0.1183  73.6   16.17  690.2   0.002449     1308  1.691 123.1
+ retrograde_step  88.1    0.0456  0.02915  74.18  17.31  801.7    0.04058     1342  1.708 125.1
+      light_body  85.63  -0.1432  -0.2156  75.48  76.24   1098      18.18     1413  1.739 129.3
+      heavy_body  92.01    0.373   0.3625  78.75  11.06  371.4  2.467e-06     1126  1.608 111.5
+   sd_extensions  80.2    0.1017  0.07335  72.23  29.84  789.8   0.009543     1369  1.717   127
+        halo_box  89.12   0.1308   0.1103  72.62  21.58  710.1   0.002951     1317  1.694 123.7
+       abrupt_sd  96.06   0.1213   0.1009  72.09  21.53  722.3   0.003899     1321  1.694 124.1
+       graded_sd  80.15   0.1054  0.08043  72.25  26.26  771.5   0.007596     1355  1.708 126.2
+        underlap  89.12   0.1166  0.09457  72.24   23.2  718.2   0.004795     1266  1.388 145.1
+shallow_junction  89.12   0.1316   0.1149  72.51  17.59  693.2   0.002541     1298  1.685 122.6
+```
+(`summary.csv` has every column: also V_t from max g_m, SS in saturation, I_on/I_off and
+g_m/I_D; units V, mV/dec, mV/V, µA/µm, µS/µm, fF/µm, GHz.)
+
+![figures of merit of all doping types](docs/simulator/img/compare_fom.png)
+
+![doping profiles of all types](docs/simulator/img/compare_doping.png)
+
+**Compare types over a sweep** (every figure of merit against the parameter):
+```bash
+pmmd-sim compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
+  --sweep L --values 200nm,100nm,60nm -j 2 --show
+```
+```
+      variant  L (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)  I_on/I_off
+------------------------------------------------------------------------------------------------------------------
+     baseline     200       0.1725       0.1646         71.4        8.393         454.6      0.0004923   9.235e+05
+     baseline     100       0.1166      0.09491        72.19        22.79         737.5       0.004731   1.559e+05
+     baseline      60      0.01572      -0.0561        77.21         75.6          1034         0.5014        2062
+   vt_implant     200       0.2289       0.2211        71.86        8.131         398.2       8.35e-05   4.769e+06
+   vt_implant     100       0.1732       0.1527        72.24        21.63         663.9       0.000739   8.985e+05
+   vt_implant      60      0.07094     0.002274        76.38        72.28         956.2        0.09356   1.022e+04
+   punch_stop     200       0.1835       0.1765        72.77        7.407         425.8      0.0003763   1.132e+06
+   punch_stop     100       0.1336       0.1183         73.6        16.17         690.2       0.002449   2.818e+05
+   punch_stop      60      0.04499    -0.008546        77.84        56.36         963.2         0.1283        7505
+     halo_box     200       0.1761       0.1676         71.6        8.935         445.1       0.000452   9.847e+05
+     halo_box     100       0.1308       0.1103        72.62        21.58         710.1       0.002951   2.406e+05
+     halo_box      60      0.05932     -0.00443        76.89         67.1         965.1          0.114        8468
+sd_extensions     200       0.1696       0.1612        71.45        8.881         472.7      0.0005462   8.656e+05
+sd_extensions     100       0.1017      0.07335        72.23        29.84         789.8       0.009543   8.276e+04
+sd_extensions      60     -0.03776      -0.1468         81.5        114.8          1160          4.147       279.7
+```
+The halo pockets and the punch-through stopper reduce the V_t roll-off and DIBL at 60 nm
+(DIBL 67 and 56 mV/V against 76); the extensions make the short device much worse (115 mV/V).
+
+![doping types over an L sweep](docs/simulator/img/compare_sweep.png)
+
+**Compare every design curve** (I_D–V_GS, I_D–V_DS, g_m, g_m/I_D, g_ds, C_gg, f_T):
+```bash
+pmmd-sim compare --types baseline,vt_implant,punch_stop,sd_extensions --command design -j 2 --show
+```
+```
+      variant  V_t,lin   DIBL   I_on  g_m,max  g_m/I_D max   g_ds  gain g_m/g_ds  C_gg   C_gd    f_T
+     baseline   0.1166  22.79  737.5     1332        32.22  53.19          25.04  1.697 0.2284  124.9
+   vt_implant   0.1732  21.63  663.9     1308        32.19  49.29          26.53  1.685 0.2242  123.5
+   punch_stop   0.1336  16.17  690.2     1308        31.45  39.26          33.31  1.691 0.2158  123.1
+sd_extensions   0.1017  29.84  789.8     1369        32.21  63.32          21.63  1.717 0.2823    127
+```
+For analog design the punch-through stopper is the best of these: it lowers g_ds by 26 %
+and raises the intrinsic gain from 25 to 33 V/V; the extensions give the most current but
+the lowest gain and the largest C_gd.
+
+![design curves of four doping types](docs/simulator/img/compare_design.png)
+
+The colour is the doping type; in (a) and (b) the line style is V_DS (solid linear,
+dashed saturation), in (c) and (f) it is V_GS. `idvd_compare.png`, `idvg_compare.png` and
+`fom_compare.png` (with g_m/I_D, C_gg, g_ds and gain) are written as well.
+
+Options of `compare`:
+
+| Option | Meaning |
+|---|---|
+| `--types all` or `a,b,c` | which types (default all) |
+| `--command` | `extract` (default), `design` (every design curve), `doping`, `idvg`, `idvd`, `profile`, `maps`, `mueff`, `ac` |
+| `--sweep P --values V` | a sweep of P for each type instead (any sweepable parameter) |
+| `--set KEY=VALUE` | option for every run, repeatable: `--set L=60nm --set mobility=full`; `--set dope=SPEC` adds a custom profile on top of every type |
+| `-j N`, `--check`, `--list` | parallel runs, check only, list the library |
+| `--out`, `--show`, `--no-plot`, `--log-dir` | output, as for the other commands |
+
+Types can also be used in `batch` decks (`doping_type: halo_box` in a variant, with your
+own options and `dope` on top) and in the ADE state (`pmmd-sim ade set doping_type=vt_implant`;
+there the design variables are explicit options and so win over the type's options).
+
 ---
 
 ## 5. Commands with sample output
@@ -237,6 +371,7 @@ Effect of a +5e17 surface layer on the default device (`extract`):
 | `idvg` | transfer curves I_D-V_GS | idvg.csv/png, small_signal_*.csv | 15 s |
 | `idvd` | output curves I_D-V_DS | idvd.csv/png, gds.csv | 25 s |
 | `extract` | V_t, SS, DIBL, I_on, I_off, g_m, C_gg, f_T | figures_of_merit.csv, extract.png | 55 s |
+| `design` | every design curve + figures of merit incl. g_ds, gain (see [5.3b](#53b-design-every-design-curve-in-one-run)) | design.png, idvg/idvd/gds/small_signal.csv | 3–4 min |
 | `sweep` | figures of merit versus one parameter | sweep.csv/png | 1 min/value |
 | `maps` | 2D potential, electron density, surface potential | maps.png, fields.npz | 15 s |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
@@ -245,6 +380,8 @@ Effect of a +5e17 surface layer on the default device (`extract`):
 | `rsd` | source/drain resistance (L-array) | rsd.csv/png | 40 s |
 | `vsfit` | MIT virtual-source compact-model fit | vsfit.csv/png | 2 min |
 | `ade` | ADE-style session (see [section 6](#6-ade-style-session)) | op/dc/ac csv, waveforms.png | 1 min |
+| `compare` | compare doping types from the library, single runs or sweeps (see [Doping types](#doping-types-library-and-comparison)) | `summary.csv`, `fom_compare.png`, `sweep_compare.*` | types × command |
+| `batch` | one command over the variants of a YAML deck (see [5.11](#511-batch-compare-doping-variants-from-a-yaml-deck)) | `summary.csv`, `*_compare.png` | variants × command |
 
 \* default options, `--grid fast`, 2 cores.
 
@@ -310,6 +447,39 @@ V_t,sat (constant current)     0.095       V
                f_T at V_on     124.9     GHz
 ```
 ![extract](docs/simulator/img/extract.png)
+
+### 5.3b `design`: every design curve in one run
+
+```bash
+pmmd-sim design --out results/design --show                 # default device
+pmmd-sim design --doping-type punch_stop --vgs-out 0.5,0.75,1.0
+```
+Runs the transfer curves (linear and saturation V_DS, with small-signal) and an output
+family, and writes the figures of merit including **g_ds, r_o, intrinsic gain g_m/g_ds and
+C_gd**:
+```
+         g_ds (saturation)     53.19    uS/um
+                       r_o    0.0188  V*um/uA
+   intrinsic gain g_m/g_ds        25      V/V
+         C_gd (saturation)    0.2284    fF/um
+```
+`design.png` has the eight curves used in analog and digital design:
+
+| Panel | Curve | Used for |
+|---|---|---|
+| (a) | I_D–V_GS, log, at V_DS,lin and V_DS,sat | V_t, SS, I_off, DIBL |
+| (b) | I_D–V_GS, linear | V_t extrapolation, I_on |
+| (c) | I_D–V_DS family (`--vgs-out`) | output characteristics, saturation, CLM |
+| (d) | g_m–V_GS (saturation) | transconductance |
+| (e) | g_m/I_D–I_D | g_m/I_D sizing (weak / moderate / strong inversion) |
+| (f) | g_ds–V_DS | output conductance, gain |
+| (g) | C_gg–V_GS | gate capacitance (C-V) |
+| (h) | f_T–g_m/I_D | speed against efficiency |
+
+![design curves](docs/simulator/img/design.png)
+
+To compare the design curves of several doping types, see
+[Doping types](#doping-types-library-and-comparison) (`compare --command design`).
 
 ### 5.4 `sweep`: one parameter at a time
 
@@ -429,6 +599,71 @@ cinv       1.742e-06  F/cm^2    inversion capacitance       dQ_inv/dV_GS (solver
 ```
 ![vsfit](docs/simulator/img/vsfit.png)
 
+### 5.11 `batch`: compare doping variants from a YAML deck
+
+Write the variants once in a YAML deck and run them all with one command:
+
+```yaml
+# decks/doping_variants.yaml
+command: extract                 # doping | idvg | idvd | extract | profile | maps | mueff | ac
+common:                          # options shared by every variant
+  L: 100nm
+  grid: fast
+variants:                        # name -> its own options (option names without the dashes)
+  baseline: {}
+  vt_implant:
+    dope: uniform:p:5e17:surface:15nm
+  punch_stop:
+    dope: uniform:p:3e18:layer:30nm-60nm
+  graded_sd:
+    sd_sigma: 6nm
+  underlap:
+    ov: -6nm
+  sd_extensions:
+    xj: 30nm
+    dope:                        # a list for several profiles
+      - box:n:2e19:-inf,48nm,0,10nm:2nm
+      - box:n:2e19:132nm,inf,0,10nm:2nm
+  light_body:
+    Na: 1e17
+    depth: 210nm
+```
+
+```bash
+pmmd-sim batch decks/doping_variants.yaml --check            # validate, run nothing
+pmmd-sim batch decks/doping_variants.yaml -j 2 --show        # run (2 in parallel) and compare
+```
+```
+batch decks/doping_variants.yaml: pmmd-sim extract over 7 variant(s)
+  baseline         --L=100nm --grid=fast
+  vt_implant       --L=100nm --grid=fast --dope=uniform:p:5e17:surface:15nm
+  ...
+      variant  status  time (s)  L_gate (nm)  L_met (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)
+-----------------------------------------------------------------------------------------------------------------------------------------
+     baseline      ok        68          106       89.12       0.1166      0.09491        72.19        22.79         737.5       0.004731
+   vt_implant      ok        74          106       89.85       0.1732       0.1527        72.24        21.63         663.9       0.000739
+   punch_stop      ok       108          106       89.12       0.1336       0.1183         73.6        16.17         690.2       0.002449
+    graded_sd      ok       106          106       80.15       0.1054      0.08043        72.25        26.26         771.5       0.007596
+     underlap      ok       110           88       89.12       0.1166      0.09457        72.24         23.2         718.2       0.004795
+sd_extensions      ok       108          106        80.2       0.1017      0.07335        72.23        29.84         789.8       0.009543
+   light_body      ok        89          106       85.63      -0.1432      -0.2156        75.48        76.24          1098          18.18
+```
+The buried punch-through stopper cuts DIBL from 22.8 to 16.2 mV/V; the V_t implant raises
+V_t by 57 mV and cuts I_off 6×; the extensions and the graded junctions shorten the channel.
+
+![batch doping comparison](docs/simulator/img/batch_doping_compare.png)
+
+![batch I-V comparison](docs/simulator/img/batch_idvg_compare.png)
+
+Output folder: one results folder per variant, `summary.csv`, `doping_compare.png`,
+`idvg_compare.png` (or `idvd_compare.png`) and `batch.log`. Rules:
+- option names without the dashes: `sd_sigma` → `--sd-sigma`, `phi_m` → `--phi-m`;
+- a variant's options override `common`; `dope` lists are added together;
+- values are passed as written (`vgs: 0:1.2:0.05` needs no quotes);
+- `out`, `show`, `no_plot` and `log_dir` are set by `batch` itself;
+- every variant is checked before anything runs; a variant that fails while running is
+  marked `FAIL` in the summary (see `<variant>/stderr.txt`) and `batch` exits with 1.
+
 ---
 
 ## 6. ADE-style session
@@ -482,7 +717,14 @@ specs:   all pass
 ![ade waveforms](docs/simulator/img/ade_waveforms.png)
 
 Device variables in the state: `L, tox, Na, xj, mobility, vsat, T, vgs, vds, vbs`, and also
-`body_type`, `depth`, `lsd`, `ov` and `sd_sigma`.
+`body_type`, `depth`, `lsd`, `ov`, `sd_sigma` and `dope` (extra doping profiles, several
+separated by `;`):
+
+```bash
+pmmd-sim ade set lsd=50nm ov=-6nm sd_sigma=6nm
+pmmd-sim ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"
+pmmd-sim ade set dope=          # remove the extra profiles
+```
 
 ---
 
@@ -541,6 +783,18 @@ open (WSL without a display), the PNGs open in the system image viewer instead.
 ```bash
 pmmd-sim sweep --param L --values 400nm,200nm,100nm,60nm,40nm
 pmmd-sim maps --L 40nm --vgs 0 --vds 1.0        # see the barrier lowering
+```
+
+**Compare the doping types of the library**
+```bash
+pmmd-sim compare --types all -j 2 --show
+pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 2
+```
+
+**Doping study in one go**
+```bash
+cp decks/doping_variants.yaml my_deck.yaml     # edit the variants
+pmmd-sim batch my_deck.yaml -j 2 --show
 ```
 
 **Threshold tuning**

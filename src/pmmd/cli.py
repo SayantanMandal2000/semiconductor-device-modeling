@@ -8,6 +8,9 @@
 
     pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
     pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show
+    pmmd-sim batch decks/doping_variants.yaml -j 2 --show   # compare doping variants
+    pmmd-sim compare --types all -j 2                       # compare the library's doping types
+    pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm
     pmmd-sim mueff   --L 400nm --mobility field --vbs -1
     pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
     pmmd-sim rsd --mobility doping            # series resistance (L-array)
@@ -106,6 +109,11 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--dope", action="append", type=doping_spec, default=None, metavar="SPEC",
                    help="extra doping, repeatable: uniform:TYPE:CONC[:REGION], REGION = body | surface:15nm | "
                         "layer:20nm-50nm | box:X1,X2,Y1,Y2 (e.g. uniform:p:5e17:surface:15nm)")
+    g.add_argument("--doping-type", default=None, metavar="NAME",
+                   help="named doping type from the library (decks/doping_types.yaml): its profiles and "
+                        "options; command-line options win, --dope adds to it")
+    g.add_argument("--doping-lib", default=None, metavar="FILE",
+                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
     g.add_argument("--depth", type=length, default=length("120nm"),
                    help="simulated silicon depth (default 120nm); deepen it for light body doping")
     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
@@ -190,6 +198,7 @@ def describe(a) -> str:
              + "".join(f", {lab} = {getattr(a, k) * 1e7:g} nm" for k, lab, dflt in
                        (("lsd", "l_sd", 40e-7), ("ov", "overlap", 3e-7), ("sd_sigma", "sigma_sd", 3e-7))
                        if abs(getattr(a, k, dflt) - dflt) > 1e-12)
+             + (f", doping type = {a.doping_type}" if getattr(a, "doping_type", None) else "")
              + "".join(f", + {p.describe()}" for p in (getattr(a, "dope", None) or [])))
     body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
     return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, {body} = {a.Na:.2g} cm^-3, "
@@ -483,6 +492,45 @@ def cmd_extract(a) -> int:
         ax.set_title(f"L = {a.L * 1e7:g} nm: SS = {res['ss_lin'] * 1e3:.0f} mV/dec, "
                      f"DIBL = {res['dibl'] * 1e3:.0f} mV/V", fontsize=7)
         fig.tight_layout(); fig.savefig(d / "extract.png")
+    say(f"results: {d}")
+    return 0
+
+
+def cmd_design(a) -> int:
+    """All the curves used in analog/digital design for one device: transfer (linear and
+    log, two V_DS), output family, g_m, g_m/I_D, g_ds, C_gg, f_T, plus the figures of merit."""
+    d = out_dir(a, "design"); start_log(d, "design", a)
+    say(f"design curves  |  {describe(a)}")
+    a.output = True                                  # g_ds, r_o and intrinsic gain at V_on
+    t0 = time.perf_counter()
+    res, data = figures_of_merit(a)
+    write_csv(d / "figures_of_merit.csv", ["quantity", "value", "unit"],
+              [(k, res[k] * s, unit) for k, _, unit, _, s in FOM_ROWS if k in res])
+    write_csv(d / "idvg.csv", ["VGS_V", f"ID_uA_per_um_VDS_{a.vds_lin:g}V", f"ID_uA_per_um_VDS_{a.vds_sat:g}V"],
+              zip(data["vgs"], data["lin"], data["sat"], strict=True))
+    write_csv(d / "small_signal.csv", *small_signal_table(data["vgs"], data["sat"], data["qg_sat"], a.vds_sat))
+    say(f"  transfer curves and small-signal done in {time.perf_counter() - t0:.0f} s")
+    vds = voltages(f"0:{a.vds_sat}:{a.vds_step}")
+    curves = {}
+    for vg in a.vgs_out:
+        t1 = time.perf_counter()
+        curves[vg] = output(a, vds, vg)
+        say(f"  output curve V_GS = {vg:g} V: {len(vds)} points in {time.perf_counter() - t1:.0f} s")
+    write_csv(d / "idvd.csv", ["VDS_V"] + [f"ID_uA_per_um_VGS_{vg:g}V" for vg in a.vgs_out],
+              [[v] + [curves[vg][k] for vg in a.vgs_out] for k, v in enumerate(vds)])
+    from .extract import output_conductance
+    g = {vg: output_conductance(vds, curves[vg]) for vg in a.vgs_out}
+    write_csv(d / "gds.csv", ["VDS_V"] + [f"gds_uS_per_um_VGS_{vg:g}V" for vg in a.vgs_out],
+              [[v] + [g[vg][k] for vg in a.vgs_out] for k, v in enumerate(vds)])
+    rows = [(label, f.format(res[k] * s), unit) for k, label, unit, f, s in FOM_ROWS if k in res]
+    say(); say(table(["quantity", "value", "unit"], rows, ["{}", "{}", "{}"]))
+    say(f"\n  ({time.perf_counter() - t0:.0f} s)")
+    if not a.no_plot:
+        from .design_plots import design_figure
+        fig = design_figure(d, [(d, "", "C0")], f"design curves  |  {describe(a).split(', mu0')[0]}")
+        fig.savefig(d / "design.png")
+        if not SHOW.get("backend"):
+            figure()[0].close(fig)
     say(f"results: {d}")
     return 0
 
@@ -1011,6 +1059,100 @@ def cmd_doping(a) -> int:
     return 0
 
 
+def cmd_batch(a) -> int:
+    """Run one command over the variants of a YAML deck and compare them (see pmmd.batch)."""
+    from . import batch
+    return _run_deck(batch.load(a.deck), a, f"batch {a.deck}")
+
+
+def cmd_compare(a) -> int:
+    """Compare doping types from the library: one run each, or a sweep for each."""
+    from . import doping_lib
+    lib_path = doping_lib.find(a.doping_lib)
+    types = doping_lib.load(lib_path)
+    if a.list:
+        say(f"doping types in {lib_path}:")
+        w = max(len(n) for n in types)
+        for n, t in types.items():
+            say(f"  {n:{w}s}  {t['description']}")
+        return 0
+    names = list(types) if a.types in (None, "all") else [s.strip() for s in a.types.split(",") if s.strip()]
+    unknown = [n for n in names if n not in types]
+    if unknown:
+        raise ValueError(f"unknown doping type(s) {', '.join(unknown)}; the library has: {', '.join(types)}")
+    common: dict = {"doping_lib": str(lib_path.resolve())}
+    for item in a.set or []:
+        if "=" not in item:
+            raise ValueError(f"--set needs KEY=VALUE, got {item!r}")
+        k, v = (s.strip() for s in item.split("=", 1))
+        if k == "dope":
+            common.setdefault("dope", []).append(v)
+        else:
+            common[k] = v
+    command = a.run_command
+    if a.sweep:
+        if not a.values:
+            raise ValueError("--sweep needs --values, e.g. --sweep L --values 200nm,100nm,60nm")
+        command = "sweep"
+        common.update(param=a.sweep, values=a.values)
+    deck = {"command": command, "common": common, "variants": {n: {"doping_type": n} for n in names}}
+    what = f"sweep of {a.sweep}" if a.sweep else command
+    return _run_deck(deck, a, f"compare doping types ({what})")
+
+
+def _run_deck(deck: dict, a, title: str) -> int:
+    import concurrent.futures as cf
+
+    from . import batch
+    argvs = batch.check(deck)                      # every variant parsed before anything runs
+    say(f"{title}: pmmd-sim {deck['command']} over {len(argvs)} variant(s)")
+    w = max(16, *(len(n) for n in argvs))
+    for name, argv in argvs.items():
+        shown = [x for x in argv[1:] if not x.startswith("--doping-lib=")]
+        say(f"  {name:{w}s} " + (" ".join(shown) or "(defaults)"))
+    if a.check:
+        say("deck OK (--check: nothing run)")
+        return 0
+    stem = "compare" if a.command_name == "compare" else "batch"
+    out = a.out or pathlib.Path("sim-results") / f"{stem}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+    out.mkdir(parents=True, exist_ok=True)
+    jobs = max(1, min(a.jobs, len(argvs)))
+    say(f"running with {jobs} job(s) -> {out}")
+    results = []
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        futs = {ex.submit(batch._run_one, n, v, out, a.log_dir, a.no_plot): n for n, v in argvs.items()}
+        for f in cf.as_completed(futs):
+            r = f.result()
+            results.append(r)
+            say(f"  {r['variant']:{w}s} " + ("done" if r["rc"] == 0 else f"FAILED: {r['error']}")
+                + f" in {r['time_s']:.0f} s")
+    order = list(argvs)
+    results.sort(key=lambda r: order.index(r["variant"]))
+    with open(out / "batch.log", "w", encoding="utf-8") as f:
+        f.write(f"{title}\ncommand: {deck['command']}\n")
+        for r in results:
+            f.write(f"{r['variant']}: rc={r['rc']} time_s={r['time_s']:.1f} cmd={' '.join(r['cmd'][1:])}\n")
+    header, rows = batch.summarize(results, out)
+    say()
+    say(table(header, rows, ["{}", "{}", "{:.0f}", "{:.4g}", "{:.4g}"] + ["{:.4g}"] * (len(header) - 5)))
+    files = [] if a.no_plot else batch.plots(results, out, keep_open=bool(SHOW.get("backend")))
+    if (out / "sweep_compare.csv").exists():
+        h, data = batch._read_csv(out / "sweep_compare.csv")
+        say(); say(table(h, [[r[0]] + [float(v) for v in r[1:]] for r in data],
+                         ["{}", "{:g}"] + ["{:.4g}"] * (len(h) - 2)))
+    say(); say(f"results: {out}")
+    failed = sum(r["rc"] != 0 for r in results)
+    if failed:
+        say(f"{failed} variant(s) failed: see <variant>/stderr.txt")
+    pngs = [f for f in files if f.suffix == ".png"]
+    if SHOW and pngs:
+        from .plotting import show as display
+        if not SHOW["backend"]:
+            say(f"plots:   {SHOW['reason']}")
+        display.show(pngs, SHOW["backend"], say)
+    return 1 if failed else 0
+
+
 def cmd_maps(a) -> int:
     d = out_dir(a, "maps"); start_log(d, "maps", a)
     say(f"device maps at V_GS = {a.vgs:g} V, V_DS = {a.vds:g} V  |  {describe(a)}")
@@ -1091,6 +1233,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_device_args(s); fom_args(s)
     s.set_defaults(func=cmd_extract)
 
+    s = sub.add_parser("design", help="all design curves: I_D-V_GS (lin/log), I_D-V_DS family, g_m, g_m/I_D, "
+                                      "g_ds, C_gg, f_T, and the figures of merit")
+    add_device_args(s); fom_args(s)
+    s.add_argument("--vgs-out", type=voltages, default=voltages("0.6,0.8,1.0"),
+                   help="V_GS of the output curves (default 0.6,0.8,1.0)")
+    s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
+    s.set_defaults(func=cmd_design)
+
     s = sub.add_parser("sweep", help="figures of merit versus one device parameter")
     add_device_args(s); fom_args(s)
     s.add_argument("--param", choices=SWEEPABLE, required=True, help="parameter to sweep")
@@ -1134,6 +1284,44 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vg-step", type=float, default=0.05)
     s.add_argument("--icrit", type=float, default=0.1, help="constant-current threshold for SS and DIBL, uA/um")
     s.set_defaults(func=cmd_vsfit)
+
+    s = sub.add_parser("compare", help="compare doping types from the library: one run each, or a sweep for each")
+    s.add_argument("--types", default=None,
+                   help="comma-separated doping types, or 'all' (default all); see --list")
+    s.add_argument("--doping-lib", default=None, metavar="FILE",
+                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
+    s.add_argument("--list", action="store_true", help="list the doping types of the library and exit")
+    s.add_argument("--command", dest="run_command", default="extract",
+                   choices=("doping", "idvg", "idvd", "extract", "design", "profile", "maps", "mueff", "ac"),
+                   help="command run for each type (default extract: every figure of merit; "
+                        "design: also every design curve, overlaid in design_compare.png)")
+    s.add_argument("--sweep", default=None, choices=SWEEPABLE, metavar="PARAM",
+                   help=f"run a sweep of PARAM for each type instead ({', '.join(SWEEPABLE)})")
+    s.add_argument("--values", default=None, help="values of the sweep, e.g. 200nm,100nm,60nm")
+    s.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="option for every run, repeatable: --set L=60nm --set mobility=full "
+                        "--set dope=uniform:p:5e17:surface:15nm (custom profile on top of each type)")
+    s.add_argument("-j", "--jobs", type=int, default=1, help="types run in parallel (default 1)")
+    s.add_argument("--check", action="store_true", help="only check and list the runs")
+    o = s.add_argument_group("output")
+    o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/compare_<time>)")
+    o.add_argument("--no-plot", action="store_true", help="skip all plots")
+    o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
+                   help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
+    o.add_argument("--log-dir", default=None, help="folder for the run logs of each type")
+    s.set_defaults(func=cmd_compare, command_name="compare")
+
+    s = sub.add_parser("batch", help="run one command over the variants of a YAML deck (e.g. doping) and compare")
+    s.add_argument("deck", type=pathlib.Path, help="YAML deck: command, common options, variants")
+    s.add_argument("-j", "--jobs", type=int, default=1, help="variants run in parallel (default 1)")
+    s.add_argument("--check", action="store_true", help="only check the deck and list the runs")
+    o = s.add_argument_group("output")
+    o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/batch_<time>)")
+    o.add_argument("--no-plot", action="store_true", help="skip all plots")
+    o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
+                   help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
+    o.add_argument("--log-dir", default=None, help="folder for the run logs of each variant")
+    s.set_defaults(func=cmd_batch, command_name="batch")
 
     s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")
     s.add_argument("action", choices=("init", "set", "show", "run"), help="init | set NAME=VALUE ... | show | run")
@@ -1190,7 +1378,9 @@ def _join_negative_values(argv: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     from . import logs
     argv = sys.argv[1:] if argv is None else list(argv)
-    args = build_parser().parse_args(_join_negative_values(argv))
+    parser = build_parser()
+    joined = _join_negative_values(argv)
+    args = parser.parse_args(joined)
     RUN.clear()
     SHOW.clear()
     ARGV[:] = argv
@@ -1201,10 +1391,14 @@ def main(argv: list[str] | None = None) -> int:
         build_parser().error("--show cannot be used with --no-plot")
     status, rc = "ok", 0
     try:
+        if getattr(args, "doping_type", None):
+            from . import doping_lib
+            doping_lib.apply(args, joined, parser)
         rc = args.func(args)
     except ValueError as exc:
         print(f"pmmd-sim: error: {exc}", file=sys.stderr)
-        logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
+        if RUN:                                   # a run log is open: record the error there too
+            logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
         status, rc = f"error: {exc}", 2
     except BrokenPipeError:              # output piped into e.g. `head`, which closed early
         import os

@@ -3346,3 +3346,110 @@ cases:
       op: ratio
       min: 0.95
       max: 0.99
+- id: batch_doping_deck
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: pmmd-sim batch runs every variant of a YAML deck and compares them
+  args: [batch, '{root}/tb/batch_doping.yaml', -j, '2']
+  checks:
+  - exit_code: 0
+  - stdout_contains: pmmd-sim doping over 4 variant(s)
+  - files: [summary.csv, doping_compare.png, batch.log, baseline/doping.csv, sd_extensions/doping.png]
+  - csv_rows: {file: summary.csv, rows: 4}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 0, expected: 89.12, abs: 0.05}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 2, expected: 80.15, abs: 0.05}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 3, expected: 80.2, abs: 0.05}
+- id: batch_bad_deck
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a deck with an invalid variant is rejected before anything runs
+  args: [batch, '{root}/tb/batch_bad.yaml']
+  checks:
+  - exit_code: 2
+  - stderr_contains: "variant 'broken'"
+- id: doping_type_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: --doping-type takes profiles and options from decks/doping_types.yaml; xs/xd boxes follow L
+  args: [doping, --doping-type, sd_extensions, --L, 60nm]
+  checks:
+  - exit_code: 0
+  - stdout_contains: doping type = sd_extensions
+  - stdout_contains: x_j = 30 nm
+  - stdout_contains: metallurgical length 40.2 nm
+- id: compare_types_doping
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: pmmd-sim compare runs every listed doping type and compares the profiles
+  args: [compare, --types, 'baseline,halo_box,sd_extensions,light_body', --command, doping, -j, '2']
+  checks:
+  - exit_code: 0
+  - stdout_contains: compare doping types (doping)
+  - files: [summary.csv, doping_compare.png, batch.log, halo_box/doping.png]
+  - csv_rows: {file: summary.csv, rows: 4}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 2, expected: 80.2, abs: 0.05}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 3, expected: 85.63, abs: 0.05}
+- id: compare_bad_type
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: an unknown doping type is rejected with the list of known types
+  args: [compare, --types, 'baseline,nope', --command, doping]
+  checks:
+  - exit_code: 2
+  - stderr_contains: unknown doping type(s) nope
+  - stderr_contains: punch_stop
+- id: compare_types_extract
+  tags:
+  - regression
+  - physics
+  - doping
+  description: figures of merit of three doping types (V_t implant, punch-through stopper) compared in one run
+  args: [compare, --types, 'baseline,vt_implant,punch_stop', -j, '2']
+  checks:
+  - exit_code: 0
+  - files: [summary.csv, fom_compare.png, idvg_compare.png, doping_compare.png]
+  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 0, expected: 0.1166, abs: 0.002}
+  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1732, abs: 0.002}
+  - csv_value: {file: summary.csv, column: DIBL (mV/V), row: 2, expected: 16.17, abs: 0.3}
+- id: compare_types_sweep
+  tags:
+  - regression
+  - physics
+  - doping
+  description: a sweep of L for two doping types; the punch-through stopper keeps DIBL lower at 60 nm
+  args: [compare, --types, 'baseline,punch_stop', --sweep, L, --values, '200nm,60nm', -j, '2']
+  checks:
+  - exit_code: 0
+  - files: [sweep_compare.csv, sweep_compare.png, summary.csv]
+  - csv_rows: {file: sweep_compare.csv, rows: 4}
+  - compare:
+      a: {file: sweep_compare.csv, column: DIBL (mV/V), row: 3}
+      b: {file: sweep_compare.csv, column: DIBL (mV/V), row: 1}
+      op: ratio
+      min: 0.3
+      max: 0.9
+- id: compare_types_design
+  tags:
+  - regression
+  - physics
+  - doping
+  description: every design curve of two doping types; the punch-through stopper lowers g_ds and raises the intrinsic gain
+  args: [compare, --types, 'baseline,punch_stop', --command, design, -j, '2']
+  checks:
+  - exit_code: 0
+  - files: [summary.csv, design_compare.png, idvd_compare.png, idvg_compare.png, fom_compare.png, baseline/design.png,
+            baseline/idvd.csv, baseline/gds.csv, baseline/small_signal.csv]
+  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 0, expected: 25.04, rel: 0.02}
+  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 1, expected: 33.31, rel: 0.02}
+  - csv_value: {file: summary.csv, column: g_ds (uS/um), row: 1, expected: 39.26, rel: 0.02}
+  - csv_rows: {file: baseline/idvd.csv, rows: 21}

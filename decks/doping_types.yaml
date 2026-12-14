@@ -1,0 +1,88 @@
+# Doping-type library for pmmd-sim: named, reusable doping recipes.
+#
+# Use one on any device command, alone or with your own extra profiles:
+#   pmmd-sim extract --doping-type vt_implant
+#   pmmd-sim idvg    --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm
+#   pmmd-sim doping  --doping-type halo_box --show
+# Compare types (one run each, or a sweep for each):
+#   pmmd-sim compare --types all
+#   pmmd-sim compare --types baseline,vt_implant,punch_stop --sweep L --values 200nm,100nm,60nm
+#
+# Each type has:
+#   description  one line, shown by `pmmd-sim compare --list`
+#   dope         doping profiles (one or a list), the same text as --dope:
+#                  uniform:TYPE:CONC[:REGION]        REGION = body | surface:D | layer:Y1-Y2 | box:X1,X2,Y1,Y2
+#                  box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA] graded box, -inf/inf for open edges;
+#                                                    X1, X2 may be xs+D / xd-D (from the S/D edges)
+#   options      device options without the dashes (Na, xj, depth, lsd, ov, sd_sigma, Nsd, ...)
+# Options given on the command line win over the type's options; --dope profiles are added.
+# x is measured from the source side wall, y down from the silicon surface. Write box x
+# positions from the source edge (xs) or drain edge (xd), e.g. xs+8nm, so that a type keeps
+# its meaning when L or lsd change (sweeps over L).
+#
+# Add your own types below. Later doping stages add new profile kinds here
+# (gauss:..., erfc:..., delta:..., file:...).
+
+doping_types:
+
+  # ---------------------------------------------------------------- reference
+  baseline:
+    description: uniform p body 1e18, n+ source/drain 1e20 (x_j 20 nm, sigma 3 nm)
+
+  # ---------------------------------------------------------------- stage 1: uniform
+  vt_implant:
+    description: +5e17 p in the top 15 nm (threshold-adjust implant)
+    dope: uniform:p:5e17:surface:15nm
+
+  punch_stop:
+    description: buried 3e18 p layer at 30-60 nm under the junctions (punch-through stopper)
+    dope: uniform:p:3e18:layer:30nm-60nm
+
+  retrograde_step:
+    description: lighter channel, heavier below (2-step retrograde well)
+    options: {Na: 3e17}
+    dope: uniform:p:2.7e18:layer:25nm-120nm
+
+  light_body:
+    description: lightly doped body 1e17 in a deeper device
+    options: {Na: 1e17, depth: 210nm}
+
+  heavy_body:
+    description: heavily doped body 3e18
+    options: {Na: 3e18}
+
+  # ---------------------------------------------------------------- stage 2: graded box, S/D geometry
+  sd_extensions:
+    description: deeper main junctions (30 nm) with shallow 2e19 extensions 8 nm under the gate
+    options: {xj: 30nm}
+    dope:
+      - box:n:2e19:-inf,xs+8nm,0,10nm:2nm
+      - box:n:2e19:xd-8nm,inf,0,10nm:2nm
+
+  halo_box:
+    description: 2e18 p pockets at the junction edges (box approximation of a halo)
+    dope:
+      - box:p:2e18:xs-5nm,xs+15nm,10nm,30nm:3nm
+      - box:p:2e18:xd-15nm,xd+5nm,10nm,30nm:3nm
+
+  abrupt_sd:
+    description: abrupt source/drain edges (sigma 1 nm)
+    options: {sd_sigma: 1nm}
+
+  graded_sd:
+    description: graded source/drain edges (sigma 6 nm), shorter channel
+    options: {sd_sigma: 6nm}
+
+  underlap:
+    description: gate 6 nm short of each junction edge
+    options: {ov: -6nm}
+
+  shallow_junction:
+    description: shallow source/drain junctions (x_j 10 nm)
+    options: {xj: 10nm}
+
+  # ---------------------------------------------------------------- combinations
+  punch_stop_underlap:
+    description: buried punch-through stopper + 6 nm gate underlap (low DIBL and low C_gg)
+    options: {ov: -6nm}
+    dope: uniform:p:3e18:layer:30nm-60nm

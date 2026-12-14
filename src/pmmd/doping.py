@@ -33,7 +33,9 @@ Text form, used by ``pmmd-sim --dope`` (lengths in nm, um or cm; a bare number i
     uniform:TYPE:CONC[:REGION]            REGION = body | surface:15nm | layer:20nm-50nm |
                                                    box:10nm,50nm,0,30nm
     box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]     graded box, SIGMA default 0 (sharp); X1 or Y1 may be
-                                          -inf and X2 or Y2 inf for an open edge
+                                          -inf and X2 or Y2 inf for an open edge; X1 and X2 may be
+                                          given from the source or drain edge: xs+8nm, xd-15nm
+                                          (the box then follows the device when L or lsd change)
 
 x is measured from the left (source) side wall, y down from the silicon surface; the source
 edge is at x = lsd and the drain edge at x = lsd + L.
@@ -159,18 +161,34 @@ class Box(Profile):
     y1: float = -math.inf
     y2: float = math.inf
     sig: float = 0.0
+    x1_ref: str | None = None          # "xs" / "xd": x1 is an offset from that S/D edge
+    x2_ref: str | None = None
 
     def __post_init__(self):
         super().__post_init__()
         if not self.conc >= 0:
             raise ValueError(f"concentration must be >= 0, got {self.conc}")
-        if not (self.x2 > self.x1 and self.y2 > self.y1):
+        if self.x1_ref or self.x2_ref:                  # checked once bound to a device
+            if not self.y2 > self.y1:
+                raise ValueError(f"box needs y1 < y2, got {self.y1}, {self.y2}")
+        elif not (self.x2 > self.x1 and self.y2 > self.y1):
             raise ValueError(f"box needs x1 < x2 and y1 < y2, got {self.x1}, {self.x2}, {self.y1}, {self.y2}")
         if not self.sig >= 0:
             raise ValueError(f"sigma must be >= 0, got {self.sig}")
 
+    def bind(self, xs: float, xd: float) -> Box:
+        """This box on a device with source edge xs and drain edge xd (resolves xs/xd offsets)."""
+        if not (self.x1_ref or self.x2_ref):
+            return self
+        edge = {"xs": xs, "xd": xd}
+        x1 = self.x1 + edge[self.x1_ref] if self.x1_ref else self.x1
+        x2 = self.x2 + edge[self.x2_ref] if self.x2_ref else self.x2
+        return Box(self.species, self.conc, x1, x2, self.y1, self.y2, self.sig)
+
     def concentration(self, X, Y):
         s = self
+        if s.x1_ref or s.x2_ref:
+            raise ValueError("box with xs/xd positions must be bound to a device first (Box.bind)")
         f = np.full(np.shape(X), float(s.conc))
         for lo, hi, U in ((s.x1, s.x2, X), (s.y1, s.y2, Y)):
             if math.isfinite(lo):
@@ -180,9 +198,12 @@ class Box(Profile):
         return f
 
     def describe(self) -> str:
-        def nm(v):
+        def nm(v, ref=None):
+            if ref:
+                return ref + (f"{v * 1e7:+g}nm" if v else "")
             return f"{v * 1e7:g}nm" if math.isfinite(v) else ("inf" if v > 0 else "-inf")
-        return (f"box:{self.species}:{self.conc:.3g}:{nm(self.x1)},{nm(self.x2)},{nm(self.y1)},{nm(self.y2)}"
+        return (f"box:{self.species}:{self.conc:.3g}:{nm(self.x1, self.x1_ref)},{nm(self.x2, self.x2_ref)},"
+                f"{nm(self.y1)},{nm(self.y2)}"
                 f":sigma={self.sig * 1e7:g}nm")
 
 
@@ -270,14 +291,29 @@ def _parse_box(spec: str, parts: list[str]) -> Box:
     if len(parts) not in (4, 5):
         raise ValueError(f"expected box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA], got {spec!r}")
     species, conc = parts[1].strip().lower(), float(parts[2])
-    v = [_len(t) for t in parts[3].split(",")]
-    if len(v) != 4:
+    toks = parts[3].split(",")
+    if len(toks) != 4:
         raise ValueError(f"box needs X1,X2,Y1,Y2, got {parts[3]!r}")
+    refs = []
+    v = []
+    for k, tok in enumerate(toks):
+        m = re.fullmatch(r"\s*(xs|xd)\s*(?:([+-])\s*(.+))?", tok.strip().lower()) if k < 2 else None
+        if m:
+            refs.append(m[1])
+            v.append(0.0 if m[2] is None else (1 if m[2] == "+" else -1) * _len(m[3]))
+        else:
+            refs.append(None)
+            v.append(_len(tok))
     sig = 0.0
     if len(parts) == 5:
         arg = parts[4].strip()
         sig = _len(arg.split("=", 1)[1] if arg.lower().startswith("sigma=") else arg)
-    return Box(species, conc, *v, sig=sig)
+    return Box(species, conc, *v, sig=sig, x1_ref=refs[0], x2_ref=refs[1])
+
+
+def bind(profiles: list[Profile], xs: float, xd: float) -> list[Profile]:
+    """Profiles placed on a device: positions given relative to the S/D edges become absolute."""
+    return [p.bind(xs, xd) if hasattr(p, "bind") else p for p in profiles]
 
 
 # ------------------------------------------------------------------ checks

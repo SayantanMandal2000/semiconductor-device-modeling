@@ -68,10 +68,69 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - `sweep` prints all length parameters (`depth`, `lsd`, `ov`, `sd_sigma`) in nm.
 - Results (L = 100 nm): S/D sigma 1 / 3 / 6 nm gives L_met 96 / 89 / 80 nm, V_t,lin
   0.121 / 0.117 / 0.105 V and DIBL 21.5 / 22.8 / 26.3 mV/V; a 6 nm underlap lowers I_on by
-  2.6 %, while overlap beyond 0 nm changes nothing in DC.
+  2.6 %, while overlap beyond 0 nm changes nothing in DC (it does change the gate
+  capacitances, C_gd and C_gg, in `ac` and the ADE session).
+- ADE design variables `lsd`, `ov`, `sd_sigma` and `dope` (several profiles separated by
+  `;`, e.g. `pmmd-sim ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"`).
 - Tests: box values, dose, sharp box = uniform box, parser and errors, metallurgical length
   against L - 2 sigma erfcinv(2 N_A / N_sd), geometry validation and defaults, I_lin trends;
   testbench cases for box profiles, the geometry options, the sigma sweep and underlap.
+
+### Added: batch runs from a YAML deck (`pmmd-sim batch`)
+- `pmmd-sim batch DECK.yaml [-j N] [--check] [--show]`: runs one device command (`doping`,
+  `idvg`, `idvd`, `extract`, `profile`, `maps`, `mueff`, `ac`) over named variants, each
+  with its own options merged over shared `common` options; `dope` takes one profile or a
+  list and adds to the common profiles. Every variant is parsed before anything runs;
+  `--check` only validates. Values are passed exactly as written (no YAML number
+  conversion, so `vgs: 0:1:0.5` works unquoted).
+- Output: one results folder per variant, `summary.csv` (status, time, gate and
+  metallurgical length, figures of merit or end-point currents), `doping_compare.png`
+  (vertical and lateral cuts of all variants), `idvg_compare.png` / `idvd_compare.png`,
+  `batch.log`. A failed variant is reported and the batch exits with 1.
+- Example deck `decks/doping_variants.yaml`: baseline, V_t implant, buried punch-through
+  stopper, graded S/D, underlap, S/D extensions, light body.
+- Tests (`tests/test_batch.py`) and testbench cases `batch_doping_deck`, `batch_bad_deck`.
+
+### Added: doping-type library and comparison (`--doping-type`, `pmmd-sim compare`)
+- `decks/doping_types.yaml`: a library of named doping types (description, profiles,
+  device options): baseline, vt_implant, punch_stop, retrograde_step, light_body,
+  heavy_body, sd_extensions, halo_box, abrupt_sd, graded_sd, underlap, shallow_junction,
+  punch_stop_underlap (combination: low DIBL and low C_gg). Later doping stages add their
+  types here.
+- `--doping-type NAME` on every device command, the ADE state (`doping_type`) and batch
+  decks: the type's profiles and options are applied; options given on the command line
+  win, and `--dope` profiles are added on top (custom input over a library recipe).
+  `--doping-lib FILE` / `$PMMD_DOPING_LIB` choose another library.
+- Box x positions relative to the source/drain edges: `xs+8nm`, `xd-15nm`, so a type keeps
+  its meaning when L or lsd change (e.g. in a sweep of L).
+- `pmmd-sim compare --types all|a,b,c`: runs `extract` (or `--command doping|idvg|...`)
+  for each type and compares every figure of merit (V_t lin/sat/max-g_m, SS lin/sat, DIBL,
+  I_on, I_off, I_on/I_off, g_m, g_m/I_D, C_gg, f_T) in `summary.csv` and
+  `fom_compare.png`; `--sweep PARAM --values ...` runs a sweep for each type instead and
+  overlays every figure of merit against the parameter (`sweep_compare.csv/png`).
+  `--set KEY=VALUE` adds options or custom `dope` profiles to every run; `--list` lists
+  the library.
+- `pmmd-sim batch`: also runs `sweep` decks; the summary has every figure of merit.
+- Tests (`tests/test_doping_lib.py`), testbench cases `doping_type_cli`,
+  `compare_types_doping`, `compare_bad_type` (smoke), `compare_types_extract`,
+  `compare_types_sweep` (regression).
+
+### Added: design curves (`pmmd-sim design`, `compare --command design`)
+- `pmmd-sim design`: every curve used in design for one device in one run, with the
+  figures of merit (now also g_ds, r_o, intrinsic gain g_m/g_ds and C_gd): I_D-V_GS
+  (log and linear, linear and saturation V_DS), the I_D-V_DS output family (`--vgs-out`),
+  g_m-V_GS, g_m/I_D-I_D (sizing chart), g_ds-V_DS, C_gg-V_GS and f_T-g_m/I_D, in
+  `design.png` (eight panels) and the CSV files (idvg, small_signal, idvd, gds,
+  figures_of_merit).
+- `pmmd-sim compare --command design` (and `batch` decks with `command: design`) overlay
+  all eight panels for every doping type in `design_compare.png`, with `idvd_compare.png`,
+  `idvg_compare.png` and `fom_compare.png` (now also g_m/I_D, C_gg, g_ds and gain).
+- Testbench case `compare_types_design` (regression): the punch-through stopper lowers
+  g_ds and raises the intrinsic gain from 25 to 33 V/V.
+
+### Fixed (unreleased features)
+- An error raised before a run log was open printed a stray log line; it is now only
+  recorded when a log is open.
 
 ### Added: analysis outputs
 - Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume

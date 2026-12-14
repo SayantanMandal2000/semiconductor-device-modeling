@@ -13,7 +13,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..constants import CHI_SI, EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
-from ..doping import SourceDrain, Uniform, sum_species
+from ..doping import SourceDrain, Uniform, bind, sum_species
 
 VT = KB_EV * 300.0          # 300 K values, kept for backward compatibility
 NI = NI_SI_300
@@ -77,7 +77,7 @@ class MOS2D:
         # doping: uniform body + n+ source/drain + any extra profiles (pmmd.doping)
 
         s.body_type, s.Nsd, s.sig, s.depth = body_type, Nsd, sig, depth
-        s.doping = [Uniform(body_type, Na), SourceDrain("n", Nsd, s.xs, s.xd, xj, sig)] + list(doping or [])
+        s.doping = [Uniform(body_type, Na), SourceDrain("n", Nsd, s.xs, s.xd, xj, sig)] + bind(doping or [], s.xs, s.xd)
         s.nd, s.na = sum_species(s.doping, s.X, s.Y)
         s.net = s.nd - s.na
         s.dtot = s.net + 2 * s.na                     # N_D + N_A (doping-dependent mobility)

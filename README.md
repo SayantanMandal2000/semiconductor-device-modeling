@@ -43,11 +43,15 @@ pmmd-sim extract --show                                    # V_t, SS, DIBL, I_on
 pmmd-sim sweep --param L --values 200nm,100nm,60nm         # short-channel effects
 pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
 pmmd-sim ade run                                           # ADE-style session with specs
+pmmd-sim compare --types all -j 2                          # compare the library's doping types
+pmmd-sim compare --types baseline,punch_stop --command design   # every design curve, overlaid
+pmmd-sim batch decks/doping_variants.yaml -j 2             # compare your own variants
 ```
 
 | Command | Gives |
 |---|---|
 | `idvg`, `idvd` | transfer and output characteristics, small-signal per bias point |
+| `design` | every design curve in one run: I_D–V_GS (lin/log), I_D–V_DS family, g_m, g_m/I_D, g_ds, C_gg, f_T, with gain and r_o |
 | `extract`, `sweep` | figures of merit, alone or versus L, t_ox, x_j, N_a, depth, μ0, v_sat, T, φ_m, V_BS |
 | `maps`, `profile` | 2D potential and electron density; band edge, charge, velocity and field along the channel |
 | `mueff` | effective mobility versus effective field |
@@ -55,6 +59,8 @@ pmmd-sim ade run                                           # ADE-style session w
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |
 | `doping` | 2D net doping map and cuts; `--dope uniform:TYPE:CONC[:REGION]` on every command |
 | `ade` | design variables, op / dc / ac / param analyses, calculator outputs with pass/fail specs |
+| `compare` | compare the doping types of [`decks/doping_types.yaml`](decks/doping_types.yaml) (`--doping-type NAME` on any command): every figure of merit, single runs or sweeps |
+| `batch` | one command over the variants of a YAML deck (e.g. [`decks/doping_variants.yaml`](decks/doping_variants.yaml)), with comparison table and plots |
 
 Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
 with velocity saturation; temperature; gate work function; body bias.
@@ -108,6 +114,7 @@ d.drain_current() * 100                            # 737.4 uA/um
 ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
 ├── tests/                physical limits, solver convergence, reference values
 ├── tb/                   pmmd-sim regression testbench: cases.yaml, run_tb.py
+├── decks/                doping_types.yaml (doping-type library), doping_variants.yaml (batch deck)
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
 ├── scripts/              premerge.sh, run_notebooks.py
 ├── figures/              IEEE-style figures used by the derivation pages

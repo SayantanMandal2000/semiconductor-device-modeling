@@ -43,6 +43,9 @@ DEVICE_VARS = {                               # design variable -> pmmd-sim opti
     "phi_m": "--phi-m", "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
     "ecrit": "--ecrit", "grid": "--grid", "body_type": "--body-type", "depth": "--depth",
     "lsd": "--lsd", "ov": "--ov", "sd_sigma": "--sd-sigma",
+    "dope": "--dope",           # extra doping profiles, several separated by ';'
+    "doping_type": "--doping-type",   # named type from the doping-type library
+    "doping_lib": "--doping-lib",
 }
 BIAS_VARS = ("vgs", "vds", "vbs")
 
@@ -124,13 +127,22 @@ def set_vars(st: dict, assignments: list[str]) -> list[str]:
 def namespace(dv: dict):
     """argparse namespace of pmmd-sim (device, model and output options) from the design variables."""
     from .cli import build_parser
-    argv = ["idvg"] + [f"{opt}={dv[k]}" for k, opt in DEVICE_VARS.items() if k in dv and dv[k] != "None"]
+    argv = ["idvg"]
+    for k, opt in DEVICE_VARS.items():
+        if k in dv and str(dv[k]) not in ("None", ""):
+            vals = [v.strip() for v in str(dv[k]).split(";")] if k == "dope" else [dv[k]]
+            argv += [f"{opt}={v}" for v in vals if v]
     if "vbs" in dv:
         argv.append(f"--vbs={dv['vbs']}")
+    parser = build_parser()
     try:
-        return build_parser().parse_args(argv)
+        a = parser.parse_args(argv)
     except SystemExit as exc:
         raise ValueError(f"invalid design variable value in {dv}") from exc
+    if getattr(a, "doping_type", None):
+        from .doping_lib import apply
+        apply(a, argv, parser)
+    return a
 
 
 def bias(dv: dict) -> tuple[float, float, float]:
