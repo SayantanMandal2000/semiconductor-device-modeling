@@ -225,9 +225,21 @@ class DD2D(MOS2D):
         return np.maximum(n, 1e-30).reshape(s.nx, s.ny)
 
     # ------------------------------------------------------------------ Gummel loop
+    STALL_START = 150          # Gummel iterations before the stall test may end the loop
+    STALL_WINDOW = 20          # iterations over which the drain current must stay constant
+    STALL_REL = 1e-7           # relative spread of the drain current in that window
+    STALL_STEP = 5e-3          # largest phi_n update (V) still accepted as a stall
+
     def _gummel(self, VG, VDS, phin, psi, tol, maxit, damp):
+        """Gummel iteration until max |d phi_n| < tol. A point also counts as converged when the
+        update has stalled at a small amplitude (< STALL_STEP) while the drain current is constant
+        to STALL_REL over STALL_WINDOW iterations: this happens where n is tiny (e.g. ~1e3 cm^-3 in
+        a reverse-biased junction next to heavy p doping), so phi_n = psi - V_T ln(n/n_i) is
+        numerically noisy there although it carries no current."""
         s = self
         it, step, n = 0, np.inf, None
+        s.stalled = False
+        currents: list[float] = []
         for it in range(maxit):  # noqa: B007
             psi = s._solve(VG, VDS, phin, psi)
             mu = s._edge_mobility(phin.ravel(), psi)
@@ -243,6 +255,18 @@ class DD2D(MOS2D):
                       dphin_max_V=float(f"{step:.3e}"))
             if step < tol:
                 break
+            if it + 1 >= s.STALL_START and step < s.STALL_STEP:
+                currents = (currents + [s._current(psi, n, mu)])[-s.STALL_WINDOW:]
+                if len(currents) == s.STALL_WINDOW:
+                    i_mean = abs(np.mean(currents))
+                    if i_mean > 0 and (max(currents) - min(currents)) <= s.STALL_REL * i_mean:
+                        s.stalled = True
+                        event(LOG, logging.INFO, "gummel_stalled", vgs=round(VG, 6), vds=round(VDS, 6),
+                              iter=it + 1, dphin_max_V=float(f"{step:.3e}"),
+                              id_rel_spread=float(f"{(max(currents) - min(currents)) / i_mean:.2e}"))
+                        return psi, phin, n, it + 1, True
+            else:
+                currents = []
         return psi, phin, n, it + 1, step < tol
 
     def _guess(self, VG, VDS):
@@ -313,20 +337,25 @@ class DD2D(MOS2D):
             event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), vbs=round(VB, 6),
                   id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
                   qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
-                  converged=bool(ok), splits=nsplit, cont_err=float(f"{cerr:.3g}"),
+                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)), splits=nsplit,
+                  cont_err=float(f"{cerr:.3g}"),
                   time_s=round(time.perf_counter() - t0, 3))
         return psi
 
     # ------------------------------------------------------------------ terminal quantities
+    def _current(self, psi, n, mu, at: str = "source") -> float:
+        """Terminal current (A/cm) for a given potential, electron density and edge mobility."""
+        s = self
+        Jab = s._edge_currents(psi.ravel(), n.ravel(), mu) * s._ew
+        out_, in_ = s._contact_edges[at]
+        flow_in = np.sum(Jab[in_]) - np.sum(Jab[out_])
+        return float(flow_in if at == "source" else -flow_in)
+
     def drain_current(self, at: str = "source") -> float:
         """Drain current per cm of width (A/cm), from the net edge currents at the source (or drain)
         contact. ``at="body"`` gives the electron current into the substrate contact (body current,
         same sign convention; ~0 without generation)."""
-        s = self
-        Jab = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu) * s._ew
-        out_, in_ = s._contact_edges[at]
-        flow_in = np.sum(Jab[in_]) - np.sum(Jab[out_])        # conventional current into the contact set
-        return float(flow_in if at == "source" else -flow_in)
+        return self._current(self.psi, self.n, self._mu, at)
 
     def continuity_error(self) -> float:
         """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).

@@ -356,3 +356,22 @@ def test_implant_vt_shift_theory(check):
     wdep = np.sqrt(2 * EPS_SI * 2 * phif / (Q * 1e17))
     theory = Q * g.dose_in_silicon() * (1 - 8 * NM / wdep) / (base.kd * EPS0 / base.tox)
     check("V_t shift of a 3e11 cm^-2 implant", (vt1 - vt0) * 1e3, theory * 1e3, rel=0.12, unit="mV")
+
+
+@pytest.mark.slow
+def test_stalled_gummel_point_is_accepted(check):
+    """Punch-through stopper, V_GS = 1 V, V_DS = 0.9 V: phi_n wobbles by ~1 mV at a node with
+    n ~ 1e3 cm^-3 in the reverse-biased drain junction, so max |d phi_n| never reaches 1e-6 V.
+    The drain current is constant, so the point is accepted as converged (stalled)."""
+    d = DD2D(L=100 * NM, hc=2 * NM, vsat=1e7, doping=[doping.parse("gauss:p:9e12:45nm:10nm")])
+    for v in np.arange(0, 0.851, 0.05):
+        d.solve_dd(1.0, round(float(v), 3))
+    i85 = d.drain_current() * 100
+    d.solve_dd(1.0, 0.9)
+    assert d.converged and d.stalled and d.splits == 0
+    i90 = d.drain_current() * 100
+    d.solve_dd(1.0, 0.95)
+    assert d.converged and not d.stalled
+    check("I_D at the stalled point lies between its neighbours", i90, (i85 + d.drain_current() * 100) / 2,
+          rel=1e-3, unit="uA/um")
+    assert d.continuity_error() < 1e-9

@@ -149,6 +149,13 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - An error raised before a run log was open printed a stray log line; it is now only
   recorded when a log is open.
 - `sweep_compare.png`: the x-axis labels no longer overlap the panel titles of the next row.
+- Gummel convergence: a bias point whose phi_n update stalls at a small amplitude (< 5 mV)
+  while the drain current stays constant to 1e-7 over 20 iterations is now accepted
+  (`gummel_stalled` log event, `stalled` in `bias_point`). This happens where the electron
+  density is tiny (~1e3 cm^-3 in a reverse-biased junction next to heavy p doping, e.g. the
+  punch-through stopper at V_DS = 0.85-0.9 V); before, such points ran 300 iterations,
+  split the bias step and still printed "not converged" although the current was correct.
+  Points that converge normally are bit-identical.
 
 ### Added: analysis outputs
 - Gate charge and capacitance: `DD2D.gate_charge()` (Gauss's law on the finite-volume
