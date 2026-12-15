@@ -26,6 +26,8 @@
 #                    LD = diffusion length sqrt(D t): a length (8nm) or TEMP/TIME (1000C/30s)
 #                  box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA] graded box, -inf/inf for open edges;
 #                                                    X1, X2 may be xs+D / xd-D (from the S/D edges)
+#   group        optional: reference | body | vt | punch | sd | halo; `compare --group` draws one
+#                figure per group (reference types are drawn in every group)
 #   options      device options without the dashes (Na, xj, depth, lsd, ov, sd_sigma, Nsd, ...)
 # Options given on the command line win over the type's options; --dope profiles are added.
 # x is measured from the source side wall, y down from the silicon surface. Write box x
@@ -33,39 +35,46 @@
 # its meaning when L or lsd change (sweeps over L).
 #
 # Add your own types below. Later doping stages add new profile kinds here
-# (erfc:..., delta:..., file:...).
+# (delta:..., file:...).
 
 doping_types:
 
   # ---------------------------------------------------------------- reference
   baseline:
     description: uniform p body 1e18, n+ source/drain 1e20 (x_j 20 nm, sigma 3 nm)
+    group: reference
 
   # ---------------------------------------------------------------- stage 1: uniform
   vt_implant:
     description: +5e17 p in the top 15 nm (threshold-adjust implant)
+    group: vt
     dope: uniform:p:5e17:surface:15nm
 
   punch_stop:
     description: buried 3e18 p layer at 30-60 nm under the junctions (punch-through stopper)
+    group: punch
     dope: uniform:p:3e18:layer:30nm-60nm
 
   retrograde_step:
     description: lighter channel, heavier below (2-step retrograde well)
+    group: body
     options: {Na: 3e17}
     dope: uniform:p:2.7e18:layer:25nm-120nm
 
   light_body:
     description: lightly doped body 1e17 in a deeper device
+    group: body
     options: {Na: 1e17, depth: 210nm}
 
   heavy_body:
     description: heavily doped body 3e18
+    group: body
     options: {Na: 3e18}
 
   # ---------------------------------------------------------------- stage 2: graded box, S/D geometry
   sd_extensions:
     description: deeper main junctions (30 nm) with shallow 2e19 extensions 8 nm under the gate
+    group: sd
     options: {xj: 30nm}
     dope:
       - box:n:2e19:-inf,xs+8nm,0,10nm:2nm
@@ -73,29 +82,35 @@ doping_types:
 
   halo_box:
     description: 2e18 p pockets at the junction edges (box approximation of a halo)
+    group: halo
     dope:
       - box:p:2e18:xs-5nm,xs+15nm,10nm,30nm:3nm
       - box:p:2e18:xd-15nm,xd+5nm,10nm,30nm:3nm
 
   abrupt_sd:
     description: abrupt source/drain edges (sigma 1 nm)
+    group: sd
     options: {sd_sigma: 1nm}
 
   graded_sd:
     description: graded source/drain edges (sigma 6 nm), shorter channel
+    group: sd
     options: {sd_sigma: 6nm}
 
   underlap:
     description: gate 6 nm short of each junction edge
+    group: sd
     options: {ov: -6nm}
 
   shallow_junction:
     description: shallow source/drain junctions (x_j 10 nm)
+    group: sd
     options: {xj: 10nm}
 
   # ---------------------------------------------------------------- combinations
   punch_stop_underlap:
     description: buried punch-through stopper + 6 nm gate underlap (low DIBL and low C_gg)
+    group: punch
     options: {ov: -6nm}
     dope: uniform:p:3e18:layer:30nm-60nm
 
@@ -104,61 +119,73 @@ doping_types:
   # shape differs); gauss_halo and gauss_retrograde have the same peak, with less dose.
   gauss_vt_implant:
     description: Gaussian V_t implant, 7.5e11 cm^-2 at 10 nm (straggle 4 nm), same dose as vt_implant
+    group: vt
     dope: gauss:p:7.5e11:10nm:4nm
 
   gauss_punch_stop:
     description: Gaussian punch-through stopper, 9e12 cm^-2 at 45 nm (straggle 10 nm), same dose as punch_stop
+    group: punch
     dope: gauss:p:9e12:45nm:10nm
 
   gauss_halo:
     description: Gaussian halo pockets through a mask at each junction edge, 3e12 cm^-2 at 20 nm, peak 2e18
+    group: halo
     dope:
       - gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm
       - gauss:p:3e12:20nm:6nm:xd-15nm,xd+5nm:3nm
 
   gauss_retrograde:
     description: retrograde well, body 3e17 + deep Gaussian 1.7e13 cm^-2 at 70 nm (straggle 25 nm)
+    group: body
     options: {Na: 3e17}
     dope: gauss:p:1.7e13:70nm:25nm
 
   # ---------------------------------------------------------------- process-style implants (species + energy)
   implant_vt_bf2:
     description: V_t adjust, BF2 25 keV 8e11 cm^-2 through a 2 nm screen oxide (R_p ~17 nm)
+    group: vt
     dope: implant:BF2:25keV:8e11:screen=2nm
 
   implant_punch_stop_b:
     description: punch-through stopper, boron 15 keV 9e12 cm^-2 (R_p ~46 nm), skewed (Pearson IV, gamma -0.5)
+    group: punch
     dope: implant:B:15keV:9e12:gamma=-0.5
 
   implant_halo_tilt:
     description: tilted boron halo, 10 keV 4e12 cm^-2 at 30 deg through windows at each S/D edge
+    group: halo
     dope:
       - implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs
       - implant:B:10keV:4e12:tilt=-30:window=xd,xd+20nm
 
   implant_counter_doping:
     description: shallow arsenic counter-doping 5 keV 4e11 cm^-2 at the surface (lowers V_t)
+    group: vt
     dope: implant:As:5keV:4e11
 
 
   # ---------------------------------------------------------------- stage 4: diffusion and anneals
   annealed_punch_stop:
     description: boron punch-through implant (15 keV 9e12) after a 1000 C / 60 s anneal (L_D 9.6 nm)
+    group: punch
     dope: implant:B:15keV:9e12:anneal=1000C/60s
 
   annealed_halo:
     description: tilted boron halo (10 keV 4e12, 30 deg) after a 1000 C / 10 s spike anneal (L_D 3.9 nm)
+    group: halo
     dope:
       - implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs:anneal=1000C/10s
       - implant:B:10keV:4e12:tilt=-30:window=xd,xd+20nm:anneal=1000C/10s
 
   diffused_sd:
     description: arsenic source/drain diffusion (1e20, 1000 C / 5 min, L_D 7 nm, x_j ~25 nm), spreading under the gate
+    group: sd
     dope:
       - erfc:n:1e20:1000C/5min:window=-inf,xs:species=As
       - erfc:n:1e20:1000C/5min:window=xd,inf:species=As
 
   diffused_well:
     description: boron well driven in from a 3e13 cm^-2 source (1100 C / 30 min) on a 1e15 substrate
+    group: body
     options: {Na: 1e15, depth: 250nm}
     dope: drive:p:3e13:1100C/30min

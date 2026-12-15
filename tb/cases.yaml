@@ -3593,3 +3593,25 @@ cases:
   - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1115, abs: 0.003}
   - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'V_t,lin (V)', direction: increasing}
   - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'I_off (uA/um)', direction: decreasing}
+- id: compare_doping_views
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: doping comparison figure with groups, a reference (added automatically), a lateral cut at 45 nm and the doses at the channel centre
+  args: [compare, --command, doping, --types, 'punch_stop,gauss_punch_stop,implant_counter_doping', --group, --relative-to, baseline, --cut-depth, 45nm, -j, '2']
+  checks:
+  - exit_code: 0
+  - files: [doping_compare.png, doping_maps.png, doping_compare_punch.png, doping_compare_vt.png, summary.csv, baseline/doping_map.npz]
+  - csv_value: {file: summary.csv, column: 'extra p dose (cm^-2)', row: 1, expected: 9.0e+12, rel: 0.02}
+  - csv_value: {file: summary.csv, column: 'extra p dose (cm^-2)', row: 0, expected: 0.0, abs: 1.0e+8}
+- id: compare_highlight_unknown
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: --highlight of a type that is not in the library is rejected
+  args: [compare, --command, doping, --types, baseline, --highlight, no_such_type]
+  checks:
+  - exit_code: 2
+  - stderr_contains: unknown doping type

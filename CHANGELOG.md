@@ -190,6 +190,22 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   doping under the channel, not `--Na`, so a light substrate with a driven-in well is
   judged right.
 
+### Added: doping comparison plots (`compare`, `batch`)
+- `pmmd.doping_plots`: `doping_compare.png` now has three panels: vertical cut, lateral cut
+  at the surface and a lateral cut at `--cut-depth` (default x_j). The net doping is drawn
+  signed (n up, p down) from one decade below the lightest channel doping; junctions are
+  dots; `--abs` keeps the |net| log view.
+- 10 colours × 4 line styles (40 distinct variants), legend outside the panels with L_met.
+- Depth axis limited to the usual device depth (`--ymax`).
+- `--relative-to NAME` (net − net(NAME); the type is added to `compare` if missing),
+  `--highlight NAME`.
+- `doping_maps.png`: 2D net-doping map of each variant (8 or fewer), junction contour,
+  separate scales for n and p.
+- `compare --group`: one figure per library group (`group:` key in the library: reference,
+  body, vt, punch, sd, halo).
+- Every device command writes `doping_map.npz` (2D N_D, N_A) and logs x_j and the doses at
+  the channel centre; `summary.csv` has `extra p dose` and `n dose` (cm^-2).
+
 ### Added: doping-aware grid and graded long-channel grid
 - Doping-aware grid (`MOS2D(refine=True)`, default; `--no-refine` for the old behaviour),
   for the extra doping profiles only: step profiles (uniform regions, boxes with sigma = 0,

@@ -143,6 +143,24 @@ def vsat_arg(text: str):
     return None if str(text).lower() in ("none", "off", "0") else float(text)
 
 
+def add_doping_view_args(p: argparse.ArgumentParser, groups: bool) -> None:
+    """Options of the doping comparison figures (compare, batch)."""
+    g = p.add_argument_group("doping comparison plot")
+    g.add_argument("--cut-depth", type=length, default=None, metavar="DEPTH",
+                   help="depth of the lateral cut (c), e.g. 45nm for a punch-through stopper (default x_j)")
+    g.add_argument("--ymax", type=length, default=None, metavar="DEPTH",
+                   help="depth axis limit (default: the usual device depth of the variants)")
+    g.add_argument("--highlight", default=None, metavar="NAME", help="draw this variant bold, the rest faded")
+    g.add_argument("--relative-to", default=None, metavar="NAME",
+                   help="draw net - net(NAME): only what each variant adds to NAME (e.g. baseline)")
+    g.add_argument("--abs", dest="abs_doping", action="store_true",
+                   help="draw |net| on a log axis instead of signed doping (n up, p down)")
+    if groups:
+        g.add_argument("--group", action="store_true",
+                       help="also one figure per group of the library (body, vt, punch, sd, halo); "
+                            "reference types (baseline) appear in every group")
+
+
 def add_device_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("device")
     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
@@ -288,11 +306,20 @@ def write_doping(d: pathlib.Path, a) -> None:
     rows = [["vertical", (m.y[j] * 1e7), m.nd[i, j], m.na[i, j], m.net[i, j]] for j in range(j0, m.ny)]
     rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
     write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
+    # the 2D doping of the silicon, for comparison plots (maps, cuts at any depth)
+    np.savez_compressed(d / "doping_map.npz", x_nm=m.x * 1e7, y_nm=(m.y[j0:] - m.y[j0]) * 1e7,
+                        nd_cm3=m.nd[:, j0:], na_cm3=m.na[:, j0:])
     from .logs import event
     lmet = m.metallurgical_length()
+    ys = m.y[j0:] - m.y[j0]                           # doses in the channel centre, above the body doping
+    body_p = getattr(a, "body_type", "p") != "n"
+    dose_p = float(np.trapezoid(m.na[i, j0:] - (a.Na if body_p else 0.0), ys))
+    dose_n = float(np.trapezoid(m.nd[i, j0:] - (0.0 if body_p else a.Na), ys))
+    dose_p, dose_n = (0.0 if abs(v) < 1e8 else v for v in (dose_p, dose_n))   # round-off -> 0
     event(LOG, logging.INFO, "doping", profiles=" + ".join(p.describe() for p in m.doping),
           net_centre_surface=float(f"{m.net[i, j0]:.4g}"), L_gate_nm=round(m.gate_length * 1e7, 3),
-          L_met_nm=round(lmet * 1e7, 3))
+          L_met_nm=round(lmet * 1e7, 3), xj_nm=round(a.xj * 1e7, 3),
+          dose_p_cm2=float(f"{dose_p:.4g}"), dose_n_cm2=float(f"{dose_n:.4g}"))
     if a.no_plot:
         return
     plt, ieee = figure()
@@ -1193,9 +1220,13 @@ def cmd_compare(a) -> int:
             say(f"  {n:{w}s}  {t['description']}")
         return 0
     names = list(types) if a.types in (None, "all") else [s.strip() for s in a.types.split(",") if s.strip()]
+    for extra in (a.relative_to, a.highlight):           # the reference must be run too
+        if extra and extra not in names:
+            names.insert(0, extra)
     unknown = [n for n in names if n not in types]
     if unknown:
         raise ValueError(f"unknown doping type(s) {', '.join(unknown)}; the library has: {', '.join(types)}")
+    a.view_groups = {n: types[n]["group"] for n in names} if a.group else {}
     common: dict = {"doping_lib": str(lib_path.resolve())}
     for item in a.set or []:
         if "=" not in item:
@@ -1221,6 +1252,10 @@ def _run_deck(deck: dict, a, title: str) -> int:
 
     from . import batch
     argvs = batch.check(deck)                      # every variant parsed before anything runs
+    for opt in ("highlight", "relative_to"):
+        if getattr(a, opt, None) and getattr(a, opt) not in argvs:
+            raise ValueError(f"--{opt.replace('_', '-')} {getattr(a, opt)}: not a variant "
+                             f"(variants: {', '.join(argvs)})")
     say(f"{title}: pmmd-sim {deck['command']} over {len(argvs)} variant(s)")
     w = max(16, *(len(n) for n in argvs))
     for name, argv in argvs.items():
@@ -1251,7 +1286,11 @@ def _run_deck(deck: dict, a, title: str) -> int:
     header, rows = batch.summarize(results, out)
     say()
     say(table(header, rows, ["{}", "{}", "{:.0f}", "{:.4g}", "{:.4g}"] + ["{:.4g}"] * (len(header) - 5)))
-    files = [] if a.no_plot else batch.plots(results, out, keep_open=bool(SHOW.get("backend")))
+    from .doping_plots import View
+    view = View(cut_depth_nm=a.cut_depth * 1e7 if a.cut_depth else None, ymax_nm=a.ymax * 1e7 if a.ymax else None,
+                highlight=a.highlight, relative_to=a.relative_to, absolute=a.abs_doping,
+                groups=getattr(a, "view_groups", {}))
+    files = [] if a.no_plot else batch.plots(results, out, keep_open=bool(SHOW.get("backend")), view=view)
     if (out / "sweep_compare.csv").exists():
         h, data = batch._read_csv(out / "sweep_compare.csv")
         say(); say(table(h, [[r[0]] + [float(v) for v in r[1:]] for r in data],
@@ -1425,6 +1464,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each type")
+    add_doping_view_args(s, groups=True)
     s.set_defaults(func=cmd_compare, command_name="compare")
 
     s = sub.add_parser("batch", help="run one command over the variants of a YAML deck (e.g. doping) and compare")
@@ -1437,6 +1477,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each variant")
+    add_doping_view_args(s, groups=False)
     s.set_defaults(func=cmd_batch, command_name="batch")
 
     s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")

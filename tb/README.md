@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (117 cases, 596 checks)
+## Cases (119 cases, 602 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -37,10 +37,10 @@ python tb/run_tb.py --list                # list the cases
 | `ade` | 3 | `ade show` panel from `tb/ade_state.yaml`; `ade run`: operating point and DC sweep, all specs pass, I_D and V_th golden values, I_D = `extract` I_on |
 | `compact` | 3 | `rsd`: R_SD golden values (constant and doping-dependent mobility), straight R_tot(L) lines, doping/constant ratio; `vsfit`: MVS parameters (n0, v_x0) and fit error bounds |
 | `ac` | 3 | `ac`: C_gg rises with V_GS, f_T golden value, C_gg = `extract` C_gg; long channel in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L; ADE state lists the ac analysis |
-| `doping` | 34 | `pmmd-sim doping` (profile only, no solve); diffusion (erfc with L_D from temperature/time, drive-in, annealed implant, diffused S/D library type, out-of-range temperature rejected; anneal-time sweep raises V_t and lowers I_off); process-style implants (tilted halo, Pearson IV from species and energy), `{v}` templates need a sweep, V_t linear in implant dose; Gaussian implants (`gauss:` on the command line, library halo through mask windows, zero straggle rejected); `--doping-type` from the library (xs/xd boxes follow L); `pmmd-sim compare` of doping types (profiles, figures of merit, L sweep: punch-through stopper keeps DIBL lower; design curves: stopper raises the intrinsic gain), unknown type rejected; `pmmd-sim batch` YAML deck (summary, L_met per variant, bad deck rejected); graded `box:` profiles and metallurgical length; `--lsd`, negative `--ov`, `--sd-sigma`; bad box rejected; larger S/D sigma lowers V_t and raises DIBL and I_on; 6 nm underlap lowers I_on; `--dope uniform:...` surface and buried layers (doping.csv values, I_D golden value); `--body-doping` = `--Na`; depletion-depth warning and `--depth` fix; a +5e17 surface layer raises V_t,lin by 30-90 mV against the default device |
+| `doping` | 36 | `pmmd-sim doping` (profile only, no solve); doping comparison views (groups, reference added automatically, cut at a depth, maps, doses; unknown highlight rejected); diffusion (erfc with L_D from temperature/time, drive-in, annealed implant, diffused S/D library type, out-of-range temperature rejected; anneal-time sweep raises V_t and lowers I_off); process-style implants (tilted halo, Pearson IV from species and energy), `{v}` templates need a sweep, V_t linear in implant dose; Gaussian implants (`gauss:` on the command line, library halo through mask windows, zero straggle rejected); `--doping-type` from the library (xs/xd boxes follow L); `pmmd-sim compare` of doping types (profiles, figures of merit, L sweep: punch-through stopper keeps DIBL lower; design curves: stopper raises the intrinsic gain), unknown type rejected; `pmmd-sim batch` YAML deck (summary, L_met per variant, bad deck rejected); graded `box:` profiles and metallurgical length; `--lsd`, negative `--ov`, `--sd-sigma`; bad box rejected; larger S/D sigma lowers V_t and raises DIBL and I_on; 6 nm underlap lowers I_on; `--dope uniform:...` surface and buried layers (doping.csv values, I_D golden value); `--body-doping` = `--Na`; depletion-depth warning and `--depth` fix; a +5e17 surface layer raises V_t,lin by 30-90 mV against the default device |
 | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
 
-Run tags: `smoke` (50 cases, ~50 s) on every push, `regression` (67 cases, ~20 min on 2 cores,
+Run tags: `smoke` (52 cases, ~55 s) on every push, `regression` (67 cases, ~20 min on 2 cores,
 ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit

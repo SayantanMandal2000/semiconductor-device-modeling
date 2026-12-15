@@ -520,8 +520,6 @@ g_m/I_D; units V, mV/dec, mV/V, µA/µm, µS/µm, fF/µm, GHz.)
 
 ![figures of merit of all doping types](docs/simulator/img/compare_fom.png)
 
-![doping profiles of all types](docs/simulator/img/compare_doping.png)
-
 **Compare types over a sweep** (every figure of merit against the parameter):
 ```bash
 pmmd-sim compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
@@ -572,6 +570,39 @@ The colour is the doping type; in (a) and (b) the line style is V_DS (solid line
 dashed saturation), in (c) and (f) it is V_GS. `idvd_compare.png`, `idvg_compare.png` and
 `fom_compare.png` (with g_m/I_D, C_gg, g_ds and gain) are written as well.
 
+**Compare only the doping** (no solve, a few seconds):
+```bash
+pmmd-sim compare --command doping --types all --group --show
+pmmd-sim compare --command doping --types punch_stop,gauss_punch_stop,implant_counter_doping \
+                 --relative-to baseline --cut-depth 45nm --show
+pmmd-sim compare --command doping --types all --highlight diffused_sd --show
+```
+
+`doping_compare.png` has three panels, (a) a vertical cut at the channel centre, (b) a lateral
+cut at the surface and (c) a lateral cut at a depth (`--cut-depth`, default x_j):
+
+- the net doping is **signed**: n-type above the axis, p-type below, so a junction is where a
+  line crosses 0 (a dot in (b) and (c)) and counter-doping shows as a change of side; the axis
+  starts one decade below the lightest channel doping (`--abs` gives the old |net| log view);
+- every type has its own colour and line style (10 colours × 4 styles), and the legend gives
+  its metallurgical length L_met;
+- the depth axis stops at the usual device depth (`--ymax` to change it);
+- `--relative-to NAME` draws net − net(NAME): only what each type adds (NAME is run too);
+- `--highlight NAME` draws one type bold and the others grey;
+- `doping_maps.png` (8 types or fewer) has one 2D map per type with the junction line;
+- `--group` adds one figure (and map set) per library group, `doping_compare_<group>.png`:
+  `body`, `vt`, `punch`, `sd`, `halo`, each with the `reference` type (baseline) in black;
+- `summary.csv` has the doses at the channel centre, beyond the body doping:
+  `extra p dose` and `n dose` (cm⁻²), e.g. 9e12 for `punch_stop` (3e18 over 30 nm).
+
+![doping of all types, signed](docs/simulator/img/compare_doping.png)
+
+![group sd: source/drain types](docs/simulator/img/compare_doping_sd.png)
+
+![group sd: 2D maps](docs/simulator/img/compare_doping_maps_sd.png)
+
+![what each punch-through type adds to the baseline](docs/simulator/img/compare_doping_relative.png)
+
 Options of `compare`:
 
 | Option | Meaning |
@@ -582,6 +613,8 @@ Options of `compare`:
 | `--set KEY=VALUE` | option for every run, repeatable: `--set L=60nm --set mobility=full`; `--set dope=SPEC` adds a custom profile on top of every type |
 | `-j N`, `--check`, `--list` | parallel runs, check only, list the library |
 | `--out`, `--show`, `--no-plot`, `--log-dir` | output, as for the other commands |
+| `--cut-depth D`, `--ymax D` | depth of the lateral cut (c); depth axis limit |
+| `--relative-to NAME`, `--highlight NAME`, `--abs`, `--group` | doping-plot views (above); all but `--group` work in `batch` too |
 
 Types can also be used in `batch` decks (`doping_type: halo_box` in a variant, with your
 own options and `dope` on top) and in the ADE state (`pmmd-sim ade set doping_type=vt_implant`;

@@ -116,6 +116,7 @@ def test_example_deck_is_valid():
 
 def test_sweep_and_fom_comparison_plots(tmp_path):
     """sweep_compare.csv/png and fom_compare.png from per-variant results (synthetic data)."""
+    import numpy as np
     hdr = "L (nm),\"V_t,lin (V)\",DIBL (mV/V),I_off (uA/um)\n"
     for k, name in enumerate(("a", "b")):
         d = tmp_path / name
@@ -127,6 +128,9 @@ def test_sweep_and_fom_comparison_plots(tmp_path):
         (d / "doping.csv").write_text("cut,position_nm,ND_cm3,NA_cm3,net_cm3\nvertical,0,0,1e18,-1e18\n"
                                       "vertical,10,0,1e18,-1e18\nlateral,0,1e20,1e18,9.9e19\n"
                                       "lateral,10,0,1e18,-1e18\n", encoding="utf-8")
+        nd = np.zeros((3, 2)); nd[0] = 1e20
+        np.savez(d / "doping_map.npz", x_nm=np.array([0.0, 10, 20]), y_nm=np.array([0.0, 10]),
+                 nd_cm3=nd, na_cm3=np.full((3, 2), 1e18))
     files = batch.plots([{"variant": "a", "rc": 0}, {"variant": "b", "rc": 0}], tmp_path, keep_open=False)
     names = {f.name for f in files}
     assert {"doping_compare.png", "fom_compare.png", "sweep_compare.png", "sweep_compare.csv"} <= names

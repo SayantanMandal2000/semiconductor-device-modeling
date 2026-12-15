@@ -11,6 +11,7 @@ Library format::
     doping_types:
       vt_implant:
         description: +5e17 p in the top 15 nm (threshold-adjust implant)
+        group: vt                                   # optional: `compare --group` draws one figure per group
         dope: [uniform:p:5e17:surface:15nm]       # profiles (pmmd.doping text form)
       light_body:
         description: lightly doped body, deeper device
@@ -47,7 +48,7 @@ def find(path=None) -> pathlib.Path:
 
 
 def load(path=None) -> dict[str, dict]:
-    """{name: {"description": str, "options": {key: text}, "dope": [spec, ...]}}"""
+    """{name: {"description": str, "group": str, "options": {key: text}, "dope": [spec, ...]}}"""
     import yaml
     p = find(path)
     with open(p, encoding="utf-8") as f:
@@ -60,12 +61,13 @@ def load(path=None) -> dict[str, dict]:
         t = t or {}
         if not isinstance(t, dict):
             raise ValueError(f"{p}: doping type {name!r} must be a mapping")
-        unknown = set(t) - {"description", "options", "dope"}
+        unknown = set(t) - {"description", "group", "options", "dope"}
         if unknown:
             raise ValueError(f"{p}: doping type {name!r}: unknown key(s) {', '.join(sorted(unknown))} "
-                             "(use description, options, dope)")
+                             "(use description, group, options, dope)")
         dope = t.get("dope") or []
         out[str(name)] = {"description": str(t.get("description", "")),
+                          "group": str(t.get("group", "")),
                           "options": dict(t.get("options") or {}),
                           "dope": [str(d) for d in (dope if isinstance(dope, list) else [dope])]}
     return out

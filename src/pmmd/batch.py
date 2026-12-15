@@ -30,7 +30,9 @@ Output folder::
     <out>/<variant>/            the normal results of each run (CSV, PNG, run.json, run.log)
     <out>/summary.csv           one row per variant: status, time, L_gate, L_met and the
                                 figures of merit (extract) or end-point currents (idvg/idvd)
-    <out>/doping_compare.png    vertical and lateral net-doping cuts of all variants
+    <out>/doping_compare.png    net doping of all variants: vertical cut, lateral cuts at the surface
+                                and at a depth, junctions marked (see pmmd.doping_plots)
+    <out>/doping_maps.png       2D net-doping map of each variant (up to 8 variants)
     <out>/<curve>_compare.png   I-V curves of all variants (idvg, idvd and extract)
     <out>/fom_compare.png       bar chart of the figures of merit (extract, design)
     <out>/design_compare.png    every design curve of all variants (design)
@@ -45,6 +47,7 @@ from __future__ import annotations
 
 import csv
 import os
+import math
 import pathlib
 import re
 import subprocess
@@ -158,14 +161,22 @@ def _read_csv(path: pathlib.Path):
     return rows[0], rows[1:]
 
 
-def _lengths(d: pathlib.Path) -> tuple[float, float]:
+def _doping_log(d: pathlib.Path) -> dict[str, float]:
+    """Numbers of the `doping` event in a variant's run.log: L_gate, L_met, x_j (nm), doses (cm^-2)."""
     try:
         text = (d / "run.log").read_text(encoding="utf-8")
     except OSError:
-        return float("nan"), float("nan")
-    g = re.search(r"L_gate_nm=([-0-9.eE+]+)", text)
-    m = re.search(r"L_met_nm=([-0-9.eE+naN]+)", text)
-    return (float(g[1]) if g else float("nan")), (float(m[1]) if m else float("nan"))
+        text = ""
+    out = {}
+    for key in ("L_gate_nm", "L_met_nm", "xj_nm", "dose_p_cm2", "dose_n_cm2"):
+        m = re.search(rf"\b{key}=([-0-9.eE+naN]+)", text)
+        out[key] = float(m[1]) if m else float("nan")
+    return out
+
+
+def _lengths(d: pathlib.Path) -> tuple[float, float]:
+    q = _doping_log(d)
+    return q["L_gate_nm"], q["L_met_nm"]
 
 
 def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[list]]:
@@ -174,18 +185,21 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
     rows = []
     for r in results:
         d = out / r["variant"]
-        lg, lm = _lengths(d)
+        q = _doping_log(d)
+        lg, lm = q["L_gate_nm"], q["L_met_nm"]
         vals: dict[str, float] = {}
+        if math.isfinite(q["dose_p_cm2"]):       # doses at the channel centre, beyond the body doping
+            vals = {"extra p dose (cm^-2)": q["dose_p_cm2"], "n dose (cm^-2)": q["dose_n_cm2"]}
         if (d / "sweep.csv").exists():
             h, data = _read_csv(d / "sweep.csv")
             if data:
-                vals = {f"{h[0]} values": float(len(data))}
+                vals[f"{h[0]} values"] = float(len(data))
                 for j, col in enumerate(h[1:], 1):
                     vals[f"{col} @ {h[0].split(' ')[0]} = {data[-1][0]}"] = float(data[-1][j])
         elif (d / "figures_of_merit.csv").exists():
             _, fr = _read_csv(d / "figures_of_merit.csv")
-            q = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
-            vals = {label: q[k] for k, label in FOM_COLUMNS if k in q}
+            fq = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
+            vals.update({label: fq[k] for k, label in FOM_COLUMNS if k in fq})
         else:
             for f in ("idvg.csv", "idvd.csv"):
                 if (d / f).exists():
@@ -210,8 +224,9 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
     return header, table
 
 
-def plots(results: list[dict], out: pathlib.Path, keep_open: bool) -> list[pathlib.Path]:
-    """doping_compare.png and the I-V comparison; returns the files written."""
+def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) -> list[pathlib.Path]:
+    """Doping comparison (doping_plots), I-V, design and figure-of-merit comparisons; files written."""
+    from . import doping_plots
     from .cli import figure
     import numpy as np
     plt, ieee = figure()
@@ -219,22 +234,14 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool) -> list[pathl
     color = lambda k: cmap(k % 10)                       # noqa: E731 - one colour per variant
     ok = [r["variant"] for r in results if r["rc"] == 0 and (out / r["variant"] / "doping.csv").exists()]
     files = []
-    if ok:
-        fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.42))
-        for k, name in enumerate(ok):
-            _, rows = _read_csv(out / name / "doping.csv")
-            for i, cut in enumerate(("vertical", "lateral")):
-                pts = np.array([[float(r[1]), float(r[4])] for r in rows if r[0] == cut])
-                ax[i].semilogy(pts[:, 0], np.maximum(np.abs(pts[:, 1]), 1e10), color=color(k),
-                               ls=("-", "--", "-.", ":")[k % 4], label=name)
-        ax[0].set(xlabel="depth y (nm)", ylabel=r"|net doping| (cm$^{-3}$)", ylim=(1e14, 1e21))
-        ax[0].set_title("(a) vertical, channel centre", fontsize=7)
-        ax[1].set(xlabel="x (nm)", ylim=(1e14, 1e21))
-        ax[1].set_title("(b) lateral, at the surface (dips = junctions)", fontsize=7)
-        ax[1].legend(fontsize=5)
-        fig.tight_layout(); fig.savefig(out / "doping_compare.png"); files.append(out / "doping_compare.png")
-        if not keep_open:
-            plt.close(fig)
+    variants = []
+    for name in ok:
+        q = _doping_log(out / name)
+        v = doping_plots.load(out / name, name, q["L_met_nm"], q["xj_nm"])
+        if v is not None:
+            variants.append(v)
+    if variants:
+        files += doping_plots.draw(variants, out, view or doping_plots.View(), keep_open)
     for f, xl in (("idvg.csv", r"$V_{GS}$ (V)"), ("idvd.csv", r"$V_{DS}$ (V)")):
         have = [n for n in ok if (out / n / f).exists()]
         if not have:
