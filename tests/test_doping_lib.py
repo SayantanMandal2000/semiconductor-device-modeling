@@ -115,7 +115,7 @@ def test_compare_doping_types_run(tmp_path, capsys, check):
     with open(out / "summary.csv", encoding="utf-8") as f:
         s = {r["variant"]: r for r in csv.DictReader(f)}
     check("L_met baseline", float(s["baseline"]["L_met (nm)"]), 89.12, abs=0.05, unit="nm")
-    check("L_met sd_extensions", float(s["sd_extensions"]["L_met (nm)"]), 80.2, abs=0.05, unit="nm")
+    check("L_met sd_extensions", float(s["sd_extensions"]["L_met (nm)"]), 80.265, abs=0.05, unit="nm")
     assert (out / "doping_compare.png").exists()
 
 

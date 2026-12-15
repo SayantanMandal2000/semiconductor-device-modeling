@@ -8,12 +8,17 @@ Used for DIBL, threshold roll-off and the natural-length comparison (book Ch. 19
 """
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..constants import CHI_SI, EG_SI_300, EPS0, EPS_SI, KB_EV, NI_SI_300, Q
 from ..doping import SourceDrain, Uniform, bind, sum_species
+from ..logs import event
+
+LOG = logging.getLogger("pmmd.solvers.grid")
 
 VT = KB_EV * 300.0          # 300 K values, kept for backward compatibility
 NI = NI_SI_300
@@ -40,6 +45,168 @@ def _grid(segs):
     return np.array(pts)
 
 
+def _graded_segment(a: float, b: float, h0: float, h1: float, ratio: float = 1.3) -> np.ndarray:
+    """Points from a to b: spacing h0 at both ends growing geometrically (factor ``ratio``) to at
+    most h1 in the middle. Used for the middle of long channels."""
+    left, h, x = [], h0, a
+    while x + h < 0.5 * (a + b) and h < h1:
+        x += h
+        left.append(x)
+        h = min(h * ratio, h1)
+    span_a, span_b = (left[-1] if left else a), b - ((left[-1] - a) if left else 0.0)
+    n = max(1, int(round((span_b - span_a) / h1)))
+    middle = list(np.linspace(span_a, span_b, n + 1)[1:-1])
+    right = [a + b - v for v in reversed(left)]
+    return np.array([a, *left, *middle, *right, b])
+
+
+LONG_CHANNEL = 400e-7        # longer channels get a graded (coarser) grid in the middle
+REFINE_TOL = 0.05            # decades: largest error of log-linear doping interpolation between nodes
+REFINE_HMIN = 0.25e-7        # smallest spacing the refinement makes (cm)
+REFINE_SHARE = 0.05          # an interval is checked where the extra profiles give >= 5 % of the doping
+
+
+def _interval_errors(pts, total_at, smooth_at, fixed):
+    """Per interval: the largest error (decades) of log-linear interpolation of the smooth extra
+    profiles between neighbouring nodes, counted only where they give >= REFINE_SHARE of the
+    total doping (the built-in body and source/drain never drive the refinement, so a device
+    with and without extra profiles is meshed alike everywhere else)."""
+    frac = np.linspace(0, 1, 9)[1:-1]
+    a, b = pts[:-1], pts[1:]
+    err = np.zeros(len(a))
+    ia = np.where((a >= fixed[0] - 1e-15) & (b <= fixed[1] + 1e-15) & (b - a > 1e-15))[0]
+    if not len(ia):
+        return err
+    us = (a[ia, None] + (b - a)[ia, None] * frac[None, :]).ravel()
+    ext_n = np.log10(np.maximum(smooth_at(pts), 1.0))
+    ext = smooth_at(us).reshape(len(ia), len(frac), -1)
+    tot = total_at(us).reshape(len(ia), len(frac), -1)
+    lin = ext_n[ia, None, :] + (ext_n[ia + 1] - ext_n[ia])[:, None, :] * frac[None, :, None]
+    share = ext >= REFINE_SHARE * tot
+    err[ia] = np.where(share, np.abs(np.log10(np.maximum(ext, 1.0)) - lin), 0.0).max(axis=(1, 2))
+    return err
+
+
+def _refine_axis(pts, total_at, smooth_at, fixed, tol=REFINE_TOL, hmin=REFINE_HMIN, levels=7):
+    """Add points to the sorted 1D grid ``pts`` until the smooth extra profiles are resolved:
+    log10 of their doping is linear within ``tol`` decades between neighbouring nodes wherever
+    they matter (see _interval_errors).
+
+    total_at(u) / smooth_at(u) -> total doping / smooth extra doping (N_D + N_A) on sample lines
+    at positions u, shape (len(u), lines). ``fixed``: the grid stays as given outside
+    [fixed[0], fixed[1]]. Returns (points, [(a, b, error)] still under-resolved)."""
+    pts = np.asarray(pts, float)
+    for _ in range(levels):
+        err = _interval_errors(pts, total_at, smooth_at, fixed)
+        split = np.where((err > tol) & (np.diff(pts) > 2 * hmin))[0]
+        if not len(split):
+            break
+        pts = np.sort(np.concatenate([pts, 0.5 * (pts[split] + pts[split + 1])]))
+    err = _interval_errors(pts, total_at, smooth_at, fixed)
+    return pts, [(pts[k], pts[k + 1], float(err[k])) for k in np.where(err > tol)[0]]
+
+
+def _with_edge_lines(pts, lines):
+    """``pts`` plus a line at each step position, unless a node is already within a quarter of the
+    local spacing (the cell averaging of step profiles keeps the dose exact either way; the line
+    only puts the step close to a cell face)."""
+    pts = np.asarray(pts, float)
+    for v in sorted(set(lines)):
+        if not pts[0] < v < pts[-1]:
+            continue
+        k = np.searchsorted(pts, v)
+        h = pts[k] - pts[k - 1]
+        if min(v - pts[k - 1], pts[k] - v) > 0.25 * h:
+            pts = np.insert(pts, k, v)
+    return pts
+
+
+MAX_RATIO = 4.5              # neighbouring spacings within 4.5:1 (the fixed grid has 4.09:1 at 30 nm)
+
+
+def _balance(pts, ratio=MAX_RATIO):
+    """Halve an interval while it is more than ``ratio`` times a neighbour (very unequal cells
+    slow the Gummel iteration down or stop it converging)."""
+    pts = np.asarray(pts, float)
+    for _ in range(12):
+        h = np.diff(pts)
+        big = np.zeros(len(h), bool)
+        big[:-1] |= h[:-1] > ratio * h[1:] * (1 + 1e-9)
+        big[1:] |= h[1:] > ratio * h[:-1] * (1 + 1e-9)
+        if not big.any():
+            break
+        k = np.where(big)[0]
+        pts = np.sort(np.concatenate([pts, 0.5 * (pts[k] + pts[k + 1])]))
+    return pts
+
+
+def _cell_bounds(v):
+    """Faces of the finite-volume cells around the nodes v (half-way to the neighbours)."""
+    f = np.concatenate([[v[0]], 0.5 * (v[1:] + v[:-1]), [v[-1]]])
+    return f[:-1], f[1:]
+
+
+def _overlap(lo, hi, a, b):
+    """Fraction of each cell [lo, hi] inside [a, b] (1 for a zero-width cell inside)."""
+    w = hi - lo
+    ov = np.clip(np.minimum(hi, b) - np.maximum(lo, a), 0.0, None)
+    inside = ((lo >= a) & (hi <= b)).astype(float)
+    return np.where(w > 0, ov / np.where(w > 0, w, 1.0), inside)
+
+
+def cell_averaged_species(profiles, x, y):
+    """(N_D, N_A) on the grid x, y with every step profile (uniform region, sharp box, sharp mask
+    window) averaged over the finite-volume cell of each node, so its dose is exact whatever
+    the grid; smooth profiles are sampled at the nodes. Silicon only (y >= 0)."""
+    from ..doping import Box, Gaussian
+    X, Y = np.meshgrid(x, y, indexing="ij")
+    ysi = np.maximum(y, 0.0)
+    xlo, xhi = _cell_bounds(x)
+    ylo, yhi = _cell_bounds(ysi)
+    nd, na = np.zeros(X.shape), np.zeros(X.shape)
+    si = Y > -1e-12
+    for p in profiles:
+        def fx(a, b):
+            return _overlap(xlo, xhi, -np.inf if a is None else a, np.inf if b is None else b)
+
+        def fy(a, b):
+            return _overlap(ylo, yhi, -np.inf if a is None else a, np.inf if b is None else b)
+        if isinstance(p, Uniform):
+            r = p.region
+            c = p.conc * np.outer(fx(r.x1, r.x2), fy(r.y1, r.y2))
+        elif isinstance(p, Box) and p.sig == 0:
+            c = p.conc * np.outer(fx(p.x1, p.x2), fy(p.y1, p.y2))
+        elif isinstance(p, Gaussian) and p.sig_x == 0 and (np.isfinite(p.x1) or np.isfinite(p.x2)):
+            c = np.outer(fx(p.x1, p.x2), np.ones(len(y))) * p.depth_profile(Y)
+        else:
+            c = p.concentration(X, Y)
+        c = np.where(si, c, 0.0)
+        if p.species == "n":
+            nd = nd + c
+        else:
+            na = na + c
+    return nd, na
+
+
+def _sharp_edges(prof) -> tuple[list[float], list[float], bool, bool]:
+    """(x edges, y edges, sharp in x, sharp in y) of a profile with step edges. A step has no
+    width to resolve, so it is not refined towards: it gets a grid line where no node is close,
+    and its doping is averaged over the finite-volume cells (cell_averaged_species)."""
+    from ..doping import Box, Gaussian
+    fin: list[float] = []
+    if isinstance(prof, Uniform):
+        r = prof.region
+        xs = [v for v in (r.x1, r.x2) if v is not None and np.isfinite(v)]
+        ys = [v for v in (r.y1, r.y2) if v is not None and np.isfinite(v)]
+        return xs, ys, True, True
+    if isinstance(prof, Box) and prof.sig == 0:
+        return ([v for v in (prof.x1, prof.x2) if np.isfinite(v)],
+                [v for v in (prof.y1, prof.y2) if np.isfinite(v)], True, True)
+    if isinstance(prof, Gaussian) and prof.sig_x == 0:
+        return [v for v in (prof.x1, prof.x2) if np.isfinite(v)], fin, True, False
+    return [], [], False, False
+
+
 class MOS2D:
     """Planar n-MOSFET: gate length L, oxide tox (relative permittivity kdiel), body Na,
     Gaussian-edged n+ source/drain of depth xj and doping Nsd. Potentials are referenced
@@ -53,7 +220,7 @@ class MOS2D:
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
-                 body_type="p", doping=None):
+                 body_type="p", doping=None, refine=True):
         s = self
         if not sig > 0:
             raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
@@ -69,16 +236,33 @@ class MOS2D:
         s.xs, s.xd = lsd, lsd + L
         if hc is None:
             hc = 0.5e-7 if L < 100e-7 else 1e-7
-        s.x = _grid([(0, s.xs - 10e-7, 2e-7), (s.xs - 10e-7, s.xd + 10e-7, hc), (s.xd + 10e-7, s.xd + lsd, 2e-7)])
+        if L > LONG_CHANNEL:
+            # long channel: the fine spacing hc only within 60 nm of each junction; in between it
+            # grows geometrically (x1.3) to at most 10 nm, where the potential varies slowly
+            h_mid = max(hc, min(10e-7, L / 100))
+            mid = _graded_segment(s.xs + 60e-7, s.xd - 60e-7, hc, h_mid)
+            s.x = np.concatenate([_grid([(0, s.xs - 10e-7, 2e-7), (s.xs - 10e-7, s.xs + 60e-7, hc)]), mid[1:],
+                                  _grid([(s.xd - 60e-7, s.xd + 10e-7, hc), (s.xd + 10e-7, s.xd + lsd, 2e-7)])[1:]])
+        else:
+            s.x = _grid([(0, s.xs - 10e-7, 2e-7), (s.xs - 10e-7, s.xd + 10e-7, hc),
+                         (s.xd + 10e-7, s.xd + lsd, 2e-7)])
         ys = _grid([(0, 5e-7, 0.25e-7), (5e-7, 30e-7, 1e-7), (30e-7, depth, 4e-7)])
+        # doping: uniform body + n+ source/drain + any extra profiles (pmmd.doping)
+        s.body_type, s.Nsd, s.sig, s.depth = body_type, Nsd, sig, depth
+        base = [Uniform(body_type, Na), SourceDrain("n", Nsd, s.xs, s.xd, xj, sig)]
+        extra = bind(doping or [], s.xs, s.xd)
+        s.doping = base + extra
+        s.grid_added, s.grid_unresolved = 0, []
+        if extra and refine:
+            s.x, ys = s._refine_grid(s.x, ys, extra)
         s.y = np.concatenate([np.linspace(-tox, 0, ny_ox), ys[1:]])
         s.X, s.Y = np.meshgrid(s.x, s.y, indexing="ij")
         s.si = s.Y > -1e-12
-        # doping: uniform body + n+ source/drain + any extra profiles (pmmd.doping)
-
-        s.body_type, s.Nsd, s.sig, s.depth = body_type, Nsd, sig, depth
-        s.doping = [Uniform(body_type, Na), SourceDrain("n", Nsd, s.xs, s.xd, xj, sig)] + bind(doping or [], s.xs, s.xd)
-        s.nd, s.na = sum_species(s.doping, s.X, s.Y)
+        s.nd, s.na = sum_species(base, s.X, s.Y)
+        if extra:
+            # the extra profiles: steps averaged over the cells (exact dose) unless refine=False
+            nd, na = (cell_averaged_species(extra, s.x, s.y) if refine else sum_species(extra, s.X, s.Y))
+            s.nd, s.na = s.nd + nd, s.na + na
         s.net = s.nd - s.na
         s.dtot = s.net + 2 * s.na                     # N_D + N_A (doping-dependent mobility)
         ed = kdiel * EPS0
@@ -86,6 +270,47 @@ class MOS2D:
         s.ov = ov
         s.nx, s.ny = len(s.x), len(s.y)
         s._build()
+
+    def _refine_grid(self, x, ys, extra):
+        """Doping-aware grid for the extra profiles: grid lines on their sharp edges, then
+        bisection where a smooth profile varies faster than the grid resolves (log-linear error
+        > REFINE_TOL decades between nodes), in depth on columns across the device and laterally
+        on rows through the silicon. The body and source/drain alone never change the grid."""
+        s = self
+        n0 = len(x) + len(ys)
+        edges = [_sharp_edges(p) for p in extra]
+        x = _with_edge_lines(x, [v for e in edges for v in e[0]])
+        ys = _with_edge_lines(ys, [v for e in edges for v in e[1]])
+        smooth_y = [p for p, e in zip(extra, edges, strict=True) if not e[3]]
+        smooth_x = [p for p, e in zip(extra, edges, strict=True) if not e[2]]
+
+        def sampler(prof, coords, along):
+            def f(u):
+                if along == "y":                            # columns x = coords, positions u in depth
+                    Ys, Xs = np.meshgrid(u, coords, indexing="ij")
+                else:                                       # rows y = coords, positions u along x
+                    Xs, Ys = np.meshgrid(u, coords, indexing="ij")
+                if not prof:
+                    return np.zeros(Xs.shape)
+                nd, na = sum_species(prof, Xs, Ys)
+                return nd + na
+            return f
+
+        bad_y, bad_x = [], []
+        if smooth_y:
+            cols = np.unique(np.concatenate([x[:: max(1, len(x) // 40)], [s.xs, s.xd, 0.5 * (s.xs + s.xd)]]))
+            ys, bad_y = _refine_axis(ys, sampler(s.doping, cols, "y"), sampler(smooth_y, cols, "y"),
+                                     (0.0, ys[-1]))
+        if smooth_x:
+            rows = np.unique(np.concatenate([ys[ys > 0][:: max(1, len(ys) // 40)], [0.5e-7]]))
+            x, bad_x = _refine_axis(x, sampler(s.doping, rows, "x"), sampler(smooth_x, rows, "x"),
+                                    (0.0, x[-1]))
+        x, ys = _balance(x), _balance(ys)
+        s.grid_added = len(x) + len(ys) - n0
+        s.grid_unresolved = [("y", a, b, e) for a, b, e in bad_y] + [("x", a, b, e) for a, b, e in bad_x]
+        event(LOG, logging.INFO, "grid_refined", added_lines=s.grid_added, nx=len(x), ny=len(ys),
+              unresolved=len(s.grid_unresolved))
+        return x, ys
 
     def _build(self):
         s = self

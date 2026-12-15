@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -122,6 +122,7 @@ Every command accepts the same device and model options:
 | `--mobility` | constant | `constant`, `doping`, `field` or `full` |
 | `--ecrit` | 1.5e6 | critical vertical field, V/cm |
 | `--grid` | fast | channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm |
+| `--no-refine` | off | do not refine the grid for extra doping profiles (see [Grid](#grid)) |
 
 Output options: `--out DIR`, `--no-plot`, `--show`, `--log-dir`, `--log-level {INFO,DEBUG}`.
 
@@ -212,7 +213,8 @@ pmmd-sim doping --xj 30nm \
   --dope box:n:2e19:132nm,inf,0,10nm:2nm --out results/ext --show
 ```
 ```
-  channel: gate length 106 nm (L + 2 x overlap), S/D edges 100 nm apart (L), metallurgical length 80.2 nm
+  channel: gate length 106 nm (L + 2 x overlap), S/D edges 100 nm apart (L), metallurgical length 80.26 nm
+  grid: 95 x 73 nodes (+4 lines for the doping profiles)
 ```
 ![graded box extensions](docs/simulator/img/doping_box.png)
 
@@ -355,6 +357,36 @@ benefit could equally come from heavier channel doping: compare at equal V_t bef
 ![punch-through stopper depth: profiles](docs/simulator/img/sweep_punch_stop_depth_doping.png)
 
 ![punch-through stopper depth: figures of merit](docs/simulator/img/sweep_punch_stop_depth.png)
+
+### Grid
+
+The grid is fixed for the default device: 0.25 nm at the surface, 1 nm down to 30 nm, 4 nm
+below; laterally `--grid` (2 / 1 / 0.5 nm) in the channel and 2 nm in the source/drain.
+Extra doping profiles refine it automatically:
+
+- every **step** (uniform regions, boxes with σ = 0, sharp mask windows) is averaged over
+  each node's finite-volume cell, so its dose is exact on any grid, and gets a grid line
+  where no node is close;
+- every **smooth** profile is checked between neighbouring nodes, and an interval is halved
+  (down to 0.25 nm) until log₁₀ of its doping is linear within 0.05 decades;
+- neighbouring spacings stay within 4.5:1 (very unequal cells stop the Gummel iteration
+  converging).
+
+Only the extra profiles drive this, so the baseline and a doping type are meshed alike
+elsewhere. `pmmd-sim doping` prints the result, e.g. `grid: 91 x 77 nodes (+4 lines for the
+doping profiles)`; a profile narrower than 0.25 nm gives a warning; `--no-refine` turns it off.
+
+| Profile | dose seen by the solver, fixed grid | refined grid |
+|---|---|---|
+| 2 nm sharp layer at 60 nm | **−100 %** (falls between nodes) | 0.0 % |
+| implant 0.3 nm wide at 50 nm | +73 % | +0.1 % |
+| 4 nm box at 40–44 nm | +12 % | −0.4 % |
+| uniform layer 30–60 nm | +3.9 % | −0.1 % |
+| Gaussian 9e12 at 45 nm (10 nm wide) | −0.3 % | −0.3 % (no lines needed) |
+
+Long channels (L > 400 nm) keep the fine spacing within 60 nm of each junction and grow
+smoothly to at most 10 nm in the middle, where the potential varies slowly: about 3× faster
+at 1–2 µm, with I_D within 0.04 % of the uniform grid.
 
 ### Doping types: library and comparison
 
@@ -987,7 +1019,8 @@ See [tb/README.md](tb/README.md) for the testbench cases and check types.
 | `deep-off point(s) below the numerical current floor` | currents below ~1e-9 µA/µm at very negative V_GS | harmless: those points are left out of the extraction |
 | bias point logged as WARNING (continuity error > 1 %) | poorly converged point | use `--grid normal`, a smaller voltage step |
 | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
-| slow runs | `--grid fine`, long channels, many points | keep `--grid fast` while exploring |
+| slow runs | `--grid fine`, many points | keep `--grid fast` while exploring (long channels are graded automatically) |
 | `--show cannot be used with --no-plot` | conflicting options | drop one |
 | `error: argument --dope: species must be 'n' or 'p'` (or similar) | wrong `--dope` format | `uniform:TYPE:CONC[:REGION]`, `box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]` or `gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]`, see [Doping](#4-doping) |
+| `the grid cannot resolve a doping profile at y = ...` | a profile narrower than 0.25 nm | widen it (straggle or box size) |
 | `gate overlap ov must be between -L/2 and lsd` | impossible geometry | keep -L/2 < ov < lsd, lsd >= 15 nm, sd-sigma > 0 |

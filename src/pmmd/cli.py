@@ -177,6 +177,9 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="critical vertical field of the surface degradation, V/cm (default 1.5e6)")
     m.add_argument("--grid", choices=GRIDS, default="fast",
                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
+    m.add_argument("--no-refine", action="store_true",
+                   help="do not refine the grid for the extra doping profiles (by default grid lines are added "
+                        "where they vary faster than the grid resolves, and on both sides of every step)")
     o = p.add_argument_group("output")
     o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/<cmd>_<time>)")
     o.add_argument("--no-plot", action="store_true", help="skip the PNG plot")
@@ -204,6 +207,7 @@ def device_kwargs(a) -> dict:
     _no_templates(a)
     return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=a.phi_m,
                 body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
+                refine=not getattr(a, "no_refine", False),
                 depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
                 sig=getattr(a, "sd_sigma", 3e-7))
 
@@ -219,7 +223,12 @@ def make_device(a, **override):
     if d.body_type == "n":
         _warn_once("ntype", "n-type body: the n+ source and drain are not isolated by a junction, and this "
                             "electron-only solver cannot model a p-MOSFET; use the results with care")
-    elif a.Na > 0:
+    if d.grid_unresolved:
+        ax, lo, hi, err = max(d.grid_unresolved, key=lambda u: u[3])
+        _warn_once(("grid", len(d.grid_unresolved)), f"the grid cannot resolve a doping profile at {ax} = "
+                   f"{lo * 1e7:.2f}-{hi * 1e7:.2f} nm (error {err:.2f} decades, {len(d.grid_unresolved)} interval(s)); "
+                   "the profile is narrower than the finest refinement spacing (0.25 nm): widen it")
+    if d.body_type != "n" and a.Na > 0:
         w = depletion_width_max(a.Na, d.vt, d.ni, max(-float(vbs), 0.0))
         if w > 0.8 * d.depth:
             _warn_once(("depth", a.Na, d.depth), f"maximum depletion width {w * 1e7:.0f} nm is close to the simulated "
@@ -1144,6 +1153,8 @@ def cmd_doping(a) -> int:
     m = make_device(a)                               # depletion-depth and body-type warnings
     say(f"  channel: gate length {m.gate_length * 1e7:.4g} nm (L + 2 x overlap), S/D edges {m.L * 1e7:.4g} nm "
         f"apart (L), metallurgical length {m.metallurgical_length() * 1e7:.4g} nm")
+    added = f" ({m.grid_added:+d} lines for the doping profiles)" if m.grid_added else ""
+    say(f"  grid: {m.nx} x {m.ny} nodes{added}")
     rows = list(csv.reader(open(d / "doping.csv", encoding="utf-8")))[1:]
     for cut in ("vertical", "lateral"):
         v = [r for r in rows if r[0] == cut]

@@ -3291,7 +3291,7 @@ cases:
   checks:
   - exit_code: 0
   - stdout_contains: box:n:2e+19:-inf,48nm,0nm,10nm:sigma=2nm
-  - stdout_contains: metallurgical length 80.2 nm
+  - stdout_contains: metallurgical length 80.26 nm
   - files: [doping.csv, doping.png]
 - id: dope_sd_geometry
   tags:
@@ -3360,7 +3360,7 @@ cases:
   - csv_rows: {file: summary.csv, rows: 4}
   - csv_value: {file: summary.csv, column: L_met (nm), row: 0, expected: 89.12, abs: 0.05}
   - csv_value: {file: summary.csv, column: L_met (nm), row: 2, expected: 80.15, abs: 0.05}
-  - csv_value: {file: summary.csv, column: L_met (nm), row: 3, expected: 80.2, abs: 0.05}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 3, expected: 80.265, abs: 0.05}
 - id: batch_bad_deck
   tags:
   - smoke
@@ -3382,7 +3382,7 @@ cases:
   - exit_code: 0
   - stdout_contains: doping type = sd_extensions
   - stdout_contains: x_j = 30 nm
-  - stdout_contains: metallurgical length 40.2 nm
+  - stdout_contains: metallurgical length 40.26 nm
 - id: compare_types_doping
   tags:
   - smoke
@@ -3395,7 +3395,7 @@ cases:
   - stdout_contains: compare doping types (doping)
   - files: [summary.csv, doping_compare.png, batch.log, halo_box/doping.png]
   - csv_rows: {file: summary.csv, rows: 4}
-  - csv_value: {file: summary.csv, column: L_met (nm), row: 2, expected: 80.2, abs: 0.05}
+  - csv_value: {file: summary.csv, column: L_met (nm), row: 2, expected: 80.265, abs: 0.05}
   - csv_value: {file: summary.csv, column: L_met (nm), row: 3, expected: 85.63, abs: 0.05}
 - id: compare_bad_type
   tags:

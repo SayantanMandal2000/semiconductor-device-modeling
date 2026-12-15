@@ -169,6 +169,31 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - Tests and testbench cases `dope_implant_process`, `dope_pearson_cli`,
   `dope_template_needs_sweep` (smoke), `sweep_implant_dose` (regression).
 
+### Added: doping-aware grid and graded long-channel grid
+- Doping-aware grid (`MOS2D(refine=True)`, default; `--no-refine` for the old behaviour),
+  for the extra doping profiles only: step profiles (uniform regions, boxes with sigma = 0,
+  sharp mask windows) are averaged over each node's finite-volume cell, so their dose is
+  exact on any grid, with a grid line at a step where no node is close; smooth profiles
+  are refined by bisection (down to 0.25 nm) wherever log10 of their doping is not linear
+  within 0.05 decades between nodes; neighbouring spacings stay within 4.5:1. The body and
+  source/drain never drive it, so the default device is unchanged and a device with and
+  without extra profiles is meshed alike elsewhere. Dose as the solver sees it: a 2 nm
+  layer at 60 nm -100 % -> 0.0 % (it fell between nodes), a 0.3 nm-wide implant +73 % ->
+  +0.1 %, a 4 nm box +12 % -> -0.4 %, uniform layers +3-4 % -> -0.1 %. A profile narrower
+  than 0.25 nm gives a warning. (A first version put pairs of lines 0.25 nm apart at each
+  step; the tiny cells next to 4 nm ones stopped the Gummel iteration converging for
+  punch_stop, so steps are now cell-averaged instead.)
+- Long channels (L > 400 nm): the grid keeps the fine spacing within 60 nm of each junction
+  and grows smoothly (x1.3) to at most 10 nm in between: 1.5x faster at 500 nm, 3x at
+  1-2 um, I_D within 0.04 % and Q_G within 0.01 % of the uniform grid. 400 nm and shorter
+  are unchanged.
+- `pmmd-sim doping` prints the grid size and the lines added; the run log has a
+  `grid_refined` event.
+- Effect on earlier results: the Gaussian and implant types are already resolved (no
+  change); the uniform types (vt_implant, punch_stop, retrograde_step) are now cell-averaged
+  and the graded boxes (sd_extensions, halo_box) get a few lines, so their numbers move
+  slightly.
+
 ### Fixed (unreleased features)
 - An error raised before a run log was open printed a stray log line; it is now only
   recorded when a log is open.
