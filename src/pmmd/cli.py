@@ -87,12 +87,49 @@ def positive(text: str) -> float:
     return v
 
 
+class DopeTemplate(str):
+    """A --dope spec with a {v} placeholder, filled in by `sweep --param dope --values ...`."""
+
+    def fill(self, value: str):
+        from .doping import parse
+        return parse(self.replace("{v}", str(value)))
+
+
 def doping_spec(text: str):
     from .doping import parse
+    if "{v}" in text:
+        try:
+            parse(text.replace("{v}", "1"))            # the rest of the spec must be valid
+        except ValueError:
+            pass                                      # {v} may stand for a length; checked when filled
+        return DopeTemplate(text)
     try:
         return parse(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _dope_text(p) -> str:
+    if isinstance(p, DopeTemplate):
+        return str(p)
+    src = getattr(p, "source", None)
+    return f"{src} (= {p.describe()})" if src else p.describe()
+
+
+def _no_templates(a) -> None:
+    if any(isinstance(p, DopeTemplate) for p in (getattr(a, "dope", None) or [])):
+        raise ValueError("a --dope with {v} needs `sweep --param dope --values ...` (or compare --sweep dope)")
+
+
+def sweep_value_number(text: str) -> tuple[float, str]:
+    """A swept --dope value as a number for tables and plots: (value, unit)."""
+    s = text.strip().lower()
+    if s.endswith("kev"):
+        return float(s[:-3]), "keV"
+    try:
+        return float(s), ""
+    except ValueError:
+        return length(text) * 1e7, "nm"
 
 
 def vsat_arg(text: str):
@@ -164,6 +201,7 @@ def _warn_once(key, text: str) -> None:
 
 def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
+    _no_templates(a)
     return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=a.phi_m,
                 body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
                 depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
@@ -199,7 +237,7 @@ def describe(a) -> str:
                        (("lsd", "l_sd", 40e-7), ("ov", "overlap", 3e-7), ("sd_sigma", "sigma_sd", 3e-7))
                        if abs(getattr(a, k, dflt) - dflt) > 1e-12)
              + (f", doping type = {a.doping_type}" if getattr(a, "doping_type", None) else "")
-             + "".join(f", + {p.describe()}" for p in (getattr(a, "dope", None) or [])))
+             + "".join(f", + {_dope_text(p)}" for p in (getattr(a, "dope", None) or [])))
     body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
     return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, {body} = {a.Na:.2g} cm^-3, "
             f"x_j = {a.xj * 1e7:g} nm{extra}, "
@@ -982,8 +1020,8 @@ def cmd_ac(a) -> int:
 
 
 SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "lsd": length, "ov": length,
-             "sd_sigma": length, "mu0": float, "vsat": vsat_arg, "ecrit": float, "T": positive, "phi_m": float,
-             "vbs": float}
+             "sd_sigma": length, "dope": str, "mu0": float, "vsat": vsat_arg, "ecrit": float, "T": positive,
+             "phi_m": float, "vbs": float}
 NM_PARAMS = ("L", "tox", "xj", "depth", "lsd", "ov", "sd_sigma")
 
 
@@ -1005,20 +1043,43 @@ def body_effect(a, vbs, vt) -> dict:
 
 def cmd_sweep(a) -> int:
     conv = SWEEPABLE[a.param]
-    values = [conv(v) for v in a.values.split(",")]
+    raw = [v.strip() for v in a.values.split(",") if v.strip()]
+    templates = [p for p in (a.dope or []) if isinstance(p, DopeTemplate)]
+    if a.param == "dope":
+        if not templates:
+            raise ValueError("--param dope needs a --dope spec with {v}, e.g. --dope gauss:p:{v}:10nm:4nm")
+        fixed = [p for p in a.dope if not isinstance(p, DopeTemplate)]
+        try:
+            filled = [[*fixed, *(t.fill(v) for t in templates)] for v in raw]
+        except ValueError as exc:
+            raise ValueError(f"--dope with {{v}}: {exc}") from None
+        values = raw
+        a.dope = filled[0]                               # the doping picture of the first value
+    else:
+        values = [conv(v) for v in raw]
     d = out_dir(a, f"sweep_{a.param}"); start_log(d, f"sweep {a.param}", a)
     say(f"sweep of {a.param} over {len(values)} values  |  base device: {describe(a)}")
+    if a.param == "dope":
+        say("  swept profile(s): " + ", ".join(templates))
+        nums = [sweep_value_number(v) for v in raw]
+        dope_unit = nums[0][1]
+        _sweep_doping_plot(a, d, raw, filled)
     rows, results = [], []
-    for v in values:
-        setattr(a, a.param, v)
+    for k, v in enumerate(values):
+        if a.param == "dope":
+            a.dope = filled[k]
+        else:
+            setattr(a, a.param, v)
         t0 = time.perf_counter()
         res, _ = figures_of_merit(a)
         results.append(res)
-        shown = v * 1e7 if a.param in NM_PARAMS else v
+        shown = (nums[k][0] if a.param == "dope" else
+                 v * 1e7 if a.param in NM_PARAMS else v)
         rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
                      res["i_on"], res["i_off"], res["on_off"]])
         say(f"  {a.param} = {shown:g}: done in {time.perf_counter() - t0:.0f} s")
-    unit = " (nm)" if a.param in NM_PARAMS else (" (V)" if a.param == "vbs" else "")
+    unit = (" (nm)" if a.param in NM_PARAMS else " (V)" if a.param == "vbs" else
+            (f" ({dope_unit})" if dope_unit else "") if a.param == "dope" else "")
     hdr = [f"{a.param}{unit}", "V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)",
            "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"]
     write_csv(d / "sweep.csv", hdr, rows)
@@ -1044,11 +1105,36 @@ def cmd_sweep(a) -> int:
         ax[2].set_title("(c) DIBL", fontsize=7)
         for k in ax:
             k.set_xlabel(f"{a.param}{unit}")
-            if a.param in ("L", "Na") and min(x) > 0:
+            if (a.param in ("L", "Na") or (a.param == "dope" and dope_unit == "")) and min(x) > 0:
                 k.set_xscale("log")
         fig.tight_layout(); fig.savefig(d / "sweep.png")
     say(); say(f"results: {d}")
     return 0
+
+
+def _sweep_doping_plot(a, d, raw, filled) -> None:
+    """sweep_doping.png / .csv: the vertical and lateral doping cuts for every swept value."""
+    from .solvers.poisson2d_bulk import MOS2D
+    kw = {k: v for k, v in device_kwargs(a).items() if k != "doping"}
+    rows = []
+    plt, ieee = figure()
+    fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.34))
+    for k, (v, prof) in enumerate(zip(raw, filled, strict=True)):
+        m = MOS2D(hc=GRIDS[a.grid], doping=prof, **kw)
+        i, j0 = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd)))), m.j0
+        y, x = m.y[j0:] * 1e7, m.x * 1e7
+        ax[0].semilogy(y, np.maximum(m.na[i, j0:], 1e14), color=f"C{k % 10}", label=f"{{v}} = {v}")
+        ax[1].semilogy(x, np.maximum(np.abs(m.net[:, j0 + 1]), 1e14), color=f"C{k % 10}")
+        rows += [[v, "vertical", yy, nd, na] for yy, nd, na in zip(y, m.nd[i, j0:], m.na[i, j0:], strict=True)]
+    write_csv(d / "sweep_doping.csv", ["value", "cut", "position_nm", "ND_cm3", "NA_cm3"], rows)
+    ax[0].set(xlabel="depth y (nm)", ylabel=r"$N_A$ (cm$^{-3}$)", ylim=(1e15, None))
+    ax[0].set_title("(a) acceptors, channel centre", fontsize=7); ax[0].legend(fontsize=5)
+    ax[1].set(xlabel="x (nm)", ylabel=r"|net| (cm$^{-3}$)")
+    ax[1].set_title("(b) |net doping| along the surface", fontsize=7)
+    fig.tight_layout()
+    if not a.no_plot:
+        fig.savefig(d / "sweep_doping.png")
+    plt.close(fig)
 
 
 def cmd_doping(a) -> int:

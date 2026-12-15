@@ -15,6 +15,11 @@
 #                  gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]  ion implant: DOSE (cm^-2), peak depth RP,
 #                                                    straggle DRP, optional mask window X1,X2
 #                                                    with lateral straggle SIGX
+#                  pearson:TYPE:DOSE:RP:DRP:GAMMA[:BETA][:X1,X2[:SIGX]]  skewed implant (Pearson IV)
+#                  implant:SPECIES:ENERGY:DOSE[:screen=D][:tilt=DEG][:window=X1,X2][:lateral=D][:gamma=G]
+#                                                    process-style implant: B, BF2, P, As at 5-200 keV
+#                                                    (range from the LSS table), screen oxide, tilt,
+#                                                    mask window; gamma = skewness (Pearson IV)
 #                  box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA] graded box, -inf/inf for open edges;
 #                                                    X1, X2 may be xs+D / xd-D (from the S/D edges)
 #   options      device options without the dashes (Na, xj, depth, lsd, ov, sd_sigma, Nsd, ...)
@@ -111,3 +116,22 @@ doping_types:
     description: retrograde well, body 3e17 + deep Gaussian 1.7e13 cm^-2 at 70 nm (straggle 25 nm)
     options: {Na: 3e17}
     dope: gauss:p:1.7e13:70nm:25nm
+
+  # ---------------------------------------------------------------- process-style implants (species + energy)
+  implant_vt_bf2:
+    description: V_t adjust, BF2 25 keV 8e11 cm^-2 through a 2 nm screen oxide (R_p ~17 nm)
+    dope: implant:BF2:25keV:8e11:screen=2nm
+
+  implant_punch_stop_b:
+    description: punch-through stopper, boron 15 keV 9e12 cm^-2 (R_p ~46 nm), skewed (Pearson IV, gamma -0.5)
+    dope: implant:B:15keV:9e12:gamma=-0.5
+
+  implant_halo_tilt:
+    description: tilted boron halo, 10 keV 4e12 cm^-2 at 30 deg through windows at each S/D edge
+    dope:
+      - implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs
+      - implant:B:10keV:4e12:tilt=-30:window=xd,xd+20nm
+
+  implant_counter_doping:
+    description: shallow arsenic counter-doping 5 keV 4e11 cm^-2 at the surface (lowers V_t)
+    dope: implant:As:5keV:4e11

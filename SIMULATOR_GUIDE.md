@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -144,7 +144,7 @@ flowchart LR
     SUM["N_A = Σ p profiles<br/>N_D = Σ n profiles<br/>net = N_D − N_A"] --> SOLVER["Poisson + mobility"]
 ```
 
-Three formats:
+Formats:
 - `--dope uniform:TYPE:CONC[:REGION]`: constant doping with sharp edges.
 - `--dope box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA]`: a rectangle with error-function edges of
   width SIGMA (default 0, sharp). Use `-inf` or `inf` for an open edge. X1 and X2 can be
@@ -153,6 +153,11 @@ Three formats:
 - `--dope gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]`: an ion implant, Gaussian in depth. DOSE in
   cm⁻², peak depth RP, straggle DRP; optionally through a mask window X1,X2 (`xs`/`xd`
   allowed) with lateral straggle SIGX. Peak concentration = DOSE / (2.507 · DRP).
+- `--dope pearson:TYPE:DOSE:RP:DRP:GAMMA[:BETA][:X1,X2[:SIGX]]`: a skewed implant (Pearson IV)
+  with skewness GAMMA (boron: negative) and kurtosis BETA (default: just inside the
+  Pearson IV region).
+- `--dope implant:SPECIES:ENERGY:DOSE[:screen=D][:tilt=DEG][:window=X1,X2][:lateral=D][:gamma=G]`:
+  a process-style implant: B, BF2, P or As at 5–200 keV, range from the LSS table.
 
 x is measured from the left (source) side wall and y down from the silicon surface. The
 source edge is at x = `--lsd` (40 nm) and the drain edge at x = lsd + L.
@@ -281,6 +286,75 @@ Gaussian retrograde well puts its doping at 70 nm, below the region that control
 punch-through (about 20–60 nm), so it loses most of the DIBL benefit of the box version.
 
 ![box against Gaussian doping](docs/simulator/img/compare_gauss_doping.png)
+
+### Process-style implants and implant sweeps
+
+Give an implant the way a process engineer writes it: species, energy, dose.
+
+```bash
+pmmd-sim doping --dope implant:B:10keV:1e13 --show                       # R_p 33 nm, dR_p 17 nm
+pmmd-sim doping --dope implant:BF2:25keV:8e11:screen=2nm --show          # through a 2 nm screen oxide
+pmmd-sim doping --dope implant:B:15keV:9e12:gamma=-0.5 --show            # skewed (Pearson IV)
+pmmd-sim doping --doping-type implant_halo_tilt --show                   # 30° tilted halo
+```
+
+| Option | Effect |
+|---|---|
+| `screen=D` | the ions pass a screen oxide first: the profile moves up by D, the part stopped in the oxide is lost |
+| `tilt=DEG` | angle from the normal (positive towards the drain): depth R_p·cos θ, the window shifts by R_p·sin θ under the gate edge |
+| `window=X1,X2` | mask opening (`xs`/`xd` positions allowed), edges blurred by the lateral straggle |
+| `lateral=D` | lateral straggle (default ΔR_p) |
+| `gamma=G`, `beta=B` | skewness and kurtosis: a Pearson IV profile instead of a Gaussian |
+
+R_p and ΔR_p come from an LSS range table (5–200 keV; e.g. B 100 keV: 299/71 nm, P 100 keV:
+124/46 nm, As 100 keV: 58/21 nm); BF₂ gives the boron 11/49 of the energy.
+
+**Sweep an implant parameter**: put `{v}` in a `--dope` spec and sweep `dope`:
+
+```bash
+# V_t against dose (the V_t tuning chart)
+pmmd-sim sweep --param dope --dope "gauss:p:{v}:10nm:4nm" --values 1e11,3e11,1e12,2e12
+# DIBL against the depth of a punch-through stopper, at L = 60 nm
+pmmd-sim sweep --param dope --dope "gauss:p:9e12:{v}:10nm" --values 25nm,35nm,45nm,60nm,80nm --L 60nm
+# the same for several doping types
+pmmd-sim compare --types baseline,halo_box --sweep dope --values 1e11,1e12 --set "dope=gauss:p:{v}:10nm:4nm"
+```
+Each sweep also writes `sweep_doping.png`, the profile of every value.
+
+**V_t against dose** (10 nm implant, L = 100 nm):
+
+| Dose (cm⁻²) | V_t,lin | DIBL | I_on | I_off |
+|---|---|---|---|---|
+| 0 (baseline) | 0.117 V | 22.8 | 737 | 4.7e-3 |
+| 1e11 | 0.123 V | 22.6 | 729 | 3.8e-3 |
+| 3e11 | 0.137 V | 22.1 | 711 | 2.4e-3 |
+| 1e12 | 0.182 V | 20.9 | 651 | 5.5e-4 |
+| 2e12 | 0.245 V | 18.9 | 568 | 7.7e-5 |
+
+V_t is linear in dose: **64 mV per 1e12 cm⁻²**, against 66 mV from q·(1 − ȳ/W_dep)/C_ox (ȳ = 10 nm,
+W_dep = 35 nm). Each 1e12 cm⁻² cuts I_off about 7× and I_on 11 %.
+
+![V_t against implant dose](docs/simulator/img/sweep_implant_dose.png)
+
+**Punch-through stopper depth** (9e12 cm⁻², ΔR_p 10 nm, L = 60 nm):
+
+| R_p | V_t,sat | DIBL | I_on | I_off |
+|---|---|---|---|---|
+| 25 nm | 0.159 V | **37.9** | 719 | 9.8e-4 |
+| 35 nm | 0.054 V | 47.0 | 873 | 0.021 |
+| 45 nm | −0.004 V | 57.2 | 959 | 0.114 |
+| 60 nm | −0.043 V | 68.4 | 1014 | 0.343 |
+| 80 nm | −0.055 V | 74.8 | 1032 | 0.487 |
+| none (baseline) | −0.056 V | 75.6 | 1034 | 0.501 |
+
+Each 10 nm deeper costs about 10 mV/V of DIBL; at 80 nm the stopper does nothing. It works
+only just below the junctions (x_j = 20 nm), where the drain field reaches under the
+channel. The shallow stopper also raises V_t (its tail reaches the channel), so part of its
+benefit could equally come from heavier channel doping: compare at equal V_t before choosing.
+
+![punch-through stopper depth: profiles](docs/simulator/img/sweep_punch_stop_depth_doping.png)
+
+![punch-through stopper depth: figures of merit](docs/simulator/img/sweep_punch_stop_depth.png)
 
 ### Doping types: library and comparison
 
@@ -539,7 +613,7 @@ To compare the design curves of several doping types, see
 ```bash
 pmmd-sim sweep --param L --values 200nm,100nm,60nm --out results/sweep
 ```
-Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, mu0, vsat, ecrit, T, phi_m, vbs`.
+Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, dope, mu0, vsat, ecrit, T, phi_m, vbs` (`dope`: a `--dope` spec with `{v}`).
 ```
 L (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)  I_on/I_off
 ---------------------------------------------------------------------------------------------------

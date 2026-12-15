@@ -273,6 +273,10 @@ class Gaussian(Profile):
         """Peak concentration (cm^-3) = dose / (sqrt(2 pi) drp)."""
         return self.dose / (math.sqrt(2 * math.pi) * self.drp)
 
+    def depth_profile(self, Y):
+        """Concentration (cm^-3) against depth, before the mask window."""
+        return self.peak * np.exp(-((np.asarray(Y) - self.rp) ** 2) / (2 * self.drp ** 2))
+
     def dose_in_silicon(self) -> float:
         """Dose below the silicon surface (cm^-2): the part at y < 0 is in the oxide."""
         return self.dose * 0.5 * float(erfc(-self.rp / (math.sqrt(2) * self.drp)))
@@ -289,7 +293,7 @@ class Gaussian(Profile):
         s = self
         if s.x1_ref or s.x2_ref:
             raise ValueError("implant with xs/xd positions must be bound to a device first (Gaussian.bind)")
-        f = s.peak * np.exp(-((np.asarray(Y) - s.rp) ** 2) / (2 * s.drp ** 2))
+        f = s.depth_profile(Y)
         sx = math.sqrt(2) * s.sig_x
         if math.isfinite(s.x1):
             f = f * _edge(np.asarray(X) - s.x1, sx)
@@ -302,6 +306,142 @@ class Gaussian(Profile):
         if math.isfinite(self.x1) or math.isfinite(self.x2) or self.x1_ref or self.x2_ref:
             text += f":{_nm(self.x1, self.x1_ref)},{_nm(self.x2, self.x2_ref)}:{self.sig_x * 1e7:g}nm"
         return text
+
+
+def _pearson4_shape(s, drp: float, gamma: float, beta: float):
+    """Unnormalised Pearson IV density at s = y - R_p for straggle drp, skewness gamma and
+    kurtosis beta (Hobler/Gibbons form: d ln f / ds = (s - a) / (b0 + b1 s + b2 s^2))."""
+    A = 10 * beta - 12 * gamma ** 2 - 18
+    a = -gamma * drp * (beta + 3) / A
+    b0 = -drp ** 2 * (4 * beta - 3 * gamma ** 2) / A
+    b1 = a
+    b2 = -(2 * beta - 3 * gamma ** 2 - 6) / A
+    disc = 4 * b0 * b2 - b1 ** 2
+    if not disc > 0:
+        raise ValueError(f"skewness {gamma} and kurtosis {beta} are not a Pearson IV pair "
+                         f"(need a larger kurtosis, e.g. {pearson4_beta(gamma):.2f})")
+    q = np.sqrt(disc)
+    lnf = (np.log(np.abs(b0 + b1 * s + b2 * s ** 2)) / (2 * b2)
+           - (b1 / b2 + 2 * a) / q * np.arctan((2 * b2 * s + b1) / q))
+    return np.exp(lnf - np.max(lnf))
+
+
+def pearson4_beta(gamma: float) -> float:
+    """Default kurtosis for a skewness: just inside the Pearson IV region,
+    max(3 + 1.5 gamma^2, boundary + 0.2), boundary = (39 g^2 + 48 + 6 (g^2 + 4)^1.5) / (32 - g^2)."""
+    g2 = gamma ** 2
+    boundary = (39 * g2 + 48 + 6 * (g2 + 4) ** 1.5) / (32 - g2)
+    return max(3 + 1.5 * g2, boundary + 0.2)
+
+
+@dataclass
+class Pearson(Gaussian):
+    """Skewed implant profile (Pearson IV): moments R_p (mean), drp (standard deviation),
+    gamma (skewness; boron < 0, deep tail) and beta (kurtosis, default from pearson4_beta).
+    The depth profile is normalised numerically so that its integral over all y is the dose."""
+    gamma: float = 0.0
+    beta: float | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.beta is None:
+            self.beta = pearson4_beta(self.gamma)
+        if not -2.5 < self.gamma < 2.5:
+            raise ValueError(f"skewness must be between -2.5 and 2.5, got {self.gamma}")
+        _pearson4_shape(np.zeros(1), self.drp, self.gamma, self.beta)      # validates the pair
+        y = self.rp + self.drp * np.linspace(-15, 15, 30001)
+        f = _pearson4_shape(y - self.rp, self.drp, self.gamma, self.beta)
+        self._norm = float(np.trapezoid(f, y))
+        self._ygrid, self._fgrid = y, f
+
+    def depth_profile(self, Y):
+        """Concentration (cm^-3) against depth, before the mask window."""
+        f = _pearson4_shape(np.asarray(Y) - self.rp, self.drp, self.gamma, self.beta)
+        return self.dose * f / self._norm
+
+    @property
+    def peak(self) -> float:
+        return float(self.dose * self._fgrid.max() / self._norm)
+
+    def dose_in_silicon(self) -> float:
+        y, f = self._ygrid, self._fgrid
+        return float(self.dose * np.trapezoid(np.where(y >= 0, f, 0.0), y) / self._norm)
+
+    def bind(self, xs: float, xd: float) -> Pearson:
+        if not (self.x1_ref or self.x2_ref):
+            return self
+        g = Gaussian.bind(self, xs, xd)
+        return Pearson(self.species, self.dose, self.rp, self.drp, g.x1, g.x2, self.sig_x,
+                       gamma=self.gamma, beta=self.beta)
+
+    def describe(self) -> str:
+        text = (f"pearson:{self.species}:{self.dose:.3g}:{self.rp * 1e7:g}nm:{self.drp * 1e7:g}nm:"
+                f"{self.gamma:g}:{self.beta:.4g}")
+        if math.isfinite(self.x1) or math.isfinite(self.x2) or self.x1_ref or self.x2_ref:
+            text += f":{_nm(self.x1, self.x1_ref)},{_nm(self.x2, self.x2_ref)}:{self.sig_x * 1e7:g}nm"
+        return text
+
+
+# --------------------------------------------------------------------- implant by species and energy
+# Projected range R_p / straggle dR_p (nm) in silicon from LSS theory, 5-200 keV (the 5 keV row
+# extrapolated); interpolated log-log in energy. Source: the LSS table of the semirai ion-implant
+# calculator, which agrees with the textbook range charts (B 100 keV: 0.30 / 0.07 um; P 100 keV:
+# 0.12 / 0.045 um; As 100 keV: about 0.06 um). BF2+ gives the boron atom 11/49 of its energy.
+RANGE_TABLE = {
+    "B":  [(5, 17, 10), (10, 33, 17), (20, 66, 28), (50, 161, 50), (100, 299, 71), (200, 523, 96)],
+    "P":  [(5, 8, 4), (10, 14, 7), (20, 25, 12), (50, 61, 26), (100, 124, 46), (200, 254, 78)],
+    "As": [(5, 6, 2), (10, 10, 4), (20, 16, 6), (50, 32, 12), (100, 58, 21), (200, 110, 38)],
+}
+SPECIES_TYPE = {"B": "p", "BF2": "p", "P": "n", "As": "n"}
+
+
+def implant_range(species: str, energy_kev: float) -> tuple[float, float]:
+    """(R_p, dR_p) in cm for an implant of ``species`` (B, BF2, P, As) at ``energy_kev`` keV."""
+    sp = {k.lower(): k for k in SPECIES_TYPE}.get(species.strip().lower())
+    if sp is None:
+        raise ValueError(f"unknown implant species {species!r} (known: {', '.join(SPECIES_TYPE)})")
+    e = energy_kev * (11 / 49 if sp == "BF2" else 1.0)
+    table = RANGE_TABLE["B" if sp == "BF2" else sp]
+    lo, hi = table[0][0], table[-1][0]
+    if not lo <= e <= hi:
+        what = f"{energy_kev:g} keV BF2 ({e:.3g} keV for boron)" if sp == "BF2" else f"{energy_kev:g} keV"
+        raise ValueError(f"{what} is outside the range table ({lo}-{hi} keV for {sp if sp != 'BF2' else 'B'})")
+    E = np.log([r[0] for r in table])
+    rp = float(np.exp(np.interp(np.log(e), E, np.log([r[1] for r in table]))))
+    drp = float(np.exp(np.interp(np.log(e), E, np.log([r[2] for r in table]))))
+    return rp * 1e-7, drp * 1e-7
+
+
+def implant(species: str, energy_kev: float, dose: float, screen: float = 0.0, tilt_deg: float = 0.0,
+            window: tuple = (-math.inf, math.inf), window_refs: tuple = (None, None),
+            lateral: float | None = None, gamma: float | None = None, beta: float | None = None) -> Gaussian:
+    """A process-style implant: range from the table, then
+
+    screen    oxide thickness (cm) the ions pass first (a screen oxide, removed afterwards): the
+              profile moves up by ``screen`` (equal stopping in SiO2 and Si assumed) and the part
+              that stops in the oxide is lost;
+    tilt      angle (degrees) from the wafer normal, positive towards +x (the drain side):
+              depth R_p cos(t), straggle sqrt((dR_p cos t)^2 + (dR_lat sin t)^2), and the window
+              shifts by R_p sin(t) - this is how a halo implant reaches under the gate edge;
+    lateral   lateral straggle under the mask edge (default dR_p, a common approximation);
+    gamma     skewness: given, a Pearson IV profile instead of a Gaussian (boron: negative).
+    """
+    rp0, drp0 = implant_range(species, energy_kev)
+    lat = drp0 if lateral is None else lateral
+    t = math.radians(tilt_deg)
+    rp = rp0 * math.cos(t) - screen
+    drp = math.hypot(drp0 * math.cos(t), lat * math.sin(t))
+    shift = rp0 * math.sin(t)
+    sig_x = math.hypot(lat * math.cos(t), drp0 * math.sin(t))
+    x1, x2 = window[0] + shift, window[1] + shift
+    finite = math.isfinite(window[0]) or math.isfinite(window[1]) or any(window_refs)
+    if not finite:
+        sig_x = 0.0
+    kind = SPECIES_TYPE[{k.lower(): k for k in SPECIES_TYPE}[species.strip().lower()]]
+    if gamma is None:
+        return Gaussian(kind, dose, rp, drp, x1, x2, sig_x, x1_ref=window_refs[0], x2_ref=window_refs[1])
+    return Pearson(kind, dose, rp, drp, x1, x2, sig_x, x1_ref=window_refs[0], x2_ref=window_refs[1],
+                   gamma=gamma, beta=beta)
 
 
 @dataclass
@@ -355,8 +495,12 @@ def parse(spec: str) -> Profile:
         return _parse_box(spec, parts)
     if kind in ("gauss", "gaussian"):
         return _parse_gauss(spec, parts)
+    if kind == "pearson":
+        return _parse_pearson(spec, parts)
+    if kind == "implant":
+        return _parse_implant(spec, parts)
     if kind != "uniform":
-        raise ValueError(f"unknown doping type {kind!r} (known: uniform, box, gauss)")
+        raise ValueError(f"unknown doping type {kind!r} (known: uniform, box, gauss, pearson, implant)")
     if len(parts) < 3:
         raise ValueError(f"expected uniform:TYPE:CONC[:REGION], got {spec!r}")
     species, conc = parts[1].strip().lower(), float(parts[2])
@@ -424,6 +568,64 @@ def _parse_gauss(spec: str, parts: list[str]) -> Gaussian:
     if len(parts) == 7:
         sig_x = _len(parts[6])
     return Gaussian(species, dose, rp, drp, x[0], x[1], sig_x, x1_ref=refs[0], x2_ref=refs[1])
+
+
+def _parse_pearson(spec: str, parts: list[str]) -> Pearson:
+    if len(parts) not in (6, 7, 8, 9):
+        raise ValueError(f"expected pearson:TYPE:DOSE:RP:DRP:GAMMA[:BETA][:X1,X2[:SIGX]], got {spec!r}")
+    species, dose = parts[1].strip().lower(), float(parts[2])
+    rp, drp, gamma = _len(parts[3]), _len(parts[4]), float(parts[5])
+    rest = parts[6:]
+    beta = None
+    if rest and "," not in rest[0]:
+        beta = float(rest.pop(0))
+    x, refs, sig_x = [-math.inf, math.inf], [None, None], 0.0
+    if rest:
+        toks = rest[0].split(",")
+        if len(toks) != 2:
+            raise ValueError(f"implant window needs X1,X2, got {rest[0]!r}")
+        x, refs = _x_positions(toks)
+        if len(rest) == 2:
+            sig_x = _len(rest[1])
+    return Pearson(species, dose, rp, drp, x[0], x[1], sig_x, x1_ref=refs[0], x2_ref=refs[1],
+                   gamma=gamma, beta=beta)
+
+
+def _parse_implant(spec: str, parts: list[str]) -> Gaussian:
+    """implant:SPECIES:ENERGY:DOSE[:screen=5nm][:tilt=30][:window=X1,X2][:lateral=8nm][:gamma=-0.5][:beta=3.5]"""
+    if len(parts) < 4:
+        raise ValueError(f"expected implant:SPECIES:ENERGY:DOSE[:key=value...], got {spec!r}")
+    species = parts[1].strip()
+    m = re.fullmatch(r"\s*([0-9.eE+-]+)\s*(kev)?\s*", parts[2].lower())
+    if not m:
+        raise ValueError(f"implant energy must be in keV, e.g. 10keV, got {parts[2]!r}")
+    energy, dose = float(m[1]), float(parts[3])
+    opts = {}
+    for item in parts[4:]:
+        if "=" not in item:
+            raise ValueError(f"implant option must be key=value (screen, tilt, window, lateral, gamma, beta), "
+                             f"got {item!r}")
+        k, v = (s.strip() for s in item.split("=", 1))
+        if k.lower() not in ("screen", "tilt", "window", "lateral", "gamma", "beta"):
+            raise ValueError(f"unknown implant option {k!r} (screen, tilt, window, lateral, gamma, beta)")
+        opts[k.lower()] = v
+    window, refs = (-math.inf, math.inf), (None, None)
+    if "window" in opts:
+        toks = opts["window"].split(",")
+        if len(toks) != 2:
+            raise ValueError(f"implant window needs X1,X2, got {opts['window']!r}")
+        w, r = _x_positions(toks)
+        window, refs = tuple(w), tuple(r)
+    prof = implant(species, energy, dose, screen=_len(opts.get("screen", "0")),
+                   tilt_deg=float(opts.get("tilt", 0)), window=window, window_refs=refs,
+                   lateral=_len(opts["lateral"]) if "lateral" in opts else None,
+                   gamma=float(opts["gamma"]) if "gamma" in opts else None,
+                   beta=float(opts["beta"]) if "beta" in opts else None)
+    if prof.dose_in_silicon() < 0.01 * dose:
+        raise ValueError(f"the screen oxide stops {100 * (1 - prof.dose_in_silicon() / dose):.0f} % of the "
+                         f"implant; use a higher energy or a thinner screen")
+    prof.source = spec.strip()
+    return prof
 
 
 def bind(profiles: list[Profile], xs: float, xd: float) -> list[Profile]:

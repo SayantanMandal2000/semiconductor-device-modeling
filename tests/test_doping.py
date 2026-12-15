@@ -375,3 +375,93 @@ def test_stalled_gummel_point_is_accepted(check):
     check("I_D at the stalled point lies between its neighbours", i90, (i85 + d.drain_current() * 100) / 2,
           rel=1e-3, unit="uA/um")
     assert d.continuity_error() < 1e-9
+
+
+# ------------------------------------------- Pearson IV, process-style implants, implant sweeps
+
+from pmmd.doping import Pearson, implant, implant_range  # noqa: E402
+
+
+@pytest.mark.parametrize("gamma", [-0.8, -0.4, 0.0, 0.5])
+def test_pearson_moments(gamma, check):
+    """The Pearson IV profile has exactly the requested dose, mean, straggle and skewness."""
+    p = Pearson("p", 1e13, 50 * NM, 15 * NM, gamma=gamma)
+    y = np.linspace(-200 * NM, 400 * NM, 60001)
+    c = p.depth_profile(y)
+    dose = np.trapezoid(c, y)
+    mean = np.trapezoid(c * y, y) / dose
+    std = np.sqrt(np.trapezoid(c * (y - mean) ** 2, y) / dose)
+    skew = np.trapezoid(c * (y - mean) ** 3, y) / dose / std ** 3
+    check("dose", dose, 1e13, rel=1e-4, unit="cm^-2")
+    check("mean = R_p", mean / NM, 50, abs=0.05, unit="nm")
+    check("std = dR_p", std / NM, 15, abs=0.05, unit="nm")
+    check("skewness", skew, gamma, abs=0.01)
+
+
+def test_pearson_negative_skew_peaks_deeper():
+    """Boron-like negative skewness: the peak is deeper than R_p and the tail points to the surface."""
+    p = Pearson("p", 1e13, 50 * NM, 15 * NM, gamma=-0.8)
+    y = np.linspace(0, 150 * NM, 3001)
+    assert y[np.argmax(p.depth_profile(y))] > 52 * NM
+    with pytest.raises(ValueError):
+        Pearson("p", 1e13, 50 * NM, 15 * NM, gamma=-0.8, beta=3.0)        # not a Pearson IV pair
+
+
+@pytest.mark.parametrize("species, kev, rp, drp", [
+    ("B", 100, 299, 71), ("P", 100, 124, 46), ("As", 100, 58, 21), ("B", 10, 33, 17),
+    ("BF2", 45, 33.3, 17.1),                                     # BF2: 11/49 of the energy to the boron
+])
+def test_implant_range_table(species, kev, rp, drp):
+    r, s = implant_range(species, kev)
+    assert r / NM == pytest.approx(rp, rel=0.01) and s / NM == pytest.approx(drp, rel=0.01)
+
+
+def test_implant_range_errors():
+    for sp, e in (("Sb", 50), ("As", 3), ("B", 300), ("BF2", 20)):
+        with pytest.raises(ValueError):
+            implant_range(sp, e)
+
+
+def test_screen_oxide_and_tilt():
+    plain = implant("B", 10, 1e13)
+    screen = implant("B", 10, 1e13, screen=5 * NM)
+    assert screen.rp == pytest.approx(plain.rp - 5 * NM) and screen.dose_in_silicon() < plain.dose_in_silicon()
+    tilt = implant("B", 10, 4e12, tilt_deg=30, window=(0.0, 20 * NM))
+    rp0, drp0 = implant_range("B", 10)
+    assert tilt.rp == pytest.approx(rp0 * np.cos(np.radians(30)))
+    assert tilt.x1 == pytest.approx(rp0 * 0.5) and tilt.x2 == pytest.approx(20 * NM + rp0 * 0.5)
+
+
+@pytest.mark.parametrize("spec", [
+    "implant:B:10keV:1e13", "implant:BF2:25keV:8e11:screen=2nm", "implant:B:15keV:9e12:gamma=-0.5",
+    "implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs", "implant:As:5keV:4e11",
+    "pearson:p:1e13:50nm:15nm:-0.5", "pearson:p:1e13:50nm:15nm:-0.5:4:xs,xd:5nm",
+])
+def test_parse_implant_and_pearson(spec):
+    p = doping.parse(spec)
+    assert p.dose_in_silicon() > 0
+    assert doping.parse(p.describe()).describe() == p.describe()
+
+
+@pytest.mark.parametrize("spec", [
+    "implant:B:10:1e13:tilt", "implant:B:10keV:1e13:angle=7", "implant:Sb:10keV:1e13", "implant:B:10MeV:1e13",
+    "implant:B:5keV:1e13:screen=60nm", "pearson:p:1e13:50nm:15nm", "pearson:p:1e13:50nm:15nm:3.5",
+])
+def test_parse_implant_errors(spec):
+    with pytest.raises(ValueError):
+        doping.parse(spec)
+
+
+def test_dope_template_needs_a_sweep():
+    from pmmd.cli import DopeTemplate, build_parser, device_kwargs
+    a = build_parser().parse_args(["idvg", "--dope", "gauss:p:{v}:10nm:4nm"])
+    assert isinstance(a.dope[0], DopeTemplate)
+    assert a.dope[0].fill("1e12").describe() == "gauss:p:1e+12:10nm:4nm"
+    with pytest.raises(ValueError, match="sweep"):
+        device_kwargs(a)
+
+
+def test_sweep_value_number():
+    from pmmd.cli import sweep_value_number
+    assert sweep_value_number("1e12") == (1e12, "") and sweep_value_number("25nm") == (pytest.approx(25), "nm")
+    assert sweep_value_number("15keV") == (15, "keV")

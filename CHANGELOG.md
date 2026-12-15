@@ -145,6 +145,30 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - Tests in `tests/test_doping.py`; testbench cases `dope_gauss_cli`,
   `dope_gauss_halo_type`, `dope_gauss_bad_spec` (smoke).
 
+### Added: implant modelling (process-style implants, Pearson IV, implant sweeps)
+- `implant:SPECIES:ENERGY:DOSE[:screen=D][:tilt=DEG][:window=X1,X2][:lateral=D][:gamma=G][:beta=B]`:
+  B, BF2, P or As at 5-200 keV; R_p and dR_p from an LSS range table (log-log interpolated;
+  BF2 gives boron 11/49 of the energy), so implants are given the way a process engineer
+  writes them. `screen`: a screen oxide the ions pass first (profile moves up, the part
+  that stops in the oxide is lost). `tilt`: angle from the normal, positive towards the
+  drain: depth R_p cos(t), the window shifts by R_p sin(t) - how a halo reaches under the
+  gate edge. `lateral`: straggle under the mask edge (default dR_p).
+- Pearson IV (skewed) profiles: `pearson:TYPE:DOSE:RP:DRP:GAMMA[:BETA][:X1,X2[:SIGX]]` or
+  `gamma=` on an implant; the kurtosis defaults to just inside the Pearson IV region. The
+  profile has exactly the requested dose, mean, straggle and skewness.
+- Sweep an implant parameter: a `--dope` spec with `{v}` and `sweep --param dope --values ...`
+  (also `compare --sweep dope --set dope=...`), e.g. V_t against dose
+  (`gauss:p:{v}:10nm:4nm`) or DIBL against depth (`gauss:p:9e12:{v}:10nm`); writes
+  `sweep_doping.png/csv` with the profile of every value.
+- Library types `implant_vt_bf2`, `implant_punch_stop_b` (Pearson), `implant_halo_tilt`,
+  `implant_counter_doping`.
+- Results: V_t rises linearly with the dose of a 10 nm implant, 64 mV per 1e12 cm^-2
+  against 66 mV from q (1 - y/W_dep) / C_ox (L = 100 nm); a 9e12 cm^-2 punch-through
+  stopper at L = 60 nm gives DIBL 38 / 47 / 57 / 68 / 75 mV/V at R_p = 25 / 35 / 45 / 60 /
+  80 nm (baseline 76): it only helps just below the junctions.
+- Tests and testbench cases `dope_implant_process`, `dope_pearson_cli`,
+  `dope_template_needs_sweep` (smoke), `sweep_implant_dose` (regression).
+
 ### Fixed (unreleased features)
 - An error raised before a run log was open printed a stray log line; it is now only
   recorded when a log is open.

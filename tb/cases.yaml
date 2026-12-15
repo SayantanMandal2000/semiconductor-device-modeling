@@ -3486,3 +3486,46 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: straggle must be > 0
+- id: dope_implant_process
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: process-style implants from the library (tilted boron halo through windows, LSS range table)
+  args: [doping, --doping-type, implant_halo_tilt]
+  checks:
+  - exit_code: 0
+  - stdout_contains: implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs (= gauss:p:4e+12:28.5788nm:17nm:xs-3.5nm,xs+16.5nm:17nm)
+- id: dope_pearson_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: skewed boron punch-through implant (Pearson IV) from species and energy
+  args: [doping, --dope, 'implant:B:15keV:9e12:gamma=-0.5']
+  checks:
+  - exit_code: 0
+  - stdout_contains: pearson:p:9e+12:49.5nm:22.7623nm:-0.5:3.675
+- id: dope_template_needs_sweep
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a --dope spec with {v} outside a sweep is rejected
+  args: [idvg, --dope, 'gauss:p:{v}:10nm:4nm']
+  checks:
+  - exit_code: 2
+  - stderr_contains: needs `sweep --param dope
+- id: sweep_implant_dose
+  tags:
+  - regression
+  - physics
+  - doping
+  description: V_t rises linearly with the implant dose, about q (1 - y/W_dep) / C_ox = 66 mV per 1e12 cm^-2
+  args: [sweep, --param, dope, --dope, 'gauss:p:{v}:10nm:4nm', --values, '1e11,1e12,2e12']
+  checks:
+  - exit_code: 0
+  - files: [sweep.csv, sweep.png, sweep_doping.png, sweep_doping.csv]
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.123, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 2, expected: 0.245, abs: 0.003}
+  - csv_trend: {file: sweep.csv, x: dope, y: 'V_t,lin (V)', direction: increasing}
