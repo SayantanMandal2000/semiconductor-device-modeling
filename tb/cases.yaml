@@ -92,7 +92,7 @@ cases:
   tags:
   - smoke
   - cli
-  description: V_t criterion outside the simulated current range returns exit code 2
+  description: a V_t criterion the device never reaches gives nan V_t/SS/DIBL, a warning and exit code 3 (results written)
   args:
   - extract
   - --L
@@ -102,8 +102,18 @@ cases:
   - --icrit
   - 1e9
   checks:
+  - exit_code: 3
+  - stderr_contains: never reaches I_crit
+  - files: [figures_of_merit.csv]
+- id: err_vgs_sweep_empty
+  tags:
+  - smoke
+  - cli
+  description: --von below --vg-min is a clean error (exit code 2), not a crash
+  args: [extract, --von, '-1', --no-plot]
+  checks:
   - exit_code: 2
-  - stderr_contains: outside the simulated current range
+  - stderr_contains: fewer than 3 points
 - id: idvg_L100_linear
   tags:
   - smoke
@@ -3615,3 +3625,56 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: unknown doping type
+- id: dope_delta_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: delta (sheet) doping, 5e12 cm^-2 at 25 nm, kept exactly on the refined grid
+  args: [doping, --dope, 'delta:p:5e12:25nm']
+  checks:
+  - exit_code: 0
+  - stdout_contains: delta:p:5e+12:25nm:width=1nm
+  - file_contains: {file: run.log, text: dose_p_cm2=5e+12}
+- id: dope_file_library
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a profile read from a file (library type sims_punch_stop, path relative to the library, SIMS floor removed)
+  args: [doping, --doping-type, sims_punch_stop]
+  checks:
+  - exit_code: 0
+  - stdout_contains: sims_boron_punch_stop.csv:background=1e15
+  - file_contains: {file: run.log, text: dose_p_cm2=8.75}
+- id: dope_file_missing
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: a missing profile file gives a clean error
+  args: [doping, --dope, 'file:p:no_such_profile.csv']
+  checks:
+  - exit_code: 2
+  - stderr_contains: cannot read
+- id: dope_combo_library
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: combined type (shallow junction + punch stop + halo) from the library
+  args: [doping, --doping-type, combo_short_channel, --L, 60nm]
+  checks:
+  - exit_code: 0
+  - stdout_contains: x_j = 10 nm
+- id: extract_no_off_state
+  tags:
+  - regression
+  - physics
+  description: a 1e17 body at L = 60 nm does not turn off down to the V_GS floor; results are written, V_t/SS/DIBL nan, exit code 3
+  args: [extract, --doping-type, light_body, --L, 60nm, --vg-floor, '-0.3']
+  checks:
+  - exit_code: 3
+  - stderr_contains: does not turn off
+  - files: [figures_of_merit.csv, idvg.csv, extract.png]
+  - file_contains: {file: run.log, text: no_off_state}

@@ -157,7 +157,7 @@ def add_doping_view_args(p: argparse.ArgumentParser, groups: bool) -> None:
                    help="draw |net| on a log axis instead of signed doping (n up, p down)")
     if groups:
         g.add_argument("--group", action="store_true",
-                       help="also one figure per group of the library (body, vt, punch, sd, halo); "
+                       help="also one figure per group of the library (body, vt, punch, sd, halo, combo); "
                             "reference types (baseline) appear in every group")
 
 
@@ -517,12 +517,32 @@ def cmd_idvd(a) -> int:
     return 0
 
 
+PUNCH_DIBL = 0.3            # V/V: above this (or I_on/I_off below PUNCH_ON_OFF) a punch-through warning
+PUNCH_ON_OFF = 100.0
+
+
 def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     from .extract import figures_of_merit as fom
-    vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}")
+    vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}") if a.von > a.vg_min else np.array([])
+    if len(vgs) < 3:
+        raise ValueError(f"the V_GS sweep --vg-min {a.vg_min:g} .. --von {a.von:g} in steps of {a.vg_step:g} V "
+                         "has fewer than 3 points (--von must be above --vg-min)")
     qg_sat, qg_out, ok_lin, ok_sat = [], [], [], []
     lin = transfer(a, vgs, a.vds_lin, ok=ok_lin)
     sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat)
+    # a device that is still on at the lowest V_GS: extend the sweep down (0.1 V steps) until
+    # both curves are below I_crit, or until --vg-floor
+    floor = getattr(a, "vg_floor", -1.5)
+    while (lin[0] > a.icrit or sat[0] > a.icrit) and vgs[0] > floor + 1e-9:
+        lo = max(vgs[0] - 0.3, floor)
+        ext = np.round(np.arange(lo, vgs[0] - 1e-6, 0.1), 6)
+        if verbose:
+            say(f"  not off at V_GS = {vgs[0]:g} V (I_D = {max(lin[0], sat[0]):.3g} uA/um > I_crit): "
+                f"extending V_GS down to {ext[0]:g} V")
+        ol, os_, q = [], [], []
+        lin = np.concatenate([transfer(a, ext, a.vds_lin, ok=ol), lin])
+        sat = np.concatenate([transfer(a, ext, a.vds_sat, q, ok=os_), sat])
+        vgs, ok_lin, ok_sat, qg_sat = np.concatenate([ext, vgs]), ol + ok_lin, os_ + ok_sat, q + qg_sat
     vds = voltages(f"0.05:{a.vds_sat}:0.05")
     out = output(a, vds, a.von, qg_out) if a.output else None
     # leave points below the numerical current floor (deep off-state) out of the fits
@@ -534,7 +554,30 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
               vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
               qg_out=np.array(qg_out) if out is not None else None)
     from .logs import event
-    event(LOG, logging.INFO, "figures_of_merit", **{k: float(f"{v:.6g}") for k, v in res.items()})
+    if not (np.isfinite(res["vt_lin"]) and np.isfinite(res["vt_sat"])):
+        which = "linear" if not np.isfinite(res["vt_lin"]) else "saturation"
+        if max(lin[0], sat[0]) > a.icrit:
+            res["no_off_state"] = 1.0
+            msg = (f"the device does not turn off: on the {which} curve I_D at V_GS = {vgs[0]:g} V is still "
+                   f"{(lin if which == 'linear' else sat)[0]:.3g} uA/um > I_crit = {a.icrit:g} "
+                   "(punch-through: body too light or channel too short); V_t, SS and DIBL are nan")
+        else:
+            res["no_on_state"] = 1.0
+            msg = (f"the {which} curve never reaches I_crit = {a.icrit:g} uA/um up to V_GS = {vgs[-1]:g} V "
+                   "(V_t above the sweep: raise --von); V_t, SS and DIBL are nan")
+        res["warning"] = msg
+        if verbose:
+            say(f"  warning: {msg}")
+        event(LOG, logging.WARNING, "no_off_state" if "no_off_state" in res else "no_on_state", message=msg,
+              vg_min=float(vgs[0]), id_lin_min=float(lin[0]), id_sat_min=float(sat[0]))
+    elif res["dibl"] > PUNCH_DIBL or res["on_off"] < PUNCH_ON_OFF:
+        msg = (f"punch-through signature: DIBL {res['dibl'] * 1e3:.0f} mV/V, I_on/I_off {res['on_off']:.3g} "
+               "(the drain controls the channel; body too light or channel too short)")
+        if verbose:
+            say(f"  warning: {msg}")
+        event(LOG, logging.WARNING, "punch_through", message=msg)
+    event(LOG, logging.INFO, "figures_of_merit",
+          **{k: float(f"{v:.6g}") for k, v in res.items() if isinstance(v, float)})
     return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out, qg_sat=np.array(qg_sat))
 
 
@@ -580,13 +623,14 @@ def cmd_extract(a) -> int:
         ax.semilogy(data["vgs"], data["sat"], label=f"$V_{{DS}}$ = {a.vds_sat:g} V")
         ax.axhline(a.icrit, color="0.5", lw=0.6)
         for v in (res["vt_lin"], res["vt_sat"]):
-            ax.axvline(v, color="0.5", lw=0.6, ls=":")
+            if np.isfinite(v):
+                ax.axvline(v, color="0.5", lw=0.6, ls=":")
         ax.set_xlabel("$V_{GS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend()
         ax.set_title(f"L = {a.L * 1e7:g} nm: SS = {res['ss_lin'] * 1e3:.0f} mV/dec, "
                      f"DIBL = {res['dibl'] * 1e3:.0f} mV/V", fontsize=7)
         fig.tight_layout(); fig.savefig(d / "extract.png")
     say(f"results: {d}")
-    return 0
+    return _fom_status(res)
 
 
 def cmd_design(a) -> int:
@@ -625,6 +669,16 @@ def cmd_design(a) -> int:
         if not SHOW.get("backend"):
             figure()[0].close(fig)
     say(f"results: {d}")
+    return _fom_status(res)
+
+
+NO_OFF_STATE = 3            # exit code: results written, but the device has no off-state (or no on-state)
+
+
+def _fom_status(res: dict) -> int:
+    if "warning" in res:
+        print(f"pmmd-sim: warning: {res['warning']}", file=sys.stderr)
+        return NO_OFF_STATE
     return 0
 
 
@@ -1110,7 +1164,7 @@ def cmd_sweep(a) -> int:
         nums = [sweep_value_number(v) for v in raw]
         dope_unit = nums[0][1]
         _sweep_doping_plot(a, d, raw, filled)
-    rows, results = [], []
+    rows, results, no_off = [], [], []
     for k, v in enumerate(values):
         if a.param == "dope":
             a.dope = filled[k]
@@ -1119,6 +1173,8 @@ def cmd_sweep(a) -> int:
         t0 = time.perf_counter()
         res, _ = figures_of_merit(a)
         results.append(res)
+        if "warning" in res:
+            no_off.append(k)
         shown = (nums[k][0] if a.param == "dope" else
                  v * 1e7 if a.param in NM_PARAMS else v)
         rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
@@ -1155,6 +1211,10 @@ def cmd_sweep(a) -> int:
                 k.set_xscale("log")
         fig.tight_layout(); fig.savefig(d / "sweep.png")
     say(); say(f"results: {d}")
+    if no_off:
+        bad = ", ".join(f"{rows[k][0]:g}" for k in no_off)
+        print(f"pmmd-sim: warning: no off-state (or no on-state) at {a.param} = {bad}: V_t, SS and DIBL are "
+              "nan there (see run.log)", file=sys.stderr)
     return 0
 
 
@@ -1275,8 +1335,9 @@ def _run_deck(deck: dict, a, title: str) -> int:
         for f in cf.as_completed(futs):
             r = f.result()
             results.append(r)
-            say(f"  {r['variant']:{w}s} " + ("done" if r["rc"] == 0 else f"FAILED: {r['error']}")
-                + f" in {r['time_s']:.0f} s")
+            say(f"  {r['variant']:{w}s} " + ("done" if r["rc"] == 0 else "done, but the device does not turn "
+                                              "off (V_t, SS, DIBL nan)" if r["rc"] == NO_OFF_STATE
+                                              else f"FAILED: {r['error']}") + f" in {r['time_s']:.0f} s")
     order = list(argvs)
     results.sort(key=lambda r: order.index(r["variant"]))
     with open(out / "batch.log", "w", encoding="utf-8") as f:
@@ -1296,7 +1357,10 @@ def _run_deck(deck: dict, a, title: str) -> int:
         say(); say(table(h, [[r[0]] + [float(v) for v in r[1:]] for r in data],
                          ["{}", "{:g}"] + ["{:.4g}"] * (len(h) - 2)))
     say(); say(f"results: {out}")
-    failed = sum(r["rc"] != 0 for r in results)
+    failed = sum(r["rc"] not in (0, NO_OFF_STATE) for r in results)
+    no_off = [r["variant"] for r in results if r["rc"] == NO_OFF_STATE]
+    if no_off:
+        say(f"no off-state (punch-through) in: {', '.join(no_off)}; their V_t, SS and DIBL are nan")
     if failed:
         say(f"{failed} variant(s) failed: see <variant>/stderr.txt")
     pngs = [f for f in files if f.suffix == ".png"]
@@ -1380,6 +1444,9 @@ def build_parser() -> argparse.ArgumentParser:
         g.add_argument("--vds-sat", type=float, default=1.0, help="saturation V_DS (default 1.0)")
         g.add_argument("--von", type=float, default=1.0, help="on-state V_GS for I_on (default 1.0)")
         g.add_argument("--vg-min", type=float, default=-0.3, help="lowest V_GS (default -0.3)")
+        g.add_argument("--vg-floor", type=float, default=-1.5,
+                       help="a device still on at --vg-min is swept further down, to this V_GS at most "
+                            "(default -1.5)")
         g.add_argument("--vg-step", type=float, default=0.05, help="V_GS step (default 0.05)")
         g.add_argument("--icrit", type=float, default=0.1, help="constant-current V_t criterion, uA/um (default 0.1)")
         g.add_argument("--output", action="store_true", help="also simulate the output curve for g_ds, r_o and gain")
@@ -1552,6 +1619,8 @@ def main(argv: list[str] | None = None) -> int:
             from . import doping_lib
             doping_lib.apply(args, joined, parser)
         rc = args.func(args)
+        if rc == NO_OFF_STATE:
+            status = "warning: no off-state or no on-state (V_t, SS, DIBL nan)"
     except ValueError as exc:
         print(f"pmmd-sim: error: {exc}", file=sys.stderr)
         if RUN:                                   # a run log is open: record the error there too

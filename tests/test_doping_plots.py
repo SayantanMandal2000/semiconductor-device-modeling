@@ -61,7 +61,7 @@ def test_group_figures(tmp_path):
 
 def test_every_library_type_has_a_group():
     groups = {t["group"] for t in doping_lib.load(LIB).values()}
-    assert groups <= {"reference", "body", "vt", "punch", "sd", "halo"} and "reference" in groups
+    assert groups <= {"reference", "body", "vt", "punch", "sd", "halo", "combo"} and "reference" in groups
 
 
 def test_compare_options_and_doses(tmp_path, capsys):

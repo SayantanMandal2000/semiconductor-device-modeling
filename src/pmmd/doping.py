@@ -70,7 +70,22 @@ LD is a length (8nm) or a thermal step TEMP/TIME (1000C/30s, 1273K/2min): L_D = 
 with the intrinsic diffusivity D = D0 exp(-Ea / kT) of the species (B, P, As; default B for
 p, P for n, or species=As). Transient enhanced diffusion is not modelled.
 
-Later stages add delta profiles and profiles read from a file.
+Delta layers and measured profiles (stage 5 and 6):
+
+    delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2][:anneal=LD]
+                                        a sheet of DOSE (cm^-2) at DEPTH (delta doping, ground
+                                        plane); drawn as a Gaussian of straggle WIDTH (default
+                                        1 nm) so the grid can resolve it
+    file:TYPE:PATH[:col=2][:depth=nm][:scale=1][:background=0][:shift=0][:window=X1,X2]
+         [:lateral=0][:anneal=LD]       a depth profile read from a CSV / text file (SIMS, a TCAD
+                                        export): column 1 depth (unit DEPTH, default nm), column
+                                        COL the concentration (cm^-3, times SCALE, minus
+                                        BACKGROUND, e.g. the SIMS floor); lines with #
+                                        and a text header are skipped. Log-linear interpolation;
+                                        above the first point the first value, below the last 0.
+                                        SHIFT moves it down (e.g. a screen oxide that was
+                                        stripped: shift=-5nm). anneal=LD diffuses it numerically
+                                        (Gaussian kernel of variance 2 LD^2, reflecting surface).
 """
 from __future__ import annotations
 
@@ -586,6 +601,141 @@ class Diffused(Profile):
         return text
 
 
+@dataclass
+class Delta(Gaussian):
+    """Delta (sheet) doping: ``dose`` cm^-2 at depth ``rp``, drawn with straggle ``drp`` (the
+    layer width; default 1 nm). Same model as an implant; only the text form differs."""
+
+    def bind(self, xs: float, xd: float) -> Delta:
+        g = Gaussian.bind(self, xs, xd)
+        return self if g is self else Delta(g.species, g.dose, g.rp, g.drp, g.x1, g.x2, g.sig_x)
+
+    def describe(self) -> str:
+        text = f"delta:{self.species}:{self.dose:.3g}:{self.rp * 1e7:g}nm:width={self.drp * 1e7:g}nm"
+        if math.isfinite(self.x1) or math.isfinite(self.x2) or self.x1_ref or self.x2_ref:
+            text += f":window={_nm(self.x1, self.x1_ref)},{_nm(self.x2, self.x2_ref)}"
+        return text
+
+
+def read_profile(path: str, col: int = 2, depth_unit: float = 1e-7) -> tuple[np.ndarray, np.ndarray]:
+    """(depth cm, concentration cm^-3) from a CSV or whitespace text file: column 1 depth,
+    column ``col`` (1-based) concentration. Comment lines (#) and text header lines are skipped."""
+    import pathlib
+    f = pathlib.Path(path)
+    if not f.is_file():
+        raise ValueError(f"cannot read profile file {f}: no such file (a relative path is taken from the "
+                         "working directory, or from the library's folder for a library type)")
+    rows = []
+    for k, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+        s = line.split("#", 1)[0].strip()
+        if not s:
+            continue
+        toks = [x for x in re.split(r"[,;\s]+", s) if x]
+        try:
+            vals = [float(x) for x in toks]
+        except ValueError:
+            if rows:
+                raise ValueError(f"{f}: line {k}: not a number: {line.strip()!r}") from None
+            continue                                  # a text header before the data
+        if len(vals) < col:
+            raise ValueError(f"{f}: line {k}: expected at least {col} columns, got {len(vals)}")
+        rows.append((vals[0], vals[col - 1]))
+    if len(rows) < 2:
+        raise ValueError(f"{f}: needs at least two data rows (depth, concentration)")
+    d = np.array(rows)
+    order = np.argsort(d[:, 0], kind="stable")
+    y, c = d[order, 0] * depth_unit, d[order, 1]
+    if np.any(np.diff(y) <= 0):
+        raise ValueError(f"{f}: depths must be different (found a repeated depth)")
+    if np.any(c < 0):
+        raise ValueError(f"{f}: concentrations must be >= 0 (give the species with TYPE, not a sign)")
+    return y, c
+
+
+def _diffuse_numeric(y: np.ndarray, c: np.ndarray, ld: float) -> tuple[np.ndarray, np.ndarray]:
+    """A tabulated depth profile after an anneal of diffusion length ``ld``: convolution with a
+    Gaussian of variance 2 ld^2 and a reflecting surface (dose kept), on a uniform grid."""
+    if ld <= 0:
+        return y, c
+    s = math.sqrt(2) * ld
+    h = min(np.min(np.diff(y)), s / 4)
+    ymax = y[-1] + 6 * s
+    yy = np.arange(0.0, ymax + h, h)
+    cc = _log_interp(yy, y, c)
+    k = np.arange(-int(6 * s / h) - 1, int(6 * s / h) + 2) * h
+    g = np.exp(-(k ** 2) / (2 * s ** 2))
+    g /= g.sum()
+    pad = len(k) // 2
+    ext = np.concatenate([cc[pad:0:-1], cc, np.zeros(pad)])          # mirror at y = 0: reflecting
+    out = np.convolve(ext, g, mode="same")[pad:pad + len(yy)]
+    return yy, np.maximum(out, 0.0)
+
+
+def _log_interp(yq, y, c):
+    """Log-linear interpolation of c(y); the first value above y[0], 0 below y[-1]."""
+    yq = np.asarray(yq, float)
+    lc = np.log(np.maximum(c, 1e-30))
+    v = np.exp(np.interp(yq, y, lc))
+    v = np.where(c[np.clip(np.searchsorted(y, yq), 0, len(c) - 1)] <= 0, 0.0, v) if np.any(c <= 0) else v
+    return np.where(yq > y[-1], 0.0, v)
+
+
+@dataclass
+class FileProfile(Profile):
+    """A depth profile from a table (``y`` cm, ``c`` cm^-3), optionally through a mask window
+    x1..x2 with lateral spread ``sig_x`` (0: sharp edges)."""
+    y: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    c: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    x1: float = -math.inf
+    x2: float = math.inf
+    sig_x: float = 0.0
+    x1_ref: str | None = None
+    x2_ref: str | None = None
+    source: str = ""
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not np.any(self.c > 0):
+            raise ValueError(f"{self.source or 'file profile'}: all concentrations are 0")
+        if not self.sig_x >= 0:
+            raise ValueError(f"lateral spread must be >= 0, got {self.sig_x}")
+        if not (self.x1_ref or self.x2_ref) and not self.x2 > self.x1:
+            raise ValueError(f"window needs x1 < x2, got {self.x1}, {self.x2}")
+
+    def depth_profile(self, Y):
+        return _log_interp(np.maximum(np.asarray(Y, float), 0.0), self.y, self.c)
+
+    @property
+    def peak(self) -> float:
+        return float(self.c.max())
+
+    def dose_in_silicon(self) -> float:
+        yy = np.linspace(0.0, float(self.y[-1]), 20001)
+        return float(np.trapezoid(self.depth_profile(yy), yy))
+
+    def bind(self, xs: float, xd: float) -> FileProfile:
+        if not (self.x1_ref or self.x2_ref):
+            return self
+        edge = {"xs": xs, "xd": xd}
+        x1 = self.x1 + edge[self.x1_ref] if self.x1_ref else self.x1
+        x2 = self.x2 + edge[self.x2_ref] if self.x2_ref else self.x2
+        return FileProfile(self.species, self.y, self.c, x1, x2, self.sig_x, source=self.source)
+
+    def concentration(self, X, Y):
+        if self.x1_ref or self.x2_ref:
+            raise ValueError("file profile with xs/xd positions must be bound to a device first (bind)")
+        f = self.depth_profile(Y)
+        sx = math.sqrt(2) * self.sig_x
+        if math.isfinite(self.x1):
+            f = f * _edge(np.asarray(X) - self.x1, sx)
+        if math.isfinite(self.x2):
+            f = f * _edge(self.x2 - np.asarray(X), sx)
+        return f
+
+    def describe(self) -> str:
+        return self.source
+
+
 def anneal(profile: Gaussian, ld: float) -> Gaussian:
     """The implant after an anneal with diffusion length ``ld``: the depth and lateral spreads
     grow as sigma^2 -> sigma^2 + 2 ld^2 (a Gaussian convolution: dose and R_p kept). For a
@@ -664,9 +814,13 @@ def parse(spec: str) -> Profile:
         return _parse_implant(spec, parts)
     if kind in ("erfc", "drive"):
         return _parse_diffusion(spec, parts)
+    if kind == "delta":
+        return _parse_delta(spec, parts)
+    if kind == "file":
+        return _parse_file(spec, parts)
     if kind != "uniform":
         raise ValueError(f"unknown doping type {kind!r} (known: uniform, box, gauss, pearson, implant, erfc, "
-                         "drive)")
+                         "drive, delta, file)")
     if len(parts) < 3:
         raise ValueError(f"expected uniform:TYPE:CONC[:REGION], got {spec!r}")
     species, conc = parts[1].strip().lower(), float(parts[2])
@@ -761,6 +915,74 @@ def _parse_diffusion(spec: str, parts: list[str]) -> Diffused:
         x, refs = _x_positions(toks)
     return Diffused(kind, parts[0].strip().lower(), value, ld, x[0], x[1], x1_ref=refs[0], x2_ref=refs[1],
                     source=spec.strip())
+
+
+def _window(opts: dict, what: str):
+    if "window" not in opts:
+        return [-math.inf, math.inf], [None, None]
+    toks = opts["window"].split(",")
+    if len(toks) != 2:
+        raise ValueError(f"{what} window needs X1,X2, got {opts['window']!r}")
+    return _x_positions(toks)
+
+
+def _parse_delta(spec: str, parts: list[str]) -> Gaussian:
+    """delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2][:anneal=LD][:species=S]."""
+    pos, opts = _split_options(parts, ("width", "window", "anneal", "species"), "delta")
+    if len(pos) != 4:
+        raise ValueError(f"expected delta:TYPE:DOSE:DEPTH[:width=W][:window=X1,X2][:anneal=LD], got {spec!r}")
+    kind, dose, depth = pos[1].strip().lower(), float(pos[2]), _len(pos[3])
+    width = _len(opts["width"]) if "width" in opts else 1e-7
+    if depth < 0:
+        raise ValueError(f"delta depth must be >= 0 (below the surface), got {pos[3]!r}")
+    x, refs = _window(opts, "delta")
+    prof = Delta(kind, dose, depth, width, x[0], x[1], 0.0, x1_ref=refs[0], x2_ref=refs[1])
+    if "anneal" in opts:
+        prof = _annealed(prof, opts, "")
+        prof.source = spec.strip()
+    return prof
+
+
+FILE_UNITS = {"nm": 1e-7, "um": 1e-4, "cm": 1.0, "a": 1e-8, "m": 100.0}
+
+
+def _parse_file(spec: str, parts: list[str]) -> FileProfile:
+    """file:TYPE:PATH[:col=2][:depth=nm][:scale=1][:background=0][:shift=0][:window=X1,X2][:lateral=0]
+    [:anneal=LD]."""
+    # a Windows path has a drive colon (C:\...): glue it back
+    pos, opts = _split_options(parts, ("col", "depth", "scale", "background", "shift", "window", "lateral",
+                                       "anneal", "species"), "file")
+    if len(pos) == 4 and len(pos[2]) == 1 and pos[2].isalpha():
+        pos = pos[:2] + [pos[2] + ":" + pos[3]]
+    if len(pos) != 3:
+        raise ValueError(f"expected file:TYPE:PATH[:col=2][:depth=nm][:scale=1][:shift=0][:window=X1,X2]"
+                         f"[:anneal=LD], got {spec!r}")
+    kind, path = pos[1].strip().lower(), pos[2].strip()
+    if kind not in SPECIES:
+        raise ValueError(f"species must be 'n' or 'p', got {pos[1]!r}")
+    unit = opts.get("depth", "nm").lower()
+    if unit not in FILE_UNITS:
+        raise ValueError(f"depth unit must be one of {', '.join(FILE_UNITS)}, got {unit!r}")
+    col = int(opts.get("col", "2"))
+    if col < 2:
+        raise ValueError(f"col is the concentration column (2 or more; column 1 is depth), got {col}")
+    y, c = read_profile(path, col, FILE_UNITS[unit])
+    c = c * float(opts.get("scale", "1"))
+    if "background" in opts:                     # e.g. the SIMS floor or the body doping in the data
+        c = np.maximum(c - float(opts["background"]), 0.0)
+    if "shift" in opts:
+        y = y + _len(opts["shift"])
+        keep = y >= 0
+        if keep.sum() < 2:
+            raise ValueError(f"{path}: shift={opts['shift']} leaves fewer than two points in the silicon")
+        if not keep.all():                       # the part moved above the surface is cut off
+            y0 = float(np.interp(0.0, y, np.log(np.maximum(c, 1e-30))))
+            y, c = np.concatenate([[0.0], y[keep]]), np.concatenate([[math.exp(y0)], c[keep]])
+    if "anneal" in opts:
+        y, c = _diffuse_numeric(y, c, diffusion_length(opts["anneal"], opts.get("species", _default_species(kind))))
+    x, refs = _window(opts, "file")
+    sig = _len(opts["lateral"]) if "lateral" in opts else 0.0
+    return FileProfile(kind, y, c, x[0], x[1], sig, x1_ref=refs[0], x2_ref=refs[1], source=spec.strip())
 
 
 def _parse_gauss(spec: str, parts: list[str]) -> Gaussian:

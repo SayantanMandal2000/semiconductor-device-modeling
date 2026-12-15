@@ -22,11 +22,14 @@
 #                                                    mask window; gamma = skewness (Pearson IV)
 #                  erfc:TYPE:NS:LD[:window=X1,X2]    constant-source diffusion, N = NS erfc(y / 2 L_D)
 #                  drive:TYPE:DOSE:LD[:window=X1,X2] limited-source drive-in (half Gaussian, dose kept)
-#                  ...:anneal=LD                     anneal after gauss/pearson/implant (spreads it)
+#                  ...:anneal=LD                     anneal after gauss/pearson/implant/delta/file
+#                  delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2]  a sheet of DOSE at DEPTH
+#                  file:TYPE:PATH[:col=2][:depth=nm][:scale=1][:background=0][:shift=0][:window=X1,X2]
+#                                                    a depth profile from a CSV/text file (SIMS, TCAD)
 #                    LD = diffusion length sqrt(D t): a length (8nm) or TEMP/TIME (1000C/30s)
 #                  box:TYPE:CONC:X1,X2,Y1,Y2[:SIGMA] graded box, -inf/inf for open edges;
 #                                                    X1, X2 may be xs+D / xd-D (from the S/D edges)
-#   group        optional: reference | body | vt | punch | sd | halo; `compare --group` draws one
+#   group        optional: reference | body | vt | punch | sd | halo | combo; `compare --group` draws one
 #                figure per group (reference types are drawn in every group)
 #   options      device options without the dashes (Na, xj, depth, lsd, ov, sd_sigma, Nsd, ...)
 # Options given on the command line win over the type's options; --dope profiles are added.
@@ -34,8 +37,7 @@
 # positions from the source edge (xs) or drain edge (xd), e.g. xs+8nm, so that a type keeps
 # its meaning when L or lsd change (sweeps over L).
 #
-# Add your own types below. Later doping stages add new profile kinds here
-# (delta:..., file:...).
+# Add your own types below. A relative path in file:TYPE:PATH is taken from this file's folder.
 
 doping_types:
 
@@ -189,3 +191,48 @@ doping_types:
     group: body
     options: {Na: 1e15, depth: 250nm}
     dope: drive:p:3e13:1100C/30min
+
+  # ---------------------------------------------------------------- stage 5: delta layers
+  delta_ground_plane:
+    description: boron delta layer, 5e12 cm^-2 at 25 nm (1 nm wide), a ground plane under the channel
+    group: punch
+    dope: delta:p:5e12:25nm
+
+  delta_vt_adjust:
+    description: boron delta layer, 7.5e11 cm^-2 at 5 nm (same dose as vt_implant, as a sheet)
+    group: vt
+    dope: delta:p:7.5e11:5nm
+
+  # ---------------------------------------------------------------- stage 6: profile from a file
+  sims_punch_stop:
+    description: measured-style boron profile from a file (synthetic SIMS of a 15 keV punch-stop, floor removed)
+    group: punch
+    dope: file:p:profiles/sims_boron_punch_stop.csv:background=1e15
+
+  # ---------------------------------------------------------------- combinations (best of the 60 nm study)
+  combo_short_channel:
+    description: shallow junctions (x_j 10 nm) + punch-through stopper (3e18, 30-60 nm) + halo pockets
+    group: combo
+    options: {xj: 10nm}
+    dope:
+      - uniform:p:3e18:layer:30nm-60nm
+      - box:p:2e18:xs-5nm,xs+15nm,10nm,30nm:3nm
+      - box:p:2e18:xd-15nm,xd+5nm,10nm,30nm:3nm
+
+  combo_process:
+    description: process version of combo_short_channel, shallow junctions + boron punch-stop and tilted halo implants, 1000 C / 10 s
+    group: combo
+    options: {xj: 10nm}
+    dope:
+      - implant:B:15keV:9e12:gamma=-0.5:anneal=1000C/10s
+      - implant:B:10keV:4e12:tilt=30:window=xs-20nm,xs:anneal=1000C/10s
+      - implant:B:10keV:4e12:tilt=-30:window=xd,xd+20nm:anneal=1000C/10s
+
+  combo_rf:
+    description: punch-through stopper + halo pockets + 6 nm gate underlap (low DIBL and low C_gg, for RF)
+    group: combo
+    options: {ov: -6nm}
+    dope:
+      - uniform:p:3e18:layer:30nm-60nm
+      - box:p:2e18:xs-5nm,xs+15nm,10nm,30nm:3nm
+      - box:p:2e18:xd-15nm,xd+5nm,10nm,30nm:3nm

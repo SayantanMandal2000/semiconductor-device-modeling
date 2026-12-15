@@ -199,7 +199,14 @@ class _Stats(logging.Handler):
 
 # ------------------------------------------------------------------ run lifecycle
 def _prune(folder: pathlib.Path, keep: int) -> None:
-    logs = sorted(folder.glob("*_*.log"), key=lambda p: p.stat().st_mtime)
+    # runs in parallel share the folder: a file listed here may be gone before its stat
+    def mtime(p: pathlib.Path) -> float | None:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return None
+    stamped = [(m, p) for p in folder.glob("*_*.log") if (m := mtime(p)) is not None]
+    logs = [p for _, p in sorted(stamped)]
     for old in logs[: max(0, len(logs) - keep)]:
         for p in (old, old.with_suffix(".jsonl")):
             try:

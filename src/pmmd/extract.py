@@ -24,6 +24,16 @@ def vt_constant_current(vgs, id_, i_crit: float) -> float:
     return float(np.interp(np.log10(i_crit), np.maximum.accumulate(lg), vgs))
 
 
+def _vt_or_nan(vgs, id_, i_crit: float) -> float:
+    """Constant-current V_t, or nan when the curve never crosses I_crit (a device that does not
+    turn off in the simulated V_GS range, or one that never turns on). The figures that need V_t
+    (SS, DIBL) are then nan too; the currents, g_m and capacitances are still given."""
+    try:
+        return vt_constant_current(vgs, id_, i_crit)
+    except ValueError:
+        return float("nan")
+
+
 def vt_max_gm(vgs, id_, vds: float = 0.0) -> float:
     """Threshold voltage by linear extrapolation at maximum transconductance.
 
@@ -130,12 +140,14 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
     C_gg at v_on (fF/um) and f_T (GHz); with the gate charge on the output curve ``qg_out`` it
     adds C_gd = -dQ_G/dV_DS in saturation (fF/um).
     """
-    vt_l = vt_constant_current(vgs, id_lin, i_crit)
-    vt_s = vt_constant_current(vgs, id_sat, i_crit)
+    vt_l = _vt_or_nan(vgs, id_lin, i_crit)
+    vt_s = _vt_or_nan(vgs, id_sat, i_crit)
     i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
     gm = transconductance(vgs, id_sat)
+    nan = float("nan")
     out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
-               ss_lin=_ss_near_threshold(vgs, id_lin, i_crit), ss_sat=_ss_near_threshold(vgs, id_sat, i_crit),
+               ss_lin=_ss_near_threshold(vgs, id_lin, i_crit) if np.isfinite(vt_l) else nan,
+               ss_sat=_ss_near_threshold(vgs, id_sat, i_crit) if np.isfinite(vt_s) else nan,
                dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
                gm_max=float(gm.max()), gm_id_max=float(gm_over_id(vgs, id_sat).max()))
     if qg_sat is not None:

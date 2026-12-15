@@ -158,7 +158,7 @@ def cell_averaged_species(profiles, x, y):
     """(N_D, N_A) on the grid x, y with every step profile (uniform region, sharp box, sharp mask
     window) averaged over the finite-volume cell of each node, so its dose is exact whatever
     the grid; smooth profiles are sampled at the nodes. Silicon only (y >= 0)."""
-    from ..doping import Box, Gaussian
+    from ..doping import Box, FileProfile, Gaussian
     X, Y = np.meshgrid(x, y, indexing="ij")
     ysi = np.maximum(y, 0.0)
     xlo, xhi = _cell_bounds(x)
@@ -176,7 +176,8 @@ def cell_averaged_species(profiles, x, y):
             c = p.conc * np.outer(fx(r.x1, r.x2), fy(r.y1, r.y2))
         elif isinstance(p, Box) and p.sig == 0:
             c = p.conc * np.outer(fx(p.x1, p.x2), fy(p.y1, p.y2))
-        elif isinstance(p, Gaussian) and p.sig_x == 0 and (np.isfinite(p.x1) or np.isfinite(p.x2)):
+        elif (isinstance(p, (Gaussian, FileProfile)) and p.sig_x == 0
+              and (np.isfinite(p.x1) or np.isfinite(p.x2))):
             c = np.outer(fx(p.x1, p.x2), np.ones(len(y))) * p.depth_profile(Y)
         else:
             c = p.concentration(X, Y)
@@ -192,7 +193,7 @@ def _sharp_edges(prof) -> tuple[list[float], list[float], bool, bool]:
     """(x edges, y edges, sharp in x, sharp in y) of a profile with step edges. A step has no
     width to resolve, so it is not refined towards: it gets a grid line where no node is close,
     and its doping is averaged over the finite-volume cells (cell_averaged_species)."""
-    from ..doping import Box, Gaussian
+    from ..doping import Box, FileProfile, Gaussian
     fin: list[float] = []
     if isinstance(prof, Uniform):
         r = prof.region
@@ -202,7 +203,7 @@ def _sharp_edges(prof) -> tuple[list[float], list[float], bool, bool]:
     if isinstance(prof, Box) and prof.sig == 0:
         return ([v for v in (prof.x1, prof.x2) if np.isfinite(v)],
                 [v for v in (prof.y1, prof.y2) if np.isfinite(v)], True, True)
-    if isinstance(prof, Gaussian) and prof.sig_x == 0:
+    if isinstance(prof, (Gaussian, FileProfile)) and prof.sig_x == 0:
         return [v for v in (prof.x1, prof.x2) if np.isfinite(v)], fin, True, False
     return [], [], False, False
 

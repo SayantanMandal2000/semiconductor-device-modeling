@@ -66,10 +66,18 @@ def test_extract_end_to_end(tmp_path, check):
     assert (out / "extract.png").is_file()
 
 
-def test_bad_icrit_returns_error_code(tmp_path, capsys):
+def test_unreachable_icrit_gives_nan_and_exit_code_3(tmp_path, capsys):
     rc = cli.main(["extract", "--L", "100nm", "--vg-step", "0.5", "--icrit", "1e9", "--out", str(tmp_path / "x")])
-    assert rc == 2
-    assert "outside the simulated current range" in capsys.readouterr().err
+    assert rc == cli.NO_OFF_STATE
+    assert "never reaches I_crit" in capsys.readouterr().err
+    _, rows = read_csv(tmp_path / "x" / "figures_of_merit.csv")
+    res = {r[0]: float(r[1]) for r in rows}
+    assert np.isnan(res["vt_lin"]) and res["i_on"] > 0
+
+
+def test_empty_vgs_sweep_is_an_error(tmp_path, capsys):
+    assert cli.main(["extract", "--von", "-1", "--no-plot", "--out", str(tmp_path / "x")]) == 2
+    assert "fewer than 3 points" in capsys.readouterr().err
 
 
 def test_run_logs_in_dedicated_folder(tmp_path):
@@ -112,11 +120,11 @@ def test_debug_level_logs_every_iteration(tmp_path):
 def test_failed_run_is_recorded_in_history(tmp_path):
     import json
     logs = tmp_path / "logs"
-    rc = cli.main(["extract", "--L", "100nm", "--vg-step", "0.5", "--icrit", "1e9", "--no-plot",
+    rc = cli.main(["extract", "--L", "100nm", "--von", "-1", "--no-plot",
                    "--out", str(tmp_path / "x"), "--log-dir", str(logs)])
     assert rc == 2
     hist = (logs / "pmmd-sim" / "history.log").read_text(encoding="utf-8")
-    assert "error:" in hist and "outside the simulated current range" in hist
+    assert "error:" in hist and "fewer than 3 points" in hist
     rec = json.loads((logs / "pmmd-sim" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["exit_code"] == 2 and rec["status"].startswith("error:")
     text = next((logs / "pmmd-sim").glob("extract_*.log")).read_text(encoding="utf-8")

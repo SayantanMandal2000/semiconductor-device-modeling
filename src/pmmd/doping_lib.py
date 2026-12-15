@@ -69,8 +69,22 @@ def load(path=None) -> dict[str, dict]:
         out[str(name)] = {"description": str(t.get("description", "")),
                           "group": str(t.get("group", "")),
                           "options": dict(t.get("options") or {}),
-                          "dope": [str(d) for d in (dope if isinstance(dope, list) else [dope])]}
+                          "dope": [_resolve_file(str(d), p.parent)
+                                   for d in (dope if isinstance(dope, list) else [dope])]}
     return out
+
+
+def _resolve_file(spec: str, base) -> str:
+    """A relative path in a ``file:TYPE:PATH`` profile is taken from the library's folder, so the
+    library works from any working directory."""
+    import pathlib
+    parts = spec.split(":")
+    if parts[0].strip().lower() != "file" or len(parts) < 3:
+        return spec
+    path = pathlib.Path(parts[2].strip())
+    if path.is_absolute() or (len(parts[2].strip()) == 1 and parts[2].strip().isalpha()):   # C:\...
+        return spec
+    return ":".join(parts[:2] + [str((pathlib.Path(base) / path).resolve())] + parts[3:])
 
 
 def flag(key: str) -> str:

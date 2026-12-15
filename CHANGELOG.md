@@ -190,6 +190,27 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   doping under the channel, not `--Na`, so a light substrate with a driven-in well is
   judged right.
 
+### Added: delta layers, profiles from a file, combined types, devices without an off-state
+- `--dope delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2][:anneal=LD]`: delta (sheet) doping,
+  a Gaussian of width 1 nm; the grid refines around it and keeps the dose.
+- `--dope file:TYPE:PATH[...]`: a depth profile from a CSV/text file (SIMS, TCAD); options
+  `col`, `depth` (nm/um/cm/a), `scale`, `background` (subtract the SIMS floor), `shift`,
+  `window`/`lateral`, `anneal` (numerical diffusion, Gaussian kernel of variance 2 L_D^2,
+  reflecting surface). Log-linear interpolation; relative paths in the library are taken from
+  the library's folder; a missing file is a clean error.
+- Example profile `decks/profiles/sims_boron_punch_stop.csv` (synthetic, labelled as such).
+- Library types `delta_ground_plane`, `delta_vt_adjust`, `sims_punch_stop`, and the group
+  `combo`: `combo_short_channel`, `combo_process`, `combo_rf` (at 60 nm: DIBL 76 -> 36 mV/V).
+- A device still on at `--vg-min`: the V_GS sweep is extended down (0.1 V steps) to
+  `--vg-floor` (default -1.5 V). If it never turns off (or never turns on), the results are
+  written with V_t, SS and DIBL `nan`, a warning, exit code 3 and the status `no off-state` in
+  `compare`/`batch` (before: an error and no results). `light_body` at 60 nm now extracts.
+- Punch-through warning when DIBL > 300 mV/V or I_on/I_off < 100.
+- Fixed: `--von` at or below `--vg-min` crashed (empty V_GS sweep); now a clean error.
+- Fixed: runs in parallel sharing a log folder could fail with "cannot read ...log" when one
+  run pruned old logs while another listed them (`compare -j 2`, `batch -j 2`).
+- Fixed: the doping comparison legend now sits inside the figure, so plot windows show it.
+
 ### Added: doping comparison plots (`compare`, `batch`)
 - `pmmd.doping_plots`: `doping_compare.png` now has three panels: vertical cut, lateral cut
   at the surface and a lateral cut at `--cut-depth` (default x_j). The net doping is drawn

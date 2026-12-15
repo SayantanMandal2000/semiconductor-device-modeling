@@ -161,6 +161,11 @@ def _read_csv(path: pathlib.Path):
     return rows[0], rows[1:]
 
 
+def _status(rc: int) -> str:
+    """ok, no off-state (exit 3: results written, V_t/SS/DIBL nan) or FAIL (rc)."""
+    return "ok" if rc == 0 else "no off-state" if rc == 3 else f"FAIL ({rc})"
+
+
 def _doping_log(d: pathlib.Path) -> dict[str, float]:
     """Numbers of the `doping` event in a variant's run.log: L_gate, L_met, x_j (nm), doses (cm^-2)."""
     try:
@@ -214,7 +219,7 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
                 extra.append(k)
         rows.append((r, lg, lm, vals))
     header += extra
-    table = [[r["variant"], "ok" if r["rc"] == 0 else f"FAIL ({r['rc']})", r["time_s"], lg, lm]
+    table = [[r["variant"], _status(r["rc"]), r["time_s"], lg, lm]
              + [vals.get(k, float("nan")) for k in extra] for r, lg, lm, vals in rows]
     with open(out / "summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -232,7 +237,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
     plt, ieee = figure()
     cmap = plt.get_cmap("tab10")
     color = lambda k: cmap(k % 10)                       # noqa: E731 - one colour per variant
-    ok = [r["variant"] for r in results if r["rc"] == 0 and (out / r["variant"] / "doping.csv").exists()]
+    ok = [r["variant"] for r in results if r["rc"] in (0, 3) and (out / r["variant"] / "doping.csv").exists()]
     files = []
     variants = []
     for name in ok:

@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [delta layers, profiles from a file and combined types](#delta-layers-profiles-from-a-file-and-combined-types), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -159,6 +159,10 @@ Formats:
   Pearson IV region).
 - `--dope implant:SPECIES:ENERGY:DOSE[:screen=D][:tilt=DEG][:window=X1,X2][:lateral=D][:gamma=G]`:
   a process-style implant: B, BF2, P or As at 5–200 keV, range from the LSS table.
+- `--dope delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2][:anneal=LD]`: a sheet of DOSE
+  (cm⁻²) at DEPTH: delta doping, ground plane (see [delta layers and profiles from a file](#delta-layers-profiles-from-a-file-and-combined-types)).
+- `--dope file:TYPE:PATH[:col=2][:depth=nm][:scale=1][:background=0][:shift=0][:window=X1,X2][:anneal=LD]`:
+  a depth profile read from a CSV/text file (SIMS, a TCAD export).
 - `--dope erfc:TYPE:NS:LD[:window=X1,X2][:species=S]` and `--dope drive:TYPE:DOSE:LD[...]`:
   diffusion from a constant source (erfc) or a fixed dose (drive-in); `anneal=LD` on
   `gauss:`, `pearson:` and `implant:` spreads an implant. LD is a length or `TEMP/TIME`.
@@ -424,6 +428,98 @@ and junctions are kept shallow. The halo anneal (`annealed_halo`, 1000 °C / 10 
 the figures of merit by under 1 %.
 
 ![diffused and annealed profiles](docs/simulator/img/compare_diffusion_doping.png)
+
+### Delta layers, profiles from a file and combined types
+
+**Delta layer** (stage 5): a sheet of dopant at one depth, e.g. a ground plane under the
+channel. It is drawn as a Gaussian of width 1 nm (`width=` to change it); the grid refines
+around it, so the dose is kept exactly.
+
+```bash
+pmmd-sim doping --dope delta:p:5e12:25nm --show                  # ground plane at 25 nm
+pmmd-sim extract --dope delta:p:7.5e11:5nm --L 60nm              # V_t adjust as a sheet
+```
+
+**Profile from a file** (stage 6): any measured or simulated depth profile (SIMS, a TCAD
+cut). Column 1 is the depth, a later column the concentration; `#` comments and a text
+header are skipped.
+
+```
+# SIMS, boron
+depth_nm,boron_cm3
+0,1.2e17
+1,1.3e17
+...
+```
+```bash
+pmmd-sim doping --dope file:p:sims.csv:background=1e15 --show         # remove the SIMS floor
+pmmd-sim doping --dope file:p:tcad.txt:col=3:depth=um --show          # 3rd column, depth in µm
+pmmd-sim doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, then anneal
+```
+
+| Option | Meaning |
+|---|---|
+| `col=N` | concentration column (default 2) |
+| `depth=nm\|um\|cm\|a` | unit of the depth column (default nm) |
+| `scale=F` | multiply the concentration |
+| `background=C` | subtract C (the SIMS floor, or the body doping already in the data) |
+| `shift=D` | move the profile down by D (negative: up; the part above the surface is cut) |
+| `window=X1,X2`, `lateral=S` | only under a mask opening, edges spread by S (default sharp) |
+| `anneal=LD` | diffuse it numerically (Gaussian kernel of variance 2L_D², reflecting surface) |
+
+Between the points the concentration is interpolated on a log scale; below the last point it
+is 0. A relative path in the library is taken from the library's folder.
+`decks/profiles/sims_boron_punch_stop.csv` is a synthetic SIMS-like example (library type
+`sims_punch_stop`); it is not a measurement.
+
+**Combined types**: the best single fixes of the 60 nm study together:
+
+| Type | Contents |
+|---|---|
+| `combo_short_channel` | shallow junctions (x_j 10 nm) + punch stop (3e18, 30–60 nm) + halo boxes |
+| `combo_process` | the same from process steps: punch-stop and tilted halo implants, 1000 °C / 10 s |
+| `combo_rf` | punch stop + halo boxes + 6 nm underlap |
+
+```bash
+pmmd-sim compare --types baseline,shallow_junction,punch_stop,halo_box,combo_short_channel,\
+combo_process,combo_rf,delta_ground_plane,delta_vt_adjust,sims_punch_stop,implant_punch_stop_b \
+  --set L=60nm -j 2 --show
+```
+
+| Type (L = 60 nm) | V_t,lin | SS | DIBL | I_on | I_off | I_on at equal I_off* | f_T |
+|---|---|---|---|---|---|---|---|
+| baseline | 0.016 | 77.2 | 75.6 | 1034 | 0.50 | 0 % | 216 |
+| shallow_junction | 0.062 | 76.4 | 52.4 | 934 | 0.069 | −0.9 % | 213 |
+| punch_stop | 0.044 | 77.8 | 56.9 | 966 | 0.136 | −0.8 % | 215 |
+| halo_box | 0.059 | 76.9 | 67.2 | 966 | 0.115 | 0 % | 215 |
+| **combo_short_channel** | 0.116 | 77.7 | **36.4** | 825 | 0.0090 | −2.4 % | 209 |
+| **combo_process** | 0.160 | 77.9 | **36.1** | 767 | 0.0024 | −1.9 % | 209 |
+| **combo_rf** | 0.077 | 78.0 | 53.6 | 832 | 0.047 | −10 % | **249** |
+| delta_ground_plane | 0.095 | 79.3 | 43.4 | 867 | 0.021 | −2.1 % | 213 |
+| delta_vt_adjust | 0.076 | 76.2 | 71.9 | 949 | 0.080 | +0.1 % | 215 |
+| sims_punch_stop | 0.097 | 77.4 | 55.8 | 893 | 0.027 | −0.5 % | 214 |
+| implant_punch_stop_b | 0.087 | 77.3 | 57.9 | 911 | 0.039 | −0.4 % | 214 |
+
+\* against the pure V_t-shift types (vt implants, counter-doping, body doping) at the same I_off.
+
+- The fixes add up: the combinations halve DIBL (76 → 36 mV/V) and cut I_off 50–200× for
+  about 2 % of I_on at equal leakage.
+- A 5e12 delta ground plane at 25 nm gives DIBL 43, close to the combinations, with one profile.
+- A V_t-adjust dose as a sheet (`delta_vt_adjust`) acts like the box implant of the same dose.
+- `sims_punch_stop` (the file profile) and `implant_punch_stop_b` agree within 2 mV/V in DIBL:
+  the file path gives the same device as the analytic implant it was made from.
+- `combo_rf` keeps the high f_T of the underlap (249 GHz) with DIBL 54.
+
+![combined, delta and file profiles](docs/simulator/img/compare_combo_delta_file.png)
+
+**A device that does not turn off.** When the current at the lowest V_GS (`--vg-min`,
+default −0.3 V) is still above I_crit, `extract`, `design`, `sweep` and `compare` extend the
+sweep down in 0.1 V steps, to `--vg-floor` (default −1.5 V) at most. If it is still on there,
+the results are written, V_t, SS and DIBL are `nan`, a warning says why (punch-through or
+no on-state), and the exit code is 3 (`compare`/`batch` show the status `no off-state`; a
+sweep marks the points). A result with DIBL > 300 mV/V or I_on/I_off < 100 gets a
+punch-through warning. Example: `light_body` at L = 60 nm turns off only at V_GS ≈ −0.9 V:
+V_t,sat −0.88 V, DIBL 640 mV/V, SS 295 mV/dec, I_on/I_off 12.
 
 ### Grid
 
