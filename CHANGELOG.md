@@ -169,6 +169,27 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - Tests and testbench cases `dope_implant_process`, `dope_pearson_cli`,
   `dope_template_needs_sweep` (smoke), `sweep_implant_dose` (regression).
 
+### Added: doping (stage 4: diffusion and anneals)
+- Diffusivities of B, P and As, D = D0 exp(-Ea / kT) (Plummer, intrinsic), 600-1700 K
+  (`pmmd.doping.diffusivity`); a diffusion length L_D = sqrt(D t) is given as a length
+  (`8nm`) or as a process step `TEMP/TIME` (`1000C/30s`, `1273K/2min`, ms/s/min/h).
+- `--dope erfc:TYPE:NS:LD[:window=X1,X2][:species=S]`: constant-source diffusion,
+  N = NS erfc(y / 2 L_D), dose 2 NS L_D / sqrt(pi), x_j = 2 L_D erfcinv(N_B / NS).
+- `--dope drive:TYPE:DOSE:LD[...]`: limited-source drive-in, a half Gaussian of fixed
+  dose with surface concentration DOSE / (sqrt(pi) L_D), x_j = 2 L_D sqrt(ln(NS / N_B)).
+- A mask window on either gives a lateral erfc edge of the same diffusion length.
+- `anneal=LD` on `gauss:`, `pearson:` and `implant:`: the profile spreads by
+  dR_p^2 + 2 L_D^2 (and the lateral straggle of a window likewise); R_p and the dose stay;
+  a Pearson profile keeps its third and fourth cumulants (skewness and excess kurtosis
+  shrink as the straggle grows). The species for D defaults to B (p) or P (n);
+  `species=As` overrides it.
+- Sweep an anneal: `sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}"
+  --values 0s,10s,60s` (the x axis is in s; temperatures in C).
+- Library types `annealed_punch_stop`, `annealed_halo`, `diffused_sd`, `diffused_well`.
+- The "depletion width close to the simulated depth" warning uses the lightest acceptor
+  doping under the channel, not `--Na`, so a light substrate with a driven-in well is
+  judged right.
+
 ### Added: doping-aware grid and graded long-channel grid
 - Doping-aware grid (`MOS2D(refine=True)`, default; `--no-refine` for the old behaviour),
   for the extra doping profiles only: step profiles (uniform regions, boxes with sigma = 0,
@@ -198,6 +219,9 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - An error raised before a run log was open printed a stray log line; it is now only
   recorded when a log is open.
 - `sweep_compare.png`: the x-axis labels no longer overlap the panel titles of the next row.
+- A missing input file (a batch deck, ...) gave a Python traceback; it is now a one-line
+  error (exit code 2). New deck `decks/grid_check.yaml` compares the refined grid with
+  `--no-refine`.
 - Gummel convergence: a bias point whose phi_n update stalls at a small amplitude (< 5 mV)
   while the drain current stays constant to 1e-7 over 20 iterations is now accepted
   (`gummel_stalled` log event, `stalled` in `bias_point`). This happens where the electron

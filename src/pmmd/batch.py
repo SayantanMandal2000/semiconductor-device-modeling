@@ -66,6 +66,9 @@ BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on 
 
 def load(path) -> dict:
     import yaml
+    if not pathlib.Path(path).is_file():
+        raise ValueError(f"deck {path} not found (write the YAML file first; see decks/doping_variants.yaml "
+                         "for an example)")
     with open(path, encoding="utf-8") as f:
         # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
         # base-60 number 60.5 and some exponents as text; pmmd-sim parses the values itself

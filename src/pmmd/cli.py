@@ -126,6 +126,13 @@ def sweep_value_number(text: str) -> tuple[float, str]:
     s = text.strip().lower()
     if s.endswith("kev"):
         return float(s[:-3]), "keV"
+    import re as _re
+    m = _re.fullmatch(r"([0-9.eE+-]+)\s*(ms|s|min|h)", s)
+    if m:                                             # anneal time, shown in seconds
+        return float(m[1]) * {"ms": 1e-3, "s": 1.0, "min": 60.0, "h": 3600.0}[m[2]], "s"
+    m = _re.fullmatch(r"([0-9.eE+-]+)\s*(c|k)", s)
+    if m:                                             # anneal temperature, shown in C
+        return float(m[1]) - (273.15 if m[2] == "k" else 0.0), "C"
     try:
         return float(s), ""
     except ValueError:
@@ -228,10 +235,13 @@ def make_device(a, **override):
         _warn_once(("grid", len(d.grid_unresolved)), f"the grid cannot resolve a doping profile at {ax} = "
                    f"{lo * 1e7:.2f}-{hi * 1e7:.2f} nm (error {err:.2f} decades, {len(d.grid_unresolved)} interval(s)); "
                    "the profile is narrower than the finest refinement spacing (0.25 nm): widen it")
-    if d.body_type != "n" and a.Na > 0:
-        w = depletion_width_max(a.Na, d.vt, d.ni, max(-float(vbs), 0.0))
+    ic = int(np.argmin(np.abs(d.x - 0.5 * (d.xs + d.xd))))
+    na_min = float(d.na[ic, d.j0:].min())             # lightest acceptor doping under the channel
+    if d.body_type != "n" and na_min > 0:
+        w = depletion_width_max(na_min, d.vt, d.ni, max(-float(vbs), 0.0))
         if w > 0.8 * d.depth:
-            _warn_once(("depth", a.Na, d.depth), f"maximum depletion width {w * 1e7:.0f} nm is close to the simulated "
+            _warn_once(("depth", na_min, d.depth), f"maximum depletion width {w * 1e7:.0f} nm is close to the "
+                       "simulated "
                        f"depth {d.depth * 1e7:.0f} nm (bottom contact distorts the result); use --depth "
                        f"{max(2 * w, 1.5 * d.depth) * 1e7:.0f}nm")
     return d
@@ -1504,6 +1514,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"pmmd-sim: error: {exc}", file=sys.stderr)
         if RUN:                                   # a run log is open: record the error there too
+            logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
+        status, rc = f"error: {exc}", 2
+    except (FileNotFoundError, IsADirectoryError, PermissionError) as exc:   # an input file (deck, state, ...)
+        print(f"pmmd-sim: error: cannot read {exc.filename}: {exc.strerror}", file=sys.stderr)
+        if RUN:
             logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
         status, rc = f"error: {exc}", 2
     except BrokenPipeError:              # output piped into e.g. `head`, which closed early

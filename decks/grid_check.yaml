@@ -1,0 +1,24 @@
+# pmmd-sim batch deck: the doping-aware grid against the old fixed grid (--no-refine).
+#
+#   pmmd-sim batch decks/grid_check.yaml -j 2 --show
+#
+# Each profile runs twice: refined (default) and with the old fixed grid. The thin layer and
+# the narrow implant are finer than the old 4 nm grid below 30 nm, so the old grid loses part
+# or all of their doping and the figures of merit differ; summary.csv lists the pairs.
+
+command: extract
+
+common:
+  L: 60nm
+
+variants:
+  thin_layer_new:
+    dope: box:p:5e18:-inf,inf,30nm,32nm
+  thin_layer_old:
+    dope: box:p:5e18:-inf,inf,30nm,32nm
+    no_refine: true
+  narrow_implant_new:
+    dope: gauss:p:1e12:40nm:0.3nm
+  narrow_implant_old:
+    dope: gauss:p:1e12:40nm:0.3nm
+    no_refine: true

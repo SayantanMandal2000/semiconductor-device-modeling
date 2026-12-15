@@ -177,3 +177,14 @@ def test_design_parser_and_deck():
     a = build_parser().parse_args(["design", "--vgs-out", "0.5,1.0", "--vds-step", "0.1"])
     assert list(a.vgs_out) == [0.5, 1.0] and a.vds_step == 0.1
     assert "design" in batch.COMMANDS
+
+
+def test_missing_deck_is_a_clean_error(tmp_path, capsys):
+    assert cli.main(["batch", str(tmp_path / "nope.yaml")]) == 2
+    assert "not found" in capsys.readouterr().err
+
+
+def test_grid_check_deck_is_valid():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    argvs = batch.check(batch.load(root / "decks" / "grid_check.yaml"))
+    assert "--no-refine" in argvs["thin_layer_old"] and "--no-refine" not in argvs["thin_layer_new"]

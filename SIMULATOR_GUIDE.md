@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -159,6 +159,9 @@ Formats:
   Pearson IV region).
 - `--dope implant:SPECIES:ENERGY:DOSE[:screen=D][:tilt=DEG][:window=X1,X2][:lateral=D][:gamma=G]`:
   a process-style implant: B, BF2, P or As at 5–200 keV, range from the LSS table.
+- `--dope erfc:TYPE:NS:LD[:window=X1,X2][:species=S]` and `--dope drive:TYPE:DOSE:LD[...]`:
+  diffusion from a constant source (erfc) or a fixed dose (drive-in); `anneal=LD` on
+  `gauss:`, `pearson:` and `implant:` spreads an implant. LD is a length or `TEMP/TIME`.
 
 x is measured from the left (source) side wall and y down from the silicon surface. The
 source edge is at x = `--lsd` (40 nm) and the drain edge at x = lsd + L.
@@ -357,6 +360,70 @@ benefit could equally come from heavier channel doping: compare at equal V_t bef
 ![punch-through stopper depth: profiles](docs/simulator/img/sweep_punch_stop_depth_doping.png)
 
 ![punch-through stopper depth: figures of merit](docs/simulator/img/sweep_punch_stop_depth.png)
+
+### Diffusion and anneals
+
+Implants are annealed, and wells and junctions are often diffused. pmmd-sim uses the
+textbook solutions of Fick's law with a constant diffusivity
+D = D0·exp(−Ea/kT) (B, P, As; intrinsic values, 600–1700 K). The spread is the diffusion
+length L_D = √(D·t), given as a length or as a process step:
+
+| Write | L_D (boron) |
+|---|---|
+| `8nm` | 8 nm |
+| `1000C/10s` | 3.9 nm |
+| `1000C/60s` | 9.6 nm |
+| `1100C/30min` | 165 nm |
+
+| Spec | Profile | Dose | Junction depth on N_B |
+|---|---|---|---|
+| `erfc:TYPE:NS:LD` | N_s·erfc(y / 2L_D) (constant source, pre-deposition) | 2·N_s·L_D/√π, grows with √t | 2L_D·erfcinv(N_B/N_s) |
+| `drive:TYPE:DOSE:LD` | half Gaussian, peak DOSE/(√π·L_D) (drive-in) | fixed | 2L_D·√ln(N_s/N_B) |
+| `...:anneal=LD` on an implant | ΔR_p² → ΔR_p² + 2L_D², R_p kept | fixed | |
+
+Options: `window=X1,X2` (a mask opening; the lateral edge spreads with the same L_D),
+`species=As` (D of another species; default B for p, P for n).
+
+```bash
+pmmd-sim doping --dope erfc:n:1e20:1000C/5min:window=-inf,xs:species=As --show   # As source diffusion
+pmmd-sim doping --dope drive:p:3e13:1100C/30min --Na 1e15 --depth 250nm --show  # boron well drive-in
+pmmd-sim doping --dope implant:B:15keV:9e12:anneal=1000C/60s --show              # annealed punch stop
+pmmd-sim compare --types implant_punch_stop_b,annealed_punch_stop,diffused_sd --set L=60nm
+```
+
+**Thermal budget sweep.** A boron punch-through implant (15 keV, 9e12 cm⁻², R_p 49.5 nm)
+annealed at 1000 °C for longer and longer, L = 60 nm:
+
+```bash
+pmmd-sim sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}" \
+               --values 0s,10s,30s,60s,180s --L 60nm
+```
+
+| anneal | L_D | ΔR_p | V_t,lin (V) | SS | DIBL | I_on (µA/µm) | I_off (µA/µm) |
+|---|---|---|---|---|---|---|---|
+| none | 0 | 22.8 nm | 0.093 | 77.4 | 56.4 | 901 | 0.0317 |
+| 10 s | 3.9 nm | 23.4 nm | 0.095 | 77.4 | 56.4 | 898 | 0.0297 |
+| 30 s | 6.8 nm | 24.7 nm | 0.098 | 77.4 | 56.4 | 893 | 0.0265 |
+| 60 s | 9.6 nm | 26.5 nm | 0.103 | 77.3 | 56.5 | 887 | 0.0232 |
+| 180 s | 16.6 nm | 32.7 nm | 0.111 | 77.2 | 57.3 | 877 | 0.0184 |
+
+The anneal spreads the peak: it drops a little at 50 nm and its tail reaches the surface,
+so the channel is more heavily doped (V_t +19 mV, I_off −42 %, I_on −3 %). The stopper
+itself is still there, so DIBL hardly moves. A long anneal turns a punch-through stopper
+partly into a V_t implant.
+
+![anneal time: profiles](docs/simulator/img/sweep_anneal_time_doping.png)
+
+![anneal time: figures of merit](docs/simulator/img/sweep_anneal_time.png)
+
+**Diffused source/drain.** `diffused_sd` adds an As erfc diffusion (1e20, 1000 °C / 5 min,
+L_D 6.9 nm) under each side. On the 1e18 body it reaches 25 nm sideways under the gate, so at
+L = 60 nm the metallurgical channel shrinks from 49 to 14 nm: V_t −0.14 V, SS 89 mV/dec,
+DIBL 146 mV/V, I_off ×50. This is why real source/drain anneals are short (spike / RTA)
+and junctions are kept shallow. The halo anneal (`annealed_halo`, 1000 °C / 10 s) changes
+the figures of merit by under 1 %.
+
+![diffused and annealed profiles](docs/simulator/img/compare_diffusion_doping.png)
 
 ### Grid
 

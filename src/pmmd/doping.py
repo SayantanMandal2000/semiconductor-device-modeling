@@ -1,5 +1,5 @@
 """Doping profiles for the 2D device (stage 1: uniform; stage 2: graded boxes; stage 3:
-Gaussian implants).
+Gaussian implants; stage 4: diffusion and anneals).
 
 A device's doping is a list of profiles. Each profile has a species, ``"n"`` (donors) or
 ``"p"`` (acceptors), and gives a non-negative concentration (cm^-3) on the mesh; the solver
@@ -58,7 +58,19 @@ so its peak is DOSE / (2.507 DRP) at y = RP. The part of the Gaussian above the 
 surface (y < 0) lies in the oxide and is dropped: ``Gaussian.dose_in_silicon()`` gives what
 is left.
 
-Later stages add diffused (erfc) and delta profiles and profiles read from a file.
+Diffusion (stage 4), with the diffusion length L_D = sqrt(D t):
+
+    erfc:TYPE:NS:LD[:window=X1,X2]      constant-source diffusion N = NS erfc(y / (2 L_D))
+    drive:TYPE:DOSE:LD[:window=X1,X2]   limited-source drive-in, N = DOSE / (sqrt(pi) L_D)
+                                        exp(-y^2 / (4 L_D^2)) (dose conserved, reflecting surface)
+    ...:anneal=LD                       on gauss/pearson/implant: an anneal after the implant
+                                        broadens it, dR_p^2 -> dR_p^2 + 2 L_D^2 (lateral too)
+
+LD is a length (8nm) or a thermal step TEMP/TIME (1000C/30s, 1273K/2min): L_D = sqrt(D t)
+with the intrinsic diffusivity D = D0 exp(-Ea / kT) of the species (B, P, As; default B for
+p, P for n, or species=As). Transient enhanced diffusion is not modelled.
+
+Later stages add delta profiles and profiles read from a file.
 """
 from __future__ import annotations
 
@@ -444,6 +456,157 @@ def implant(species: str, energy_kev: float, dose: float, screen: float = 0.0, t
                    gamma=gamma, beta=beta)
 
 
+# ------------------------------------------------------------------ diffusion (stage 4)
+# Intrinsic diffusivities in silicon, D = D0 exp(-Ea / kT): D0 in cm^2/s, Ea in eV
+# (Plummer, Deal, Griffin, "Silicon VLSI Technology", Table 7-5; boron at 1000 C: 1.5e-14 cm^2/s).
+DIFFUSIVITY = {"B": (0.76, 3.46), "P": (3.85, 3.66), "As": (0.066, 3.44)}
+KB_EV_K = 8.617333e-5
+
+
+def diffusivity(species: str, temp_k: float) -> float:
+    """Intrinsic diffusivity (cm^2/s) of B, P or As in silicon at ``temp_k`` kelvin."""
+    sp = {k.lower(): k for k in DIFFUSIVITY}.get(species.strip().lower().replace("bf2", "b"))
+    if sp is None:
+        raise ValueError(f"no diffusivity for {species!r} (known: {', '.join(DIFFUSIVITY)})")
+    if not 600 <= temp_k <= 1700:
+        raise ValueError(f"anneal temperature {temp_k - 273.15:.0f} C is outside 327-1427 C")
+    d0, ea = DIFFUSIVITY[sp]
+    return d0 * math.exp(-ea / (KB_EV_K * temp_k))
+
+
+def _temperature(text: str) -> float:
+    m = re.fullmatch(r"\s*([0-9.eE+-]+)\s*(c|k)\s*", text.lower())
+    if not m:
+        raise ValueError(f"temperature must end in C or K, e.g. 1000C, got {text!r}")
+    return float(m[1]) + (273.15 if m[2] == "c" else 0.0)
+
+
+def _duration(text: str) -> float:
+    m = re.fullmatch(r"\s*([0-9.eE+-]+)\s*(s|ms|min|h)\s*", text.lower())
+    if not m:
+        raise ValueError(f"time must end in s, ms, min or h, e.g. 30s, got {text!r}")
+    v = float(m[1]) * {"s": 1.0, "ms": 1e-3, "min": 60.0, "h": 3600.0}[m[2]]
+    if v < 0:
+        raise ValueError(f"time must be >= 0, got {text!r}")
+    return v
+
+
+def diffusion_length(text: str, species: str) -> float:
+    """L_D = sqrt(D t) (cm) from a length ('8nm') or a thermal step ('1000C/30s')."""
+    if "/" in text:
+        temp, time_ = text.split("/", 1)
+        return math.sqrt(diffusivity(species, _temperature(temp)) * _duration(time_))
+    v = _len(text)
+    if v < 0:
+        raise ValueError(f"diffusion length must be >= 0, got {text!r}")
+    return v
+
+
+def _default_species(kind: str) -> str:
+    return "B" if kind == "p" else "P"
+
+
+@dataclass
+class Diffused(Profile):
+    """Diffusion from the surface, optionally through a mask window x1..x2 (lateral diffusion
+    under the mask edge with the same L_D).
+
+    mode "erfc":  constant surface concentration ``ns``: N = ns erfc(y / (2 ld))
+    mode "drive": limited source ``dose`` (cm^-2), reflecting surface:
+                  N = dose / (sqrt(pi) ld) exp(-y^2 / (4 ld^2))"""
+    mode: str = "erfc"
+    value: float = 0.0                 # ns (cm^-3) for erfc, dose (cm^-2) for drive
+    ld: float = 1e-7                   # diffusion length sqrt(D t), cm
+    x1: float = -math.inf
+    x2: float = math.inf
+    x1_ref: str | None = None
+    x2_ref: str | None = None
+    source: str | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.mode not in ("erfc", "drive"):
+            raise ValueError(f"diffusion mode must be erfc or drive, got {self.mode!r}")
+        if not self.value > 0:
+            raise ValueError(f"{'surface concentration' if self.mode == 'erfc' else 'dose'} must be > 0")
+        if not self.ld > 0:
+            raise ValueError(f"diffusion length must be > 0, got {self.ld}")
+        if not (self.x1_ref or self.x2_ref) and not self.x2 > self.x1:
+            raise ValueError(f"diffusion window needs x1 < x2, got {self.x1}, {self.x2}")
+
+    @property
+    def surface_concentration(self) -> float:
+        return self.value if self.mode == "erfc" else self.value / (math.sqrt(math.pi) * self.ld)
+
+    def dose_in_silicon(self) -> float:
+        """Dose (cm^-2): 2 ns L_D / sqrt(pi) for erfc (grows with time), the source dose for drive."""
+        return 2 * self.value * self.ld / math.sqrt(math.pi) if self.mode == "erfc" else self.value
+
+    def junction_depth(self, background: float) -> float:
+        """Depth (cm) where the profile falls to ``background`` (1D, far from the window edges)."""
+        ns = self.surface_concentration
+        if background >= ns:
+            return 0.0
+        if self.mode == "erfc":
+            from scipy.special import erfcinv
+            return 2 * self.ld * float(erfcinv(background / ns))
+        return 2 * self.ld * math.sqrt(math.log(ns / background))
+
+    def depth_profile(self, Y):
+        y = np.maximum(np.asarray(Y, float), 0.0)
+        if self.mode == "erfc":
+            return self.value * erfc(y / (2 * self.ld))
+        return self.value / (math.sqrt(math.pi) * self.ld) * np.exp(-(y ** 2) / (4 * self.ld ** 2))
+
+    def bind(self, xs: float, xd: float) -> Diffused:
+        if not (self.x1_ref or self.x2_ref):
+            return self
+        edge = {"xs": xs, "xd": xd}
+        x1 = self.x1 + edge[self.x1_ref] if self.x1_ref else self.x1
+        x2 = self.x2 + edge[self.x2_ref] if self.x2_ref else self.x2
+        return Diffused(self.species, self.mode, self.value, self.ld, x1, x2, source=self.source)
+
+    def concentration(self, X, Y):
+        s = self
+        if s.x1_ref or s.x2_ref:
+            raise ValueError("diffusion with xs/xd positions must be bound to a device first (bind)")
+        f = s.depth_profile(Y)
+        w = 2 * s.ld                       # lateral diffusion under the mask edge: erfc(u / 2 L_D) / 2
+        if math.isfinite(s.x1):
+            f = f * _edge(np.asarray(X) - s.x1, w)
+        if math.isfinite(s.x2):
+            f = f * _edge(s.x2 - np.asarray(X), w)
+        return f
+
+    def describe(self) -> str:
+        v = f"{self.value:.3g}"
+        text = f"{self.mode}:{self.species}:{v}:{self.ld * 1e7:g}nm"
+        if math.isfinite(self.x1) or math.isfinite(self.x2) or self.x1_ref or self.x2_ref:
+            text += f":window={_nm(self.x1, self.x1_ref)},{_nm(self.x2, self.x2_ref)}"
+        return text
+
+
+def anneal(profile: Gaussian, ld: float) -> Gaussian:
+    """The implant after an anneal with diffusion length ``ld``: the depth and lateral spreads
+    grow as sigma^2 -> sigma^2 + 2 ld^2 (a Gaussian convolution: dose and R_p kept). For a
+    Pearson profile the skewness and excess kurtosis shrink as sigma^-3 and sigma^-4 (the third
+    and fourth cumulants are unchanged)."""
+    if ld <= 0:
+        return profile
+    drp = math.sqrt(profile.drp ** 2 + 2 * ld ** 2)
+    sig_x = math.sqrt(profile.sig_x ** 2 + 2 * ld ** 2) if (
+        math.isfinite(profile.x1) or math.isfinite(profile.x2) or profile.x1_ref or profile.x2_ref) else 0.0
+    common = dict(x1_ref=profile.x1_ref, x2_ref=profile.x2_ref)
+    if isinstance(profile, Pearson):
+        r = profile.drp / drp
+        gamma = profile.gamma * r ** 3
+        beta = 3 + (profile.beta - 3) * r ** 4
+        beta = max(beta, pearson4_beta(gamma))
+        return Pearson(profile.species, profile.dose, profile.rp, drp, profile.x1, profile.x2, sig_x,
+                       gamma=gamma, beta=beta, **common)
+    return Gaussian(profile.species, profile.dose, profile.rp, drp, profile.x1, profile.x2, sig_x, **common)
+
+
 @dataclass
 class SourceDrain(Profile):
     """The default n+ source and drain: boxes from the side walls to the channel edges x_s and x_d,
@@ -499,8 +662,11 @@ def parse(spec: str) -> Profile:
         return _parse_pearson(spec, parts)
     if kind == "implant":
         return _parse_implant(spec, parts)
+    if kind in ("erfc", "drive"):
+        return _parse_diffusion(spec, parts)
     if kind != "uniform":
-        raise ValueError(f"unknown doping type {kind!r} (known: uniform, box, gauss, pearson, implant)")
+        raise ValueError(f"unknown doping type {kind!r} (known: uniform, box, gauss, pearson, implant, erfc, "
+                         "drive)")
     if len(parts) < 3:
         raise ValueError(f"expected uniform:TYPE:CONC[:REGION], got {spec!r}")
     species, conc = parts[1].strip().lower(), float(parts[2])
@@ -554,7 +720,58 @@ def _parse_box(spec: str, parts: list[str]) -> Box:
     return Box(species, conc, *v, sig=sig, x1_ref=refs[0], x2_ref=refs[1])
 
 
+def _split_options(parts: list[str], allowed: tuple[str, ...], what: str) -> tuple[list[str], dict]:
+    """Positional fields and key=value options of a spec (options after the positional ones)."""
+    pos, opts = [], {}
+    for item in parts:
+        if "=" in item:
+            k, v = (s.strip() for s in item.split("=", 1))
+            if k.lower() not in allowed:
+                raise ValueError(f"unknown {what} option {k!r} (known: {', '.join(allowed)})")
+            opts[k.lower()] = v
+        elif opts:
+            raise ValueError(f"{what}: positional field {item!r} after a key=value option")
+        else:
+            pos.append(item)
+    return pos, opts
+
+
+def _annealed(prof, opts: dict, species: str):
+    if "anneal" not in opts:
+        return prof
+    sp = opts.get("species", species or _default_species(prof.species))
+    return anneal(prof, diffusion_length(opts["anneal"], sp))
+
+
+def _parse_diffusion(spec: str, parts: list[str]) -> Diffused:
+    """erfc:TYPE:NS:LD[:window=X1,X2][:species=As] or drive:TYPE:DOSE:LD[...]."""
+    pos, opts = _split_options(parts, ("window", "species"), parts[0])
+    if len(pos) != 4:
+        what = "NS" if parts[0].lower() == "erfc" else "DOSE"
+        raise ValueError(f"expected {parts[0]}:TYPE:{what}:LD[:window=X1,X2][:species=..], got {spec!r}")
+    kind, value = pos[1].strip().lower(), float(pos[2])
+    if kind not in ("n", "p"):
+        raise ValueError(f"species must be 'n' or 'p', got {pos[1]!r}")
+    ld = diffusion_length(pos[3], opts.get("species", _default_species(kind)))
+    x, refs = [-math.inf, math.inf], [None, None]
+    if "window" in opts:
+        toks = opts["window"].split(",")
+        if len(toks) != 2:
+            raise ValueError(f"diffusion window needs X1,X2, got {opts['window']!r}")
+        x, refs = _x_positions(toks)
+    return Diffused(kind, parts[0].strip().lower(), value, ld, x[0], x[1], x1_ref=refs[0], x2_ref=refs[1],
+                    source=spec.strip())
+
+
 def _parse_gauss(spec: str, parts: list[str]) -> Gaussian:
+    parts, opts = _split_options(parts, ("anneal", "species"), "gauss")
+    prof = _annealed(_parse_gauss_plain(spec, parts), opts, "")
+    if opts:
+        prof.source = spec.strip()
+    return prof
+
+
+def _parse_gauss_plain(spec: str, parts: list[str]) -> Gaussian:
     if len(parts) not in (5, 6, 7):
         raise ValueError(f"expected gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]], got {spec!r}")
     species, dose = parts[1].strip().lower(), float(parts[2])
@@ -571,6 +788,14 @@ def _parse_gauss(spec: str, parts: list[str]) -> Gaussian:
 
 
 def _parse_pearson(spec: str, parts: list[str]) -> Pearson:
+    parts, opts = _split_options(parts, ("anneal", "species"), "pearson")
+    prof = _annealed(_parse_pearson_plain(spec, parts), opts, "")
+    if opts:
+        prof.source = spec.strip()
+    return prof
+
+
+def _parse_pearson_plain(spec: str, parts: list[str]) -> Pearson:
     if len(parts) not in (6, 7, 8, 9):
         raise ValueError(f"expected pearson:TYPE:DOSE:RP:DRP:GAMMA[:BETA][:X1,X2[:SIGX]], got {spec!r}")
     species, dose = parts[1].strip().lower(), float(parts[2])
@@ -603,11 +828,11 @@ def _parse_implant(spec: str, parts: list[str]) -> Gaussian:
     opts = {}
     for item in parts[4:]:
         if "=" not in item:
-            raise ValueError(f"implant option must be key=value (screen, tilt, window, lateral, gamma, beta), "
+            raise ValueError(f"implant option must be key=value (screen, tilt, window, lateral, gamma, beta, anneal), "
                              f"got {item!r}")
         k, v = (s.strip() for s in item.split("=", 1))
-        if k.lower() not in ("screen", "tilt", "window", "lateral", "gamma", "beta"):
-            raise ValueError(f"unknown implant option {k!r} (screen, tilt, window, lateral, gamma, beta)")
+        if k.lower() not in ("screen", "tilt", "window", "lateral", "gamma", "beta", "anneal"):
+            raise ValueError(f"unknown implant option {k!r} (screen, tilt, window, lateral, gamma, beta, anneal)")
         opts[k.lower()] = v
     window, refs = (-math.inf, math.inf), (None, None)
     if "window" in opts:
@@ -621,6 +846,8 @@ def _parse_implant(spec: str, parts: list[str]) -> Gaussian:
                    lateral=_len(opts["lateral"]) if "lateral" in opts else None,
                    gamma=float(opts["gamma"]) if "gamma" in opts else None,
                    beta=float(opts["beta"]) if "beta" in opts else None)
+    if "anneal" in opts:
+        prof = anneal(prof, diffusion_length(opts["anneal"], species))
     if prof.dose_in_silicon() < 0.01 * dose:
         raise ValueError(f"the screen oxide stops {100 * (1 - prof.dose_in_silicon() / dose):.0f} % of the "
                          f"implant; use a higher energy or a thinner screen")

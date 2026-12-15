@@ -3529,3 +3529,67 @@ cases:
   - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.123, abs: 0.003}
   - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 2, expected: 0.245, abs: 0.003}
   - csv_trend: {file: sweep.csv, x: dope, y: 'V_t,lin (V)', direction: increasing}
+- id: dope_erfc_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: constant-source diffusion (erfc) with L_D from temperature and time, As under the source side
+  args: [doping, --dope, 'erfc:n:1e20:1000C/5min:window=-inf,xs:species=As']
+  checks:
+  - exit_code: 0
+  - stdout_contains: erfc:n:1e+20:6.91343nm:window=-inf,xs
+- id: dope_drive_cli
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: limited-source drive-in keeps the dose (half Gaussian, L_D from 1000 C / 1 h for boron)
+  args: [doping, --dope, 'drive:p:5e12:1000C/1h']
+  checks:
+  - exit_code: 0
+  - stdout_contains: drive:p:5e+12:74.188nm
+- id: dope_anneal_implant
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: an anneal broadens the implant straggle, dR_p^2 + 2 L_D^2, and keeps R_p and the dose
+  args: [doping, --dope, 'implant:B:15keV:9e12:anneal=1000C/60s']
+  checks:
+  - exit_code: 0
+  - stdout_contains: gauss:p:9e+12:49.5nm:26.4874nm
+- id: dope_anneal_library
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: annealed halo and diffused S/D types from the library
+  args: [doping, --doping-type, diffused_sd]
+  checks:
+  - exit_code: 0
+  - stdout_contains: metallurgical length 54.28 nm
+- id: dope_anneal_bad_temperature
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: an anneal temperature outside the diffusivity table is rejected
+  args: [doping, --dope, 'gauss:p:1e12:20nm:5nm:anneal=300C/1s']
+  checks:
+  - exit_code: 2
+  - stderr_contains: outside
+- id: sweep_anneal_time
+  tags:
+  - regression
+  - physics
+  - doping
+  description: anneal time of a punch-through implant at L = 60 nm (1000 C); the boron tail reaches the surface, so V_t rises and I_off falls
+  args: [sweep, --param, dope, --dope, 'implant:B:15keV:9e12:anneal=1000C/{v}', --values, '0s,180s', --L, 60nm]
+  checks:
+  - exit_code: 0
+  - files: [sweep.csv, sweep.png, sweep_doping.png, sweep_doping.csv]
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.0925, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1115, abs: 0.003}
+  - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'V_t,lin (V)', direction: increasing}
+  - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'I_off (uA/um)', direction: decreasing}
