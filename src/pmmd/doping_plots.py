@@ -172,11 +172,13 @@ def compare_figure(variants: list[Variant], view: View, title: str = "", ref: st
     ax[2].set(xlabel="x (nm)")
     ax[2].set_title(f"(c) lateral, at depth y = {cut:g} nm", fontsize=7)
     ncol = 1 if len(variants) <= 14 else 2
-    fig.legend(handles=handles, loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize=6, ncol=ncol,
-               title="variant  (L$_{met}$)", title_fontsize=6, frameon=False)
+    right = 0.82 if ncol == 1 else 0.70                 # room for the legend inside the figure,
+    fig.set_figwidth(fig.get_figwidth() / right)        # so a plot window shows it too
     if title:
         fig.suptitle(title, fontsize=8)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0, right, 1))
+    fig.legend(handles=handles, loc="center left", bbox_to_anchor=(right, 0.5), fontsize=6, ncol=ncol,
+               title="variant  (L$_{met}$)", title_fontsize=6, frameon=False)
     return fig
 
 
