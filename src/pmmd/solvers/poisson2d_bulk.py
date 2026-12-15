@@ -352,6 +352,36 @@ class MOS2D:
         xj = [x[k] - net[k] * (x[k + 1] - x[k]) / (net[k + 1] - net[k]) for k in (cross[0], cross[-1])]
         return float(xj[1] - xj[0])
 
+    def metallurgical_length_profile(self) -> tuple[np.ndarray, np.ndarray]:
+        """(depth, L_met) (cm): the source-drain junction distance on every silicon row; nan
+        below the junctions (no crossing on that row)."""
+        y = self.y[self.j0:] - self.y[self.j0]
+        out = np.full(len(y), np.nan)
+        x = self.x
+        for r, j in enumerate(range(self.j0, self.ny)):
+            net = self.net[:, j]
+            cross = np.where(np.sign(net[:-1]) * np.sign(net[1:]) < 0)[0]
+            if len(cross) >= 2:
+                a, b = cross[0], cross[-1]
+                xa = x[a] - net[a] * (x[a + 1] - x[a]) / (net[a + 1] - net[a])
+                xb = x[b] - net[b] * (x[b + 1] - x[b]) / (net[b + 1] - net[b])
+                out[r] = xb - xa
+        return y, out
+
+    def metallurgical_length_at(self, depth: float) -> float:
+        """L_met (cm) at a depth below the surface (interpolated between rows); nan below the junctions."""
+        y, lm = self.metallurgical_length_profile()
+        if not np.isfinite(depth) or depth > y[-1]:
+            return float("nan")
+        k = int(np.searchsorted(y, depth))
+        if k == 0:
+            return float(lm[0])
+        a, b = lm[k - 1], lm[min(k, len(y) - 1)]
+        if not (np.isfinite(a) and np.isfinite(b)):
+            return float("nan")
+        w = (depth - y[k - 1]) / (y[k] - y[k - 1]) if k < len(y) else 0.0
+        return float(a + w * (b - a))
+
     def _eq(self, net, phi):
         return phi + self.vt * np.arcsinh(net / (2 * self.ni))
 

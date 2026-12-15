@@ -190,6 +190,19 @@ run logs, plot windows, workflow testbench cases and a premerge check.
   doping under the channel, not `--Na`, so a light substrate with a driven-in well is
   judged right.
 
+### Added: I_on at equal I_off, the I_on-I_off trade-off, leakage depth
+- `--iso-ioff I` (extract, design, sweep; `compare --set iso_ioff=I`): I_on at a fixed I_off,
+  as if V_t were tuned by a work-function shift: dV = V_GS where I_D,sat = I, I_on,iso =
+  I_D,sat(V_on + dV). The saturation sweep is extended above V_on (up to 1 V) or below
+  --vg-min when needed. New figures of merit `i_on_iso`, `dv_iso`, `iso_ioff`.
+- `ion_ioff.csv` per run (the transfer curve shifted along V_GS) and `ion_ioff.png` in
+  `compare`/`batch` (one trade-off line per variant, dot as simulated, star at the target)
+  and in `sweep` (the sweep points in the I_on-I_off plane).
+- Leakage depth: `DD2D.current_depth()` splits the current at mid-channel by depth; at V_GS = 0
+  its mean depth is `y_leak` (`leakage_depth.csv`). `MOS2D.metallurgical_length_profile()`
+  gives L_met at every depth (`lmet_depth.csv`, with every doping); `lmet_leak` = L_met at
+  y_leak. Both in `summary.csv` and `sweep.csv`.
+
 ### Added: delta layers, profiles from a file, combined types, devices without an off-state
 - `--dope delta:TYPE:DOSE:DEPTH[:width=1nm][:window=X1,X2][:anneal=LD]`: delta (sheet) doping,
   a Gaussian of width 1 nm; the grid refines around it and keeps the dose.

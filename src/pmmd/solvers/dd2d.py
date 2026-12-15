@@ -357,6 +357,25 @@ class DD2D(MOS2D):
         same sign convention; ~0 without generation)."""
         return self._current(self.psi, self.n, self._mu, at)
 
+    def current_depth(self, x: float | None = None) -> dict:
+        """Where the drain current flows in depth, on the vertical line through ``x`` (default the
+        channel centre): the electron current per row (A/cm, x-edges of that column), its
+        current-weighted mean depth ``y_mean`` and the depth of its maximum ``y_peak`` (cm, from
+        the silicon surface). In the off state this is the depth of the leakage path."""
+        s = self
+        x = 0.5 * (s.xs + s.xd) if x is None else x
+        i = int(np.clip(np.searchsorted(s.x, x) - 1, 0, s.nx - 2))       # edge column i -- i+1
+        ncol = s.ny - s.j0
+        k = np.arange(i * ncol, (i + 1) * ncol)                         # x-edges of column i, rows j0..
+        J = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)[k] * s._ew[k]
+        y = s.y[s.j0:] - s.y[s.j0]
+        J = J * (1.0 if J.sum() >= 0 else -1.0)                         # along the net flow
+        Ipos = np.maximum(J, 0.0)
+        tot = float(Ipos.sum())
+        y_mean = float(np.sum(y * Ipos) / tot) if tot > 0 else float("nan")
+        return dict(y=y, current=J, y_mean=y_mean, y_peak=float(y[int(np.argmax(J))]),
+                    x=float(0.5 * (s.x[i] + s.x[i + 1])))
+
     def continuity_error(self) -> float:
         """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).
 

@@ -307,6 +307,9 @@ def write_doping(d: pathlib.Path, a) -> None:
     rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
     write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
     # the 2D doping of the silicon, for comparison plots (maps, cuts at any depth)
+    ly, lm = m.metallurgical_length_profile()                 # junction distance at every depth
+    write_csv(d / "lmet_depth.csv", ["depth_nm", "L_met_nm"],
+              [(a_ * 1e7, b_ * 1e7) for a_, b_ in zip(ly, lm, strict=True) if np.isfinite(b_)])
     np.savez_compressed(d / "doping_map.npz", x_nm=m.x * 1e7, y_nm=(m.y[j0:] - m.y[j0]) * 1e7,
                         nd_cm3=m.nd[:, j0:], na_cm3=m.na[:, j0:])
     from .logs import event
@@ -401,13 +404,18 @@ def solve_point(d, vg, vd):
 FC_PER_UM = 1e11            # C/cm (charge per cm of width) -> fC/um
 
 
-def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None):
+def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None, probe: dict | None = None):
     """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` and whether
-    the point is above the numerical current floor (continuity error below CONT_ERR_WARN) to ``ok``."""
+    the point is above the numerical current floor (continuity error below CONT_ERR_WARN) to ``ok``.
+    With ``probe``, the depth profile of the current at V_GS = 0 (the off-state leakage path,
+    DD2D.current_depth) and the L_met at its mean depth are stored in it."""
     d = make_device(a)
     out = []
     for v in vgs:
         out.append(solve_point(d, v, vds))
+        if probe is not None and abs(v) < 1e-9:
+            c = d.current_depth()
+            probe.update(c, lmet_leak=d.metallurgical_length_at(c["y_mean"]))
         if qg is not None:
             qg.append(d.gate_charge() * FC_PER_UM)
         if ok is not None:
@@ -527,22 +535,25 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     if len(vgs) < 3:
         raise ValueError(f"the V_GS sweep --vg-min {a.vg_min:g} .. --von {a.von:g} in steps of {a.vg_step:g} V "
                          "has fewer than 3 points (--von must be above --vg-min)")
-    qg_sat, qg_out, ok_lin, ok_sat = [], [], [], []
+    qg_sat, qg_out, ok_lin, ok_sat, probe = [], [], [], [], {}
     lin = transfer(a, vgs, a.vds_lin, ok=ok_lin)
-    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat)
+    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat, probe=probe)
     # a device that is still on at the lowest V_GS: extend the sweep down (0.1 V steps) until
     # both curves are below I_crit, or until --vg-floor
     floor = getattr(a, "vg_floor", -1.5)
-    while (lin[0] > a.icrit or sat[0] > a.icrit) and vgs[0] > floor + 1e-9:
+    low = min(a.icrit, getattr(a, "iso_ioff", None) or a.icrit)     # both I_crit and the iso target
+    while (lin[0] > a.icrit or sat[0] > low) and vgs[0] > floor + 1e-9:
         lo = max(vgs[0] - 0.3, floor)
         ext = np.round(np.arange(lo, vgs[0] - 1e-6, 0.1), 6)
         if verbose:
-            say(f"  not off at V_GS = {vgs[0]:g} V (I_D = {max(lin[0], sat[0]):.3g} uA/um > I_crit): "
+            what = "I_crit" if max(lin[0], sat[0]) > a.icrit else "the --iso-ioff target"
+            say(f"  not off at V_GS = {vgs[0]:g} V (I_D = {max(lin[0], sat[0]):.3g} uA/um > {what}): "
                 f"extending V_GS down to {ext[0]:g} V")
         ol, os_, q = [], [], []
         lin = np.concatenate([transfer(a, ext, a.vds_lin, ok=ol), lin])
         sat = np.concatenate([transfer(a, ext, a.vds_sat, q, ok=os_), sat])
         vgs, ok_lin, ok_sat, qg_sat = np.concatenate([ext, vgs]), ol + ok_lin, os_ + ok_sat, q + qg_sat
+    iso = iso_ioff(a, vgs, sat, np.array(ok_sat), verbose)
     vds = voltages(f"0.05:{a.vds_sat}:0.05")
     out = output(a, vds, a.von, qg_out) if a.output else None
     # leave points below the numerical current floor (deep off-state) out of the fits
@@ -553,6 +564,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     res = fom(vgs[keep], lin[keep], sat[keep], a.vds_lin, a.vds_sat, a.icrit, a.von,
               vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
               qg_out=np.array(qg_out) if out is not None else None)
+    res.update({k: v for k, v in iso.items() if k in ("i_on_iso", "dv_iso", "iso_ioff")})
+    if "y_mean" in probe:
+        res.update(y_leak=probe["y_mean"] * 1e7, lmet_leak=probe["lmet_leak"] * 1e7)
     from .logs import event
     if not (np.isfinite(res["vt_lin"]) and np.isfinite(res["vt_sat"])):
         which = "linear" if not np.isfinite(res["vt_lin"]) else "saturation"
@@ -578,7 +592,64 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
         event(LOG, logging.WARNING, "punch_through", message=msg)
     event(LOG, logging.INFO, "figures_of_merit",
           **{k: float(f"{v:.6g}") for k, v in res.items() if isinstance(v, float)})
-    return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out, qg_sat=np.array(qg_sat))
+    return res, dict(vgs=vgs, lin=lin, sat=sat, vds=vds, out=out, qg_sat=np.array(qg_sat),
+                     ion_ioff=iso["curve"], probe=probe)
+
+
+ISO_REACH = 1.0             # V: the furthest the saturation sweep is extended above --von for --iso-ioff
+
+
+def _log_interp(x, xs, ys):
+    return 10 ** np.interp(x, xs, np.log10(np.maximum(ys, 1e-300)))
+
+
+def iso_ioff(a, vgs, sat, ok, verbose: bool = True) -> dict:
+    """I_on at a fixed I_off (``--iso-ioff``, uA/um), as if the gate work function were shifted
+    by dV so that I_D(V_GS = 0) = target: dV = V_GS where I_D,sat = target, I_on,iso =
+    I_D,sat(V_on + dV). The saturation curve is extended above V_on when needed. Also the
+    trade-off curve of the device, (dV, I_off(dV) = I(dV), I_on(dV) = I(V_on + dV)), over the
+    simulated range ("curve")."""
+    v, i = vgs[ok], sat[ok]
+    target = getattr(a, "iso_ioff", None)
+    out: dict = {}
+    if target:
+        nan = float("nan")
+        out.update(iso_ioff=float(target), i_on_iso=nan, dv_iso=nan)
+        if not (i.min() <= target <= i.max()):
+            if verbose:
+                say(f"  --iso-ioff {target:g} uA/um is outside the simulated off-state range "
+                    f"[{i.min():.3g}, {i.max():.3g}]: I_on,iso is nan (lower --vg-min or change the target)")
+        else:
+            dv = float(np.interp(np.log10(target), np.maximum.accumulate(np.log10(np.maximum(i, 1e-300))), v))
+            need = dv + a.von
+            if need > a.von + ISO_REACH:
+                if verbose:
+                    say(f"  --iso-ioff {target:g} needs V_GS up to {need:.2f} V (more than {ISO_REACH:g} V above "
+                        "V_on): I_on,iso is nan")
+            else:
+                if need > v[-1] + 1e-9:
+                    up = np.round(np.arange(v[-1] + a.vg_step, need + a.vg_step + 1e-9, a.vg_step), 6)
+                    if verbose:
+                        say(f"  --iso-ioff {target:g} uA/um: shift dV = {dv:+.3f} V, extending the saturation "
+                            f"sweep up to {up[-1]:g} V")
+                    v, i = np.concatenate([v, up]), np.concatenate([i, transfer(a, up, a.vds_sat)])
+                out.update(dv_iso=dv, i_on_iso=float(_log_interp(need, v, i)))
+    dvs = np.round(np.arange(v[0], v[-1] - a.von + 1e-9, a.vg_step), 6)
+    out["curve"] = (dvs, _log_interp(dvs, v, i), _log_interp(dvs + a.von, v, i)) if len(dvs) else None
+    return out
+
+
+def write_tradeoff(d: pathlib.Path, data: dict, res: dict) -> None:
+    """ion_ioff.csv (the device's I_on-I_off trade-off) and leakage_depth.csv (off-state current
+    against depth at mid-channel)."""
+    if data.get("ion_ioff") is not None:
+        dv, ioff, ion = data["ion_ioff"]
+        write_csv(d / "ion_ioff.csv", ["dV_V", "I_off_uA_per_um", "I_on_uA_per_um"],
+                  zip(dv, ioff, ion, strict=True))
+    p = data.get("probe") or {}
+    if "y" in p:
+        write_csv(d / "leakage_depth.csv", ["depth_nm", "current_uA_per_um_per_row"],
+                  zip(p["y"] * 1e7, p["current"] * 1e2, strict=True))
 
 
 FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
@@ -598,7 +669,12 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("gds_sat", "g_ds (saturation)", "uS/um", "{:.4g}", 1),
             ("ro", "r_o", "V*um/uA", "{:.4g}", 1),
             ("intrinsic_gain", "intrinsic gain g_m/g_ds", "V/V", "{:.3g}", 1),
-            ("cgd_sat", "C_gd (saturation)", "fF/um", "{:.4g}", 1)]
+            ("cgd_sat", "C_gd (saturation)", "fF/um", "{:.4g}", 1),
+            ("iso_ioff", "I_off target (--iso-ioff)", "uA/um", "{:.3g}", 1),
+            ("i_on_iso", "I_on at the I_off target", "uA/um", "{:.4g}", 1),
+            ("dv_iso", "V_GS where I_D,sat = target (V_t shift = -this)", "V", "{:+.3f}", 1),
+            ("y_leak", "leakage depth (off state, mid-channel)", "nm", "{:.2f}", 1),
+            ("lmet_leak", "L_met at the leakage depth", "nm", "{:.2f}", 1)]
 
 
 def cmd_extract(a) -> int:
@@ -614,6 +690,7 @@ def cmd_extract(a) -> int:
     write_csv(d / "idvg.csv", ["VGS_V", f"ID_uA_per_um_VDS_{a.vds_lin:g}V", f"ID_uA_per_um_VDS_{a.vds_sat:g}V"],
               zip(data["vgs"], data["lin"], data["sat"], strict=True))
     write_csv(d / "small_signal.csv", *small_signal_table(data["vgs"], data["sat"], data["qg_sat"], a.vds_sat))
+    write_tradeoff(d, data, res)
     say(); say(table(["quantity", "value", "unit"], rows, ["{}", "{}", "{}"]))
     say(f"\n  ({time.perf_counter() - t0:.0f} s)")
     if not a.no_plot:
@@ -646,6 +723,7 @@ def cmd_design(a) -> int:
     write_csv(d / "idvg.csv", ["VGS_V", f"ID_uA_per_um_VDS_{a.vds_lin:g}V", f"ID_uA_per_um_VDS_{a.vds_sat:g}V"],
               zip(data["vgs"], data["lin"], data["sat"], strict=True))
     write_csv(d / "small_signal.csv", *small_signal_table(data["vgs"], data["sat"], data["qg_sat"], a.vds_sat))
+    write_tradeoff(d, data, res)
     say(f"  transfer curves and small-signal done in {time.perf_counter() - t0:.0f} s")
     vds = voltages(f"0:{a.vds_sat}:{a.vds_step}")
     curves = {}
@@ -1125,6 +1203,25 @@ SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": len
 NM_PARAMS = ("L", "tox", "xj", "depth", "lsd", "ov", "sd_sigma")
 
 
+SWEEP_EXTRA = [("y_leak", "y_leak (nm)"), ("lmet_leak", "L_met,leak (nm)")]
+
+
+def sweep_tradeoff_plot(d, x, ion, ioff, xlabel: str, target=None) -> None:
+    """ion_ioff.png of a sweep: I_on against I_off of every point, joined in sweep order."""
+    plt, ieee = figure()
+    fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+    ax.semilogx(ioff, ion, "o-", color="C0")
+    for xv, a_, b_ in zip(x, ioff, ion, strict=True):
+        ax.annotate(f"{xv:g}", (a_, b_), textcoords="offset points", xytext=(4, 3), fontsize=6)
+    if target:
+        ax.axvline(target, color="0.5", lw=0.6, ls=":")
+    ax.set_xlabel(r"$I_{off}$ ($\mu$A/$\mu$m)"); ax.set_ylabel(r"$I_{on}$ ($\mu$A/$\mu$m)")
+    ax.set_title(f"I$_{{on}}$-I$_{{off}}$ along the sweep (labels: {xlabel})", fontsize=7)
+    fig.tight_layout(); fig.savefig(d / "ion_ioff.png")
+    if not SHOW.get("backend"):
+        plt.close(fig)
+
+
 def body_effect(a, vbs, vt) -> dict:
     """Fit V_t = V_t0 + gamma (sqrt(2 phi_F + V_SB) - sqrt(2 phi_F)) to a V_BS sweep.
 
@@ -1165,6 +1262,7 @@ def cmd_sweep(a) -> int:
         dope_unit = nums[0][1]
         _sweep_doping_plot(a, d, raw, filled)
     rows, results, no_off = [], [], []
+    sweep_extra = SWEEP_EXTRA + ([("i_on_iso", "I_on,iso (uA/um)")] if getattr(a, "iso_ioff", None) else [])
     for k, v in enumerate(values):
         if a.param == "dope":
             a.dope = filled[k]
@@ -1178,14 +1276,19 @@ def cmd_sweep(a) -> int:
         shown = (nums[k][0] if a.param == "dope" else
                  v * 1e7 if a.param in NM_PARAMS else v)
         rows.append([shown, res["vt_lin"], res["vt_sat"], res["ss_lin"] * 1e3, res["dibl"] * 1e3,
-                     res["i_on"], res["i_off"], res["on_off"]])
+                     res["i_on"], res["i_off"], res["on_off"]]
+                    + [res.get(k, float("nan")) for k, _ in sweep_extra])
         say(f"  {a.param} = {shown:g}: done in {time.perf_counter() - t0:.0f} s")
     unit = (" (nm)" if a.param in NM_PARAMS else " (V)" if a.param == "vbs" else
             (f" ({dope_unit})" if dope_unit else "") if a.param == "dope" else "")
     hdr = [f"{a.param}{unit}", "V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)",
-           "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"]
+           "I_on (uA/um)", "I_off (uA/um)", "I_on/I_off"] + [h for _, h in sweep_extra]
     write_csv(d / "sweep.csv", hdr, rows)
-    say(); say(table(hdr, rows, ["{:g}", "{:.3f}", "{:.3f}", "{:.1f}", "{:.1f}", "{:.4g}", "{:.3g}", "{:.3g}"]))
+    say(); say(table(hdr, rows, ["{:g}", "{:.3f}", "{:.3f}", "{:.1f}", "{:.1f}", "{:.4g}", "{:.3g}", "{:.3g}"]
+                     + ["{:.4g}"] * len(sweep_extra)))
+    if not a.no_plot:
+        sweep_tradeoff_plot(d, [r[0] for r in rows], [r[5] for r in rows], [r[6] for r in rows],
+                            f"{a.param}{unit}", getattr(a, "iso_ioff", None))
     if a.param == "vbs" and len(values) >= 2:
         be = body_effect(a, values, [r[1] for r in rows])
         write_csv(d / "body_effect.csv", ["quantity", "value", "unit"],
@@ -1449,6 +1552,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "(default -1.5)")
         g.add_argument("--vg-step", type=float, default=0.05, help="V_GS step (default 0.05)")
         g.add_argument("--icrit", type=float, default=0.1, help="constant-current V_t criterion, uA/um (default 0.1)")
+        g.add_argument("--iso-ioff", type=float, default=None, metavar="I_OFF",
+                       help="also I_on at this I_off (uA/um, e.g. 1e-3), as if V_t were tuned to it by a "
+                            "work-function shift: the fair comparison of devices with different V_t")
         g.add_argument("--output", action="store_true", help="also simulate the output curve for g_ds, r_o and gain")
 
     s = sub.add_parser("extract", help="figures of merit: V_t, SS, DIBL, I_on, I_off, g_m (and g_ds, gain)")

@@ -12,7 +12,7 @@ All sample output on this page was produced by the commands shown (default devic
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
 3. [The device and its options](#3-the-device-and-its-options)
-4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [delta layers, profiles from a file and combined types](#delta-layers-profiles-from-a-file-and-combined-types), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
+4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [delta layers, profiles from a file and combined types](#delta-layers-profiles-from-a-file-and-combined-types), [fair comparison: I_on at equal I_off](#fair-comparison-i_on-at-equal-i_off-and-where-the-leakage-flows), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
 7. [Output files and run logs](#7-output-files-and-run-logs)
@@ -520,6 +520,60 @@ no on-state), and the exit code is 3 (`compare`/`batch` show the status `no off-
 sweep marks the points). A result with DIBL > 300 mV/V or I_on/I_off < 100 gets a
 punch-through warning. Example: `light_body` at L = 60 nm turns off only at V_GS ≈ −0.9 V:
 V_t,sat −0.88 V, DIBL 640 mV/V, SS 295 mV/dec, I_on/I_off 12.
+
+### Fair comparison: I_on at equal I_off, and where the leakage flows
+
+**I_on at a fixed I_off** (`--iso-ioff`, in µA/µm). Most doping changes move V_t, and a
+higher V_t trades I_on for I_off, so raw I_on values compare V_t, not devices. In a process,
+V_t is tuned at the end (gate work function or a V_t implant), which slides the transfer curve
+along V_GS without changing its shape. pmmd-sim does the same:
+
+    dV = V_GS where I_D,sat = target,   I_on,iso = I_D,sat(V_on + dV)
+
+`dV` is the V_GS reading point; the V_t shift needed is −dV. The saturation sweep is extended
+above V_on (up to 1 V) or below `--vg-min` (to `--vg-floor`) when the target needs it.
+
+```bash
+pmmd-sim extract --L 60nm --iso-ioff 1e-3                       # I_on at I_off = 1 nA/µm
+pmmd-sim compare --types all --set L=60nm --set iso_ioff=1e-3 -j 2
+pmmd-sim sweep --param L --values 200nm,100nm,60nm --iso-ioff 1e-3
+```
+
+**The I_on–I_off trade-off** (`ion_ioff.csv` per run, `ion_ioff.png` in `compare`/`batch` and
+`sweep`): sliding dV traces each device's own trade-off line; the dot is the device as
+simulated, the star its I_on at the `--iso-ioff` target. A line higher up is a better device.
+
+**Leakage depth and L_met at it.** With the gate off (V_GS = 0, V_DS = V_on side), the drain
+current at mid-channel is split by depth (`leakage_depth.csv`); its current-weighted mean is
+`y_leak`. `lmet_depth.csv` (written with every doping) gives the junction distance at every
+depth, and `L_met,leak` = L_met(y_leak) is the channel length the leakage actually sees.
+
+| Type (L = 60 nm, target 1 nA/µm) | I_on | I_on,iso | dV | y_leak | L_met → L_met,leak |
+|---|---|---|---|---|---|
+| baseline | 1034 | 718 | −0.214 | 1.1 nm | 49.1 → 49.1 |
+| vt_implant | 958 | 732 | −0.154 | 0.9 nm | 49.9 → 49.9 |
+| heavy_body | 593 | **735** | +0.100 | 0.4 nm | 52.0 → 52.0 |
+| shallow_junction | 934 | 729 | −0.141 | 0.8 nm | 49.1 → 49.1 |
+| punch_stop | 966 | 720 | −0.168 | 0.9 nm | 49.1 → 49.1 |
+| halo_box | 966 | 730 | −0.160 | 0.9 nm | 49.1 → 49.1 |
+| combo_short_channel | 825 | 719 | −0.074 | 0.6 nm | 49.1 → 49.1 |
+| combo_process | 767 | 723 | −0.030 | 0.5 nm | 49.6 → 49.6 |
+| delta_ground_plane | 867 | 714 | −0.105 | 0.7 nm | 49.1 → 49.1 |
+| sd_extensions | 1159 | **669** | −0.327 | 1.8 nm | 40.3 → 39.3 |
+| diffused_sd | 1289 | **591** | −0.464 | 2.2 nm | 14.2 → 15.9 |
+| light_body | 1409 | nan | — | **10.4 nm** | 45.6 → 45.6 |
+
+- Raw I_on ranks heavy_body last (593) and diffused_sd first (1289). At equal leakage the
+  order turns over: heavy_body is among the best (735), diffused_sd the worst (591, −18 %).
+  The raw ranking only measured V_t.
+- All well-behaved types are within ±3 % at equal leakage; the doping mostly sets V_t and
+  short-channel immunity (DIBL), not current. Extensions and diffused S/D lose 7–18 %: their
+  worse SS and DIBL cost more than their shorter channel gains.
+- The leakage flows within ~1 nm of the surface in normal devices, deeper where the junctions
+  spread (2 nm) and at 10 nm in the punched-through light body, which never reaches 1 nA/µm
+  even at V_GS = −1.5 V.
+
+![I_on against I_off at L = 60 nm](docs/simulator/img/compare_ion_ioff.png)
 
 ### Grid
 

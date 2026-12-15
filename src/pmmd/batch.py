@@ -61,7 +61,9 @@ FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm"
                ("i_on", "I_on (uA/um)"), ("i_off", "I_off (uA/um)"), ("on_off", "I_on/I_off"),
                ("gm_max", "g_m,max (uS/um)"), ("gm_id_max", "g_m/I_D max (1/V)"),
                ("cgg_on", "C_gg (fF/um)"), ("ft_on", "f_T (GHz)"), ("gds_sat", "g_ds (uS/um)"),
-               ("ro", "r_o (V um/uA)"), ("intrinsic_gain", "gain g_m/g_ds (V/V)"), ("cgd_sat", "C_gd (fF/um)")]
+               ("ro", "r_o (V um/uA)"), ("intrinsic_gain", "gain g_m/g_ds (V/V)"), ("cgd_sat", "C_gd (fF/um)"),
+               ("i_on_iso", "I_on,iso (uA/um)"), ("dv_iso", "dV_iso (V)"), ("y_leak", "y_leak (nm)"),
+               ("lmet_leak", "L_met,leak (nm)")]
 BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on (uA/um)", "I_off (uA/um)",
               "g_m,max (uS/um)", "f_T (GHz)", "g_m/I_D max (1/V)", "C_gg (fF/um)", "g_ds (uS/um)",
               "gain g_m/g_ds (V/V)"]
@@ -229,6 +231,56 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
     return header, table
 
 
+def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> list[pathlib.Path]:
+    """ion_ioff.png: the I_on-I_off trade-off line of every variant (its transfer curve shifted
+    along V_GS, as a work-function change would), the simulated device as a dot, I_on,iso as a
+    star on the --iso-ioff line. Higher at the same I_off = the better device."""
+    import numpy as np
+
+    from .cli import figure
+    from .doping_plots import STYLES
+    curves = []
+    for r in results:
+        d = out / r["variant"]
+        if r["rc"] not in (0, 3) or not (d / "ion_ioff.csv").exists():
+            continue
+        _, rows = _read_csv(d / "ion_ioff.csv")
+        if len(rows) < 2:
+            continue
+        a = np.array([[float(v) for v in row] for row in rows])
+        fq = {}
+        if (d / "figures_of_merit.csv").exists():
+            _, fr = _read_csv(d / "figures_of_merit.csv")
+            fq = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
+        curves.append((r["variant"], a, fq))
+    if len(curves) < 1:
+        return []
+    plt, ieee = figure()
+    fig, ax = plt.subplots(figsize=ieee.figsize(1.3, 0.85))
+    target = None
+    for k, (name, a, fq) in enumerate(curves):
+        color, ls = plt.get_cmap("tab10")(k % 10), STYLES[(k // 10) % 4]
+        ax.semilogx(a[:, 1], a[:, 2], color=color, ls=ls, lw=0.9, label=name)
+        if "i_off" in fq and "i_on" in fq:
+            ax.plot(fq["i_off"], fq["i_on"], "o", color=color, ms=3)
+        if np.isfinite(fq.get("i_on_iso", np.nan)):
+            target = fq.get("iso_ioff", target)
+            ax.plot(target, fq["i_on_iso"], "*", color=color, ms=6)
+    if target:
+        ax.axvline(target, color="0.5", lw=0.6, ls=":")
+    ax.set_xlabel(r"$I_{off}$ at $V_{GS}$ = 0 ($\mu$A/$\mu$m)")
+    ax.set_ylabel(r"$I_{on}$ ($\mu$A/$\mu$m)")
+    ax.set_title("I$_{on}$-I$_{off}$ trade-off (line: V$_t$ shifted; dot: as simulated"
+                 + ("; star: --iso-ioff" if target else "") + ")", fontsize=6)
+    ax.legend(fontsize=5, ncol=1 if len(curves) <= 12 else 2, loc="upper left", bbox_to_anchor=(1.01, 1.0),
+              frameon=False)
+    fig.tight_layout()
+    fig.savefig(out / "ion_ioff.png", bbox_inches="tight")
+    if not keep_open:
+        plt.close(fig)
+    return [out / "ion_ioff.png"]
+
+
 def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) -> list[pathlib.Path]:
     """Doping comparison (doping_plots), I-V, design and figure-of-merit comparisons; files written."""
     from . import doping_plots
@@ -247,6 +299,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
             variants.append(v)
     if variants:
         files += doping_plots.draw(variants, out, view or doping_plots.View(), keep_open)
+    files += _tradeoff_plot(results, out, keep_open)
     for f, xl in (("idvg.csv", r"$V_{GS}$ (V)"), ("idvd.csv", r"$V_{DS}$ (V)")):
         have = [n for n in ok if (out / n / f).exists()]
         if not have:

@@ -3678,3 +3678,27 @@ cases:
   - stderr_contains: does not turn off
   - files: [figures_of_merit.csv, idvg.csv, extract.png]
   - file_contains: {file: run.log, text: no_off_state}
+- id: doping_lmet_depth
+  tags:
+  - smoke
+  - cli
+  - doping
+  description: L_met against depth is written with the doping (lmet_depth.csv); at the surface it equals L_met
+  args: [doping, --L, 100nm]
+  checks:
+  - exit_code: 0
+  - files: [lmet_depth.csv]
+  - csv_value: {file: lmet_depth.csv, column: L_met_nm, row: 0, expected: 89.121, abs: 0.01}
+- id: extract_iso_ioff_L60
+  tags:
+  - regression
+  - physics
+  description: I_on at I_off = 1 nA/um for the 60 nm baseline (curve read at V_on + dV), leakage depth and L_met at it
+  args: [extract, --L, 60nm, --iso-ioff, 1.0e-3]
+  checks:
+  - exit_code: 0
+  - files: [ion_ioff.csv, leakage_depth.csv, lmet_depth.csv]
+  - fom: {quantity: i_on_iso, expected: 718.0, rel: 0.02}
+  - fom: {quantity: dv_iso, expected: -0.214, abs: 0.005}
+  - fom: {quantity: y_leak, expected: 1.12, abs: 0.2}
+  - fom: {quantity: lmet_leak, expected: 49.12, abs: 0.2}
