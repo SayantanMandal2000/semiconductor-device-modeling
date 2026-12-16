@@ -103,7 +103,7 @@ ss, dibl = DG2D(20e-7).ss_dibl()                   # 0.089 V/dec, 0.196 V/V at L
 
 d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd-sim
 d.solve_dd(1.0, 1.0)                               # V_GS = 1 V, V_DS = 1 V
-d.drain_current() * 100                            # 737.4 uA/um
+d.drain_current() * 100                            # 670.9 uA/um
 ```
 
 ## Layout

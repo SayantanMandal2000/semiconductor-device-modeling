@@ -136,3 +136,16 @@ Actions it compares with the PR base or the previous commit, shows failures and 
 annotations on the commit or PR, writes the report (step table, testbench report, workflow CSV
 tables) to the job summary and uploads the logs as the `premerge-*` artifact. Add `premerge` as a
 required status check in a branch ruleset to block merging when it fails.
+
+## Updating references after a deliberate change
+
+When a change to the physics or the numerics moves results on purpose, run the whole
+testbench and let `tb/update_refs.py` update the expected values of the failing numeric
+checks (`csv_value` and `fom` only, by default within 20 %; tolerances are kept). Every other
+failure is listed for a human to look at. Review the diff before committing.
+
+```bash
+python tb/run_tb.py --tag all -j 2 --out /tmp/tb
+python tb/update_refs.py /tmp/tb/all_*/report.md --dry-run
+python tb/update_refs.py /tmp/tb/all_*/report.md --max-change 0.7
+```

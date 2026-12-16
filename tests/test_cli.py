@@ -48,7 +48,7 @@ def test_idvg_end_to_end(tmp_path, check, plot):
     i = np.array([float(r[1]) for r in rows])
     assert np.all(np.diff(i) > 0), "I_D must increase with V_GS"
     assert (out / "idvg.png").is_file() and (out / "run.log").is_file()
-    check("I_D(V_GS = 1 V, V_DS = 50 mV), L = 100 nm", i[-1], 181.4, rel=0.02, unit="uA/um")
+    check("I_D(V_GS = 1 V, V_DS = 50 mV), L = 100 nm", i[-1], 166.8, rel=0.02, unit="uA/um")
     import matplotlib.image as mpimg
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(5, 3)); ax.imshow(mpimg.imread(out / "idvg.png")); ax.axis("off")

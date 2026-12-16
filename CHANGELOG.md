@@ -10,6 +10,26 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Fixed: oxide capacitance (all results move)
+- The permittivity of the mesh edges was the average of the two node values, so the last
+  oxide cell above the Si/SiO2 interface used about (eps_ox + eps_Si)/2: C_ox came out ~7 %
+  too large (t_ox,eff 1.87 nm instead of 2 nm). Each edge now uses the material it lies in
+  (horizontal interface edges: weighted by the half-cell heights). A fixed interface charge
+  now shifts V_t by exactly -q Q / C_ox (-92.8 mV for 1e12 cm^-2; before -86.6).
+  Implant V_t shifts now match q D (1 - y/W)/C_ox within 1-3 % (before 6-7 % low).
+- Every result moves: at L = 100 nm V_t,lin 0.117 -> 0.133 V, DIBL 22.8 -> 23.9 mV/V,
+  I_on 738 -> 671 uA/um, I_off 4.7e-3 -> 3.0e-3, C_gg 1.697 -> 1.586 fF/um, g_m 1332 -> 1238;
+  at 60 nm V_t +12 mV, I_on 1034 -> 956, DIBL 75.6 -> 80.2. Trends and rankings are unchanged.
+- Testbench references (83 values), test references, the guide's tables and figures and the
+  README are regenerated. The Ward-Dutton C_gs range is now centred on the true 2/3 C_ox W L
+  (the simulation is ~9 % below it: finite inversion capacitance and pinch-off).
+- Fixed: `wf_3_extract` expected 18 rows of figures of merit (20 since the leakage depth).
+- Fixed: the subthreshold-swing fits of `vsfit` and a body-bias test failed with "fewer than
+  two points" on a coarse V_GS step; they fall back to a wider window like `extract`.
+- `scripts/regen_guide.sh` re-runs the simulations behind the guide and copies the figures;
+  `tb/update_refs.py` updates the expected values of failing numeric testbench checks from a
+  report (only csv_value/fom, within a size limit; everything else is listed for review).
+
 ### Added: physics and models
 - Mobility models in the drift-diffusion simulator, `DD2D(mobility=...)` and
   `pmmd-sim --mobility`:

@@ -1067,7 +1067,7 @@ def cmd_rsd(a) -> int:
 def cmd_vsfit(a) -> int:
     from . import compact
     from .constants import Q
-    from .extract import dibl, subthreshold_swing, vt_constant_current
+    from .extract import _ss_near_threshold, dibl, vt_constant_current
     d = out_dir(a, "vsfit"); start_log(d, "vsfit", a)
     say(f"virtual-source (MVS) model fit  |  {describe(a)}")
     vg = voltages(f"{a.vg_min}:{a.vg_max}:{a.vg_step}")
@@ -1091,7 +1091,7 @@ def cmd_vsfit(a) -> int:
     p = fit["params"]
     # reference values from the simulated curves
     lin, sat = curves[0][2], curves[1][2]
-    ss = subthreshold_swing(vg, lin, a.icrit / 1e3, a.icrit / 10)
+    ss = _ss_near_threshold(vg, lin, a.icrit)   # falls back to a wider window on a coarse V_GS step
     phit = make_device(a).vt
     ref = dict(n_ss=ss / (np.log(10) * phit),
                dibl=dibl(vt_constant_current(vg, lin, a.icrit), vt_constant_current(vg, sat, a.icrit),

@@ -144,13 +144,13 @@ cases:
       file: idvg.csv
       column: ID_uA_per_um_VDS_0.05V
       row: -1
-      expected: 181.4
+      expected: 166.84
       rel: 0.02
   - csv_value:
       file: idvg.csv
       column: ID_uA_per_um_VDS_0.05V
       row: 0
-      expected: 0.002439
+      expected: 0.0015036
       rel: 0.05
   - files:
     - logs/pmmd-sim/history.log
@@ -196,13 +196,13 @@ cases:
       file: idvd.csv
       column: ID_uA_per_um_VGS_1V
       row: 0
-      expected: 338.5
+      expected: 310.83
       rel: 0.02
   - csv_value:
       file: idvd.csv
       column: ID_uA_per_um_VGS_1V
       row: -1
-      expected: 661.7
+      expected: 601.94
       rel: 0.02
 - id: idvg_no_plot
   tags:
@@ -356,11 +356,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.2046
+      expected: 0.22569
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.1977
+      expected: 0.21843
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -372,11 +372,11 @@ cases:
       abs: 2.0
   - fom:
       quantity: i_on
-      expected: 254.1
+      expected: 225.26
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.0001702
+      expected: 9.8199e-05
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -417,11 +417,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.1729
+      expected: 0.19122
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.1648
+      expected: 0.1832
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -433,11 +433,11 @@ cases:
       abs: 2.0
   - fom:
       quantity: i_on
-      expected: 455.1
+      expected: 407.57
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.0004932
+      expected: 0.00028698
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -471,11 +471,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.1172
+      expected: 0.1339
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.0946
+      expected: 0.11076
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -489,7 +489,7 @@ cases:
       rel: 0.03
   - fom:
       quantity: cgg_on
-      expected: 1.69
+      expected: 1.5785
       rel: 0.03
   - fom:
       quantity: ft_on
@@ -501,11 +501,11 @@ cases:
       abs: 2.4
   - fom:
       quantity: i_on
-      expected: 738.5
+      expected: 670.87
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.004782
+      expected: 0.0029743
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -669,7 +669,7 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.0165
+      expected: 0.027615
       abs: 0.01
   - fom:
       quantity: vt_sat
@@ -685,11 +685,11 @@ cases:
       abs: 7.7
   - fom:
       quantity: i_on
-      expected: 1035.5
+      expected: 955.55
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.5175
+      expected: 0.4015
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -741,7 +741,7 @@ cases:
       abs: 32.2
   - fom:
       quantity: i_on
-      expected: 1358.0
+      expected: 1271.0
       rel: 0.03
   - fom:
       quantity: i_off
@@ -781,11 +781,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.053
+      expected: 0.064827
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.0354
+      expected: 0.046885
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -797,11 +797,11 @@ cases:
       abs: 2.0
   - fom:
       quantity: i_on
-      expected: 1079.0
+      expected: 991.24
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.03117
+      expected: 0.021439
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -837,15 +837,15 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.2456
+      expected: 0.27101
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.2131
+      expected: 0.23774
       abs: 0.01
   - fom:
       quantity: ss_lin
-      expected: 76.79
+      expected: 79.683
       rel: 0.03
   - fom:
       quantity: dibl
@@ -853,11 +853,11 @@ cases:
       abs: 3.4
   - fom:
       quantity: i_on
-      expected: 390.2
+      expected: 344.1
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.0001765
+      expected: 9.4642e-05
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -911,11 +911,11 @@ cases:
       abs: 3.6
   - fom:
       quantity: i_on
-      expected: 897.5
+      expected: 828.11
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.2195
+      expected: 0.16078
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -951,11 +951,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.264
+      expected: 0.28982
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.2503
+      expected: 0.27562
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -967,11 +967,11 @@ cases:
       abs: 2.0
   - fom:
       quantity: i_on
-      expected: 522.3
+      expected: 457.43
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 4.701e-05
+      expected: 2.4255e-05
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -1007,11 +1007,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.1325
+      expected: 0.14963
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.1148
+      expected: 0.13198
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -1023,11 +1023,11 @@ cases:
       abs: 2.0
   - fom:
       quantity: i_on
-      expected: 694.9
+      expected: 628.44
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.002576
+      expected: 0.0015574
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -1063,11 +1063,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.1021
+      expected: 0.11849
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.0736
+      expected: 0.087928
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -1079,11 +1079,11 @@ cases:
       abs: 3.0
   - fom:
       quantity: i_on
-      expected: 776.8
+      expected: 708.81
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.009334
+      expected: 0.0060016
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -1119,11 +1119,11 @@ cases:
     - run.log
   - fom:
       quantity: vt_lin
-      expected: 0.139
+      expected: 0.1555
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.1137
+      expected: 0.13
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -1135,11 +1135,11 @@ cases:
       abs: 2.7
   - fom:
       quantity: i_on
-      expected: 536.7
+      expected: 486.38
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.002661
+      expected: 0.0016597
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -1982,11 +1982,11 @@ cases:
   - exit_code: 0
   - fom:
       quantity: vt_lin
-      expected: 0.125
+      expected: 0.14109
       abs: 0.01
   - fom:
       quantity: vt_sat
-      expected: 0.1007
+      expected: 0.11669
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -1998,11 +1998,11 @@ cases:
       abs: 2.6
   - fom:
       quantity: i_on
-      expected: 575.9
+      expected: 540.11
       rel: 0.03
   - fom:
       quantity: i_off
-      expected: 0.003989
+      expected: 0.0025138
       rel: 0.1
   - fom:
       quantity: ss_lin
@@ -2067,7 +2067,7 @@ cases:
   - exit_code: 0
   - fom:
       quantity: vt_lin
-      expected: 0.1196
+      expected: 0.13632
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -2075,7 +2075,7 @@ cases:
       rel: 0.03
   - fom:
       quantity: i_on
-      expected: 687.7
+      expected: 625.92
       rel: 0.03
   - fom:
       quantity: ss_lin
@@ -2518,7 +2518,7 @@ cases:
       file: body_effect.csv
       column: value
       row: 0
-      expected: 0.2509
+      expected: 0.26795
       rel: 0.03
   - compare:
       a:
@@ -2566,7 +2566,7 @@ cases:
       file: mueff.csv
       column: mu_eff_cm2_per_Vs
       row: 2
-      expected: 191.68
+      expected: 206.73
       rel: 0.02
   - csv_range:
       file: mueff.csv
@@ -2643,13 +2643,13 @@ cases:
       file: idvg.csv
       column: ID_uA_per_um_VDS_1V
       row: 10
-      expected: 737.5
+      expected: 670.87
       rel: 0.01
   - csv_value:
       file: idvg.csv
       column: ID_uA_per_um_VDS_0.05V
       row: 10
-      expected: 181.5
+      expected: 166.85
       rel: 0.01
   - csv_range:
       file: small_signal_VDS_1V.csv
@@ -2729,10 +2729,10 @@ cases:
     - run.json
   - csv_rows:
       file: figures_of_merit.csv
-      rows: 18
+      rows: 20
   - fom:
       quantity: vt_lin
-      expected: 0.1166
+      expected: 0.13324
       abs: 0.01
   - fom:
       quantity: ss_lin
@@ -2740,11 +2740,11 @@ cases:
       rel: 0.03
   - fom:
       quantity: dibl
-      expected: 22.79
+      expected: 23.937
       rel: 0.05
   - fom:
       quantity: i_on
-      expected: 737.5
+      expected: 670.87
       rel: 0.01
   - fom:
       quantity: gm_id_max
@@ -2752,7 +2752,7 @@ cases:
       rel: 0.03
   - fom:
       quantity: cgg_on
-      expected: 1.697
+      expected: 1.586
       rel: 0.03
   - fom:
       quantity: ft_on
@@ -2858,7 +2858,7 @@ cases:
       file: body_effect.csv
       column: value
       row: 0
-      expected: 0.2617
+      expected: 0.27768
       rel: 0.03
 - id: wf_6_mueff
   tags:
@@ -2890,7 +2890,7 @@ cases:
       file: mueff.csv
       column: mu_eff_cm2_per_Vs
       row: 2
-      expected: 191.7
+      expected: 206.73
       rel: 0.02
 - id: wf_7_maps
   tags:
@@ -2958,13 +2958,13 @@ cases:
       file: op.csv
       column: id_uA_per_um
       row: 0
-      expected: 737.5
+      expected: 670.88
       rel: 0.01
   - csv_value:
       file: op.csv
       column: vth_V
       row: 0
-      expected: 0.0949
+      expected: 0.11076
       abs: 0.005
   - csv_rows:
       file: dc.csv
@@ -3136,7 +3136,7 @@ cases:
   - regression
   - physics
   - ac
-  description: 'AC, L = 400 nm in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L (Meyer, Ward-Dutton)'
+  description: 'AC, L = 400 nm in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L (Meyer, Ward-Dutton); 2/3 C_ox W L = 4.60 fF/um, the simulation is ~9 % below it (finite inversion capacitance, pinch-off at V_DS = 1.5 V)'
   args:
   - ac
   - --L
@@ -3153,7 +3153,7 @@ cases:
   - csv_range:
       file: cv.csv
       column: Cgs_fF_per_um
-      min: 4.28
+      min: 3.91
       max: 4.83
   - csv_range:
       file: cv.csv
@@ -3206,7 +3206,7 @@ cases:
   - files: [doping.csv, doping.png, idvg.csv]
   - csv_value: {file: doping.csv, column: NA_cm3, row: 0, expected: 1.5e+18, rel: 1.0e-6}
   - csv_range: {file: doping.csv, column: NA_cm3, min: 1.0e+18, max: 4.0e+18}
-  - csv_value: {file: idvg.csv, column: ID_uA_per_um_VDS_0.05V, row: -1, expected: 163.7, rel: 0.02}
+  - csv_value: {file: idvg.csv, column: ID_uA_per_um_VDS_0.05V, row: -1, expected: 149.48, rel: 0.02}
 - id: dope_alias_na
   tags:
   - smoke
@@ -3262,7 +3262,7 @@ cases:
   args: [extract, --dope, uniform:p:5e17:surface:15nm]
   checks:
   - exit_code: 0
-  - fom: {quantity: vt_lin, expected: 0.173, abs: 0.01}
+  - fom: {quantity: vt_lin, expected: 0.19199, abs: 0.01}
   - compare:
       a: {fom: vt_lin}
       b: {case: dope_surface_vt_ref, fom: vt_lin}
@@ -3278,7 +3278,7 @@ cases:
   args: [extract]
   checks:
   - exit_code: 0
-  - fom: {quantity: vt_lin, expected: 0.1166, abs: 0.005}
+  - fom: {quantity: vt_lin, expected: 0.13324, abs: 0.005}
 - id: dope_command
   tags:
   - smoke
@@ -3338,8 +3338,8 @@ cases:
   - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: 'V_t,lin (V)', direction: decreasing}
   - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: DIBL (mV/V), direction: increasing}
   - csv_trend: {file: sweep.csv, x: sd_sigma (nm), y: I_on (uA/um), direction: increasing}
-  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1166, abs: 0.002}
-  - csv_value: {file: sweep.csv, column: DIBL (mV/V), row: -1, expected: 26.26, abs: 0.5}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.13324, abs: 0.002}
+  - csv_value: {file: sweep.csv, column: DIBL (mV/V), row: -1, expected: 27.952, abs: 0.5}
 - id: dope_underlap
   tags:
   - regression
@@ -3349,7 +3349,7 @@ cases:
   args: [extract, --ov, -6nm]
   checks:
   - exit_code: 0
-  - fom: {quantity: i_on, expected: 718.2, rel: 0.01}
+  - fom: {quantity: i_on, expected: 656.22, rel: 0.01}
   - compare:
       a: {fom: i_on}
       b: {case: dope_surface_vt_ref, fom: i_on}
@@ -3428,9 +3428,9 @@ cases:
   checks:
   - exit_code: 0
   - files: [summary.csv, fom_compare.png, idvg_compare.png, doping_compare.png]
-  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 0, expected: 0.1166, abs: 0.002}
-  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1732, abs: 0.002}
-  - csv_value: {file: summary.csv, column: DIBL (mV/V), row: 2, expected: 16.17, abs: 0.3}
+  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 0, expected: 0.13324, abs: 0.002}
+  - csv_value: {file: summary.csv, column: 'V_t,lin (V)', row: 1, expected: 0.19199, abs: 0.002}
+  - csv_value: {file: summary.csv, column: DIBL (mV/V), row: 2, expected: 17.122, abs: 0.3}
 - id: compare_types_sweep
   tags:
   - regression
@@ -3459,9 +3459,9 @@ cases:
   - exit_code: 0
   - files: [summary.csv, design_compare.png, idvd_compare.png, idvg_compare.png, fom_compare.png, baseline/design.png,
             baseline/idvd.csv, baseline/gds.csv, baseline/small_signal.csv]
-  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 0, expected: 25.04, rel: 0.02}
-  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 1, expected: 33.31, rel: 0.02}
-  - csv_value: {file: summary.csv, column: g_ds (uS/um), row: 1, expected: 39.26, rel: 0.02}
+  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 0, expected: 24.256, rel: 0.02}
+  - csv_value: {file: summary.csv, column: gain g_m/g_ds (V/V), row: 1, expected: 32.284, rel: 0.02}
+  - csv_value: {file: summary.csv, column: g_ds (uS/um), row: 1, expected: 37.606, rel: 0.02}
   - csv_rows: {file: baseline/idvd.csv, rows: 21}
 - id: dope_gauss_cli
   tags:
@@ -3536,8 +3536,8 @@ cases:
   checks:
   - exit_code: 0
   - files: [sweep.csv, sweep.png, sweep_doping.png, sweep_doping.csv]
-  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.123, abs: 0.003}
-  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 2, expected: 0.245, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.14033, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 2, expected: 0.2698, abs: 0.003}
   - csv_trend: {file: sweep.csv, x: dope, y: 'V_t,lin (V)', direction: increasing}
 - id: dope_erfc_cli
   tags:
@@ -3599,8 +3599,8 @@ cases:
   checks:
   - exit_code: 0
   - files: [sweep.csv, sweep.png, sweep_doping.png, sweep_doping.csv]
-  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.0925, abs: 0.003}
-  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.1115, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 0, expected: 0.10866, abs: 0.003}
+  - csv_value: {file: sweep.csv, column: 'V_t,lin (V)', row: 1, expected: 0.12877, abs: 0.003}
   - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'V_t,lin (V)', direction: increasing}
   - csv_trend: {file: sweep.csv, x: 'dope (s)', y: 'I_off (uA/um)', direction: decreasing}
 - id: compare_doping_views
@@ -3698,7 +3698,7 @@ cases:
   checks:
   - exit_code: 0
   - files: [ion_ioff.csv, leakage_depth.csv, lmet_depth.csv]
-  - fom: {quantity: i_on_iso, expected: 718.0, rel: 0.02}
+  - fom: {quantity: i_on_iso, expected: 667.87, rel: 0.02}
   - fom: {quantity: dv_iso, expected: -0.214, abs: 0.005}
   - fom: {quantity: y_leak, expected: 1.12, abs: 0.2}
   - fom: {quantity: lmet_leak, expected: 49.12, abs: 0.2}

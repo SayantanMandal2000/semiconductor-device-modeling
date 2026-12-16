@@ -96,8 +96,8 @@ def test_cli_session_dc_and_parametric(tmp_path, capsys):
 @pytest.mark.slow
 def test_operating_point_matches_extract(check, check_range):
     op = ade.operating_point({**ade.DEFAULT_STATE["design_variables"]})
-    check("ADE op: I_D at V_GS = V_DS = 1 V (= extract I_on)", op["id"], 737.5, rel=0.01, unit="uA/um")
-    check("ADE op: V_th at V_DS = 1 V (= extract V_t,sat)", op["vth"], 0.0949, abs=0.005, unit="V")
+    check("ADE op: I_D at V_GS = V_DS = 1 V (= extract I_on)", op["id"], 670.9, rel=0.01, unit="uA/um")
+    check("ADE op: V_th at V_DS = 1 V (= extract V_t,sat)", op["vth"], 0.1108, abs=0.005, unit="V")
     check_range("ADE op: intrinsic gain gm/gds", op["gain"], 20, 35)
     check_range("ADE op: f_T", op["ft"], 100, 150, unit="GHz")
     assert op["region"] == "saturation"

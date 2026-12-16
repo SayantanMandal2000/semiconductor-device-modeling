@@ -93,4 +93,4 @@ def test_adaptive_bias_stepping_rescues_a_hard_step(check):
     split.solve_dd(1.0, 0.05)
     split.solve_dd(1.0, 1.0, maxit=80)
     assert split.converged and split.splits >= 1
-    check("I_D after adaptive stepping (golden I_on)", split.drain_current() * 1e2, 738.5, rel=0.003, unit="uA/um")
+    check("I_D after adaptive stepping (golden I_on)", split.drain_current() * 1e2, 670.9, rel=0.003, unit="uA/um")

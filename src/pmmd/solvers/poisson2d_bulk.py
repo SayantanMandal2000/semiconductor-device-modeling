@@ -320,7 +320,17 @@ class MOS2D:
         hx, hy = np.diff(x), np.diff(y)
         wx = np.zeros(nx); wx[:-1] += hx / 2; wx[1:] += hx / 2
         wy = np.zeros(ny); wy[:-1] += hy / 2; wy[1:] += hy / 2
-        ex = 0.5 * (s.eps[:-1, :] + s.eps[1:, :]); ey = 0.5 * (s.eps[:, :-1] + s.eps[:, 1:])
+        # permittivity of each edge = the material it lies in: a vertical edge is all oxide or all
+        # silicon; a horizontal edge on the interface row has half a cell of each above and below,
+        # weighted by their heights (a node average would put eps of ~(ox+si)/2 into the last
+        # oxide cell and make C_ox several % too large)
+        ed, ymid = s.kd * EPS0, 0.5 * (y[:-1] + y[1:])
+        ey = np.broadcast_to(np.where(ymid < 0, ed, EPS_SI)[None, :], (nx, ny - 1))
+        j_if = int(np.argmin(np.abs(y)))
+        er = np.where(y > 1e-12, EPS_SI, ed).astype(float)
+        if 0 < j_if < ny - 1:
+            er[j_if] = (ed * hy[j_if - 1] + EPS_SI * hy[j_if]) / (hy[j_if - 1] + hy[j_if])
+        ex = np.broadcast_to(er[None, :], (nx - 1, ny))
         I, J = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
         rows, cols, vals = [], [], []
         for c, a, b in [(ex * wy[None, :] / hx[:, None], idx(I[:-1], J[:-1]), idx(I[1:], J[1:])),

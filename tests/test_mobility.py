@@ -27,7 +27,7 @@ def test_unknown_model_rejected():
 def test_constant_model_is_unchanged(check):
     d = dev(vsat=1e7)
     d.solve_dd(0.25, 0.05); d.solve_dd(0.5, 0.05); d.solve_dd(0.75, 0.05); d.solve_dd(1.0, 0.05)
-    check("constant mobility: I_D(1 V, 50 mV) [golden, v0.2.0]", d.drain_current() * 1e2, 181.4, rel=0.005,
+    check("constant mobility: I_D(1 V, 50 mV) [golden, C_ox fix]", d.drain_current() * 1e2, 166.84, rel=0.005,
           unit="uA/um")
 
 
