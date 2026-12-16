@@ -3740,3 +3740,25 @@ cases:
   - exit_code: 0
   - fom: {quantity: ss_lin, expected: 77.45, abs: 0.5}
   - fom: {quantity: vt_lin, expected: 0.3033, abs: 0.004}
+- id: gate_low_overdrive_warning
+  tags:
+  - regression
+  - physics
+  description: a TiN gate on the 1e18 body at 60 nm gives V_t,lin ~0.63 V; the low overdrive is warned about with the work function that would give 0.3 V
+  args: [extract, --L, 60nm, --gate, TiN]
+  checks:
+  - exit_code: 0
+  - stdout_contains: of overdrive
+  - fom: {quantity: phi_m, expected: 4.65, abs: 0.001}
+  - fom: {quantity: vt_lin, expected: 0.6272, abs: 0.004}
+- id: gate_vt_target
+  tags:
+  - regression
+  - physics
+  description: --vt-target 0.3 tunes the work function (one-for-one shift) from TiN to 4.32 eV (nearest Ti) and hits V_t,lin = 0.300 V
+  args: [extract, --L, 60nm, --gate, TiN, --vt-target, '0.3']
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'nearest gate: Ti (4.33 eV)'
+  - fom: {quantity: vt_lin, expected: 0.300, abs: 0.002}
+  - fom: {quantity: phi_m, expected: 4.323, abs: 0.003}

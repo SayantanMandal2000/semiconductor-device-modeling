@@ -44,7 +44,7 @@ def design_figure(_out, entries, title: str = ""):
             for j in (1, 2):
                 vds = h[j].rsplit("_", 1)[-1]
                 kw = dict(color=color, ls=STYLES[j - 1], label=f"{tag}{vds}")
-                ax[0].semilogy(d[:, 0], np.maximum(d[:, j], 1e-9), **kw)
+                ax[0].semilogy(d[:, 0], np.where(d[:, j] > 1e-9, d[:, j], np.nan), **kw)   # no floor plateau
                 ax[1].plot(d[:, 0], d[:, j], **kw)
         h, d = _read(folder / "idvd.csv")
         if d is not None:

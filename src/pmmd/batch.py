@@ -62,7 +62,8 @@ FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm"
                ("gm_max", "g_m,max (uS/um)"), ("gm_id_max", "g_m/I_D max (1/V)"),
                ("cgg_on", "C_gg (fF/um)"), ("ft_on", "f_T (GHz)"), ("gds_sat", "g_ds (uS/um)"),
                ("ro", "r_o (V um/uA)"), ("intrinsic_gain", "gain g_m/g_ds (V/V)"), ("cgd_sat", "C_gd (fF/um)"),
-               ("i_on_iso", "I_on,iso (uA/um)"), ("dv_iso", "dV_iso (V)"), ("y_leak", "y_leak (nm)"),
+               ("i_on_iso", "I_on,iso (uA/um)"), ("dv_iso", "dV_iso (V)"), ("phi_m", "phi_m (eV)"),
+               ("qf", "Q_f (cm^-2)"), ("dit", "D_it (cm^-2/eV)"), ("y_leak", "y_leak (nm)"),
                ("lmet_leak", "L_met,leak (nm)")]
 BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on (uA/um)", "I_off (uA/um)",
               "g_m,max (uS/um)", "f_T (GHz)", "g_m/I_D max (1/V)", "C_gg (fF/um)", "g_ds (uS/um)",
@@ -284,7 +285,7 @@ def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> l
 def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) -> list[pathlib.Path]:
     """Doping comparison (doping_plots), I-V, design and figure-of-merit comparisons; files written."""
     from . import doping_plots
-    from .cli import figure
+    from .cli import above_floor, figure, mark_floor
     import numpy as np
     plt, ieee = figure()
     cmap = plt.get_cmap("tab10")
@@ -305,6 +306,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
         if not have:
             continue
         log = f == "idvg.csv"
+        floored: list = []
         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
         styles = ["-", "--", ":", "-."]
         for k, name in enumerate(have):
@@ -312,10 +314,13 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
             data = np.array([[float(v) for v in r] for r in rows])
             for j, col in enumerate(h[1:], 1):
                 lab = f"{name}, {col.rsplit('_', 1)[-1]}"
-                y = np.maximum(data[:, j], 1e-9) if log else data[:, j]
+                y = above_floor(data[:, j]) if log else data[:, j]
                 ax.plot(data[:, 0], y, color=color(k), ls=styles[(j - 1) % 4], label=lab)
+                if log:
+                    floored.append(data[:, j])
         if log:
             ax.set_yscale("log")
+            mark_floor(ax, *floored)
         ax.set(xlabel=xl, ylabel=r"$I_D$ ($\mu$A/$\mu$m)")
         ax.legend(fontsize=4)
         fig.tight_layout()

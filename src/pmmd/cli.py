@@ -236,8 +236,23 @@ def _warn_once(key, text: str) -> None:
 
 
 # gate work functions (eV), typical values: they depend on the deposition and the dielectric
-GATES = {"n+poly": 4.05, "p+poly": 5.17, "midgap": 4.61, "Al": 4.28, "TaN": 4.40, "W": 4.55, "TiN": 4.65,
-         "Pt": 5.65}
+GATES = {"n+poly": 4.05, "Al": 4.28, "Ti": 4.33, "TaN": 4.40, "W": 4.55, "Mo": 4.60, "HfN": 4.60,
+         "midgap": 4.61, "TiN": 4.65, "Au": 5.10, "Ni": 5.15, "p+poly": 5.17, "Pt": 5.65}
+
+
+def nearest_gate(phi: float) -> str:
+    """The listed gate material closest to a work function, e.g. 'TaN (4.40 eV)'."""
+    k = min(GATES, key=lambda g: abs(GATES[g] - phi))
+    return f"{k} ({GATES[k]:.2f} eV)"
+
+
+def gate_note(a, phi_m: float | None = None) -> str:
+    """Short text of a non-default gate stack for plot titles ('' for the ideal n+ poly gate);
+    ``phi_m`` overrides the work function (e.g. the one --vt-target found)."""
+    pm, qf, dit = gate_phi_m(a) if phi_m is None else phi_m, getattr(a, "qf", 0.0), getattr(a, "dit", 0.0)
+    parts = ([f"$\\phi_m$ = {pm:.2f} eV"] if pm is not None and abs(pm - 4.05) > 1e-9 else []) + \
+            ([f"$Q_f$ = {qf:.2g}"] if qf else []) + ([f"$D_{{it}}$ = {dit:.2g}"] if dit else [])
+    return ", ".join(parts)
 
 
 def gate_material(text: str) -> float:
@@ -427,12 +442,59 @@ def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
             w.writerow([f"{v:.6g}" if isinstance(v, (float, np.floating)) else v for v in r])
 
 
+I_FLOOR = 1e-9         # uA/um: below this a simulated current is numerical noise (not drawn)
+
+
+def above_floor(i):
+    """Currents with the values at or below I_FLOOR (noise, zero, negative) as nan, so a log
+    plot does not draw a false plateau there."""
+    i = np.asarray(i, dtype=float)
+    return np.where(i > I_FLOOR, i, np.nan)
+
+
+def mark_floor(ax, *curves) -> None:
+    """A dotted line at I_FLOOR when some point of the curves was hidden by above_floor."""
+    if any(np.any(np.asarray(c, dtype=float) <= I_FLOOR) for c in curves):
+        ax.axhline(I_FLOOR, color="0.6", lw=0.5, ls=":")
+        ax.annotate("numerical floor", (0.02, I_FLOOR), xycoords=("axes fraction", "data"), fontsize=5,
+                    color="0.5", va="bottom")
+
+
 def table(header: list[str], rows, fmt: list[str]) -> str:
     cells = [[f.format(v) if isinstance(v, (int, float, np.floating)) else str(v) for v, f in zip(r, fmt, strict=True)]
              for r in rows]
     w = [max(len(h), *(len(c[i]) for c in cells)) for i, h in enumerate(header)]
     line = "  ".join(h.rjust(w[i]) for i, h in enumerate(header))
     return "\n".join([line, "-" * len(line)] + ["  ".join(c[i].rjust(w[i]) for i in range(len(w))) for c in cells])
+
+
+SUMMARY_KEY = ["variant", "status", "time (s)", "L_met (nm)", "V_t,lin (V)", "SS (mV/dec)", "DIBL (mV/V)",
+               "I_on (uA/um)", "I_off (uA/um)", "I_on,iso (uA/um)", "phi_m (eV)", "g_m,max (uS/um)",
+               "gain g_m/g_ds (V/V)", "f_T (GHz)"]
+
+
+def fitted_table(header: list[str], rows, fmt: list[str], wide: bool = False) -> str:
+    """table() limited to the terminal width: the key columns (SUMMARY_KEY) first, then the others
+    while they fit, in their original order; all of them with ``wide``. A note says how many
+    columns were left out (they are all in the CSV)."""
+    import shutil
+    width = shutil.get_terminal_size((160, 24)).columns
+    full = table(header, rows, fmt)
+    if wide or max(len(ln) for ln in full.split("\n")) <= width:
+        return full
+    cells = [[f.format(v) if isinstance(v, (int, float, np.floating)) else str(v) for v, f in zip(r, fmt, strict=True)]
+             for r in rows]
+    w = [max(len(h), *(len(c[i]) for c in cells)) + 2 for i, h in enumerate(header)]
+    order = [header.index(h) for h in SUMMARY_KEY if h in header]
+    order += [i for i in range(len(header)) if i not in order]
+    keep, used = [], 0
+    for i in order:
+        if used + w[i] <= width or len(keep) < 2:
+            keep.append(i); used += w[i]
+    keep.sort()
+    out = table([header[i] for i in keep], [[r[i] for i in keep] for r in rows], [fmt[i] for i in keep])
+    left = len(header) - len(keep)
+    return out + (f"\n({left} more column(s) in summary.csv; --wide prints them all)" if left else "")
 
 
 def say(text: str = "") -> None:
@@ -570,12 +632,42 @@ def cmd_idvd(a) -> int:
     return 0
 
 
+def tune_work_function(a, target: float, verbose: bool = True):
+    """A copy of ``a`` with the gate work function that gives V_t,lin = target. The work function
+    slides the transfer curve one-for-one along V_GS (also with Q_f and D_it, whose charge depends
+    on the surface potential, not on V_G), so one extraction gives the shift needed."""
+    import copy
+    b = copy.copy(a)
+    b.vt_target, b.iso_ioff = None, None
+    pm0 = gate_phi_m(a)
+    pm0 = 4.05 if pm0 is None else pm0
+    r0, _ = figures_of_merit(b, verbose=False)
+    if not np.isfinite(r0["vt_lin"]):
+        raise ValueError(f"--vt-target {target:g}: V_t,lin of the untuned device was not found "
+                         f"({r0.get('warning', 'no crossing of I_crit')})")
+    pm = pm0 - (r0["vt_lin"] - target)
+    b = copy.copy(a)
+    b.phi_m, b.gate, b.vt_target = pm, None, None
+    b.tuned_from = (pm0, r0["vt_lin"])
+    if verbose:
+        say(f"  --vt-target {target:g} V: V_t,lin was {r0['vt_lin']:.4f} V with phi_m = {pm0:.3f} eV; "
+            f"phi_m = {pm:.3f} eV gives the target (nearest gate: {nearest_gate(pm)})")
+    from .logs import event
+    event(LOG, logging.INFO, "vt_target", target=target, phi_m_before=pm0, vt_before=float(r0["vt_lin"]),
+          phi_m=float(pm), nearest=nearest_gate(pm))
+    return b
+
+
+VT_MAX_FRACTION = 0.5       # a V_t,lin above this fraction of V_on gets a warning (little on-current)
 PUNCH_DIBL = 0.3            # V/V: above this (or I_on/I_off below PUNCH_ON_OFF) a punch-through warning
 PUNCH_ON_OFF = 100.0
 
 
 def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     from .extract import figures_of_merit as fom
+    target = getattr(a, "vt_target", None)
+    if target is not None:
+        a = tune_work_function(a, target, verbose)
     vgs = voltages(f"{a.vg_min}:{a.von}:{a.vg_step}") if a.von > a.vg_min else np.array([])
     if len(vgs) < 3:
         raise ValueError(f"the V_GS sweep --vg-min {a.vg_min:g} .. --von {a.von:g} in steps of {a.vg_step:g} V "
@@ -610,6 +702,21 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
               vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
               qg_out=np.array(qg_out) if out is not None else None)
     res.update({k: v for k, v in iso.items() if k in ("i_on_iso", "dv_iso", "iso_ioff")})
+    pm = gate_phi_m(a)
+    res["phi_m"] = 4.05 if pm is None else float(pm)                  # the gate stack used
+    for k in ("qf", "dit"):
+        if getattr(a, k, 0.0):
+            res[k] = float(getattr(a, k))
+    if (np.isfinite(res["vt_lin"]) and res["vt_lin"] > VT_MAX_FRACTION * a.von
+            and getattr(a, "tuned_from", None) is None):
+        want = res["phi_m"] - (res["vt_lin"] - 0.3)
+        msg = (f"V_t,lin {res['vt_lin']:.3f} V leaves only {a.von - res['vt_lin']:.2f} V of overdrive at V_on = "
+               f"{a.von:g} V: I_on will be low. For V_t = 0.3 V use phi_m = {want:.2f} eV (nearest: "
+               f"{nearest_gate(want)}), --vt-target 0.3, or a lighter body")
+        if verbose:
+            say(f"  warning: {msg}")
+        from .logs import event as _event
+        _event(LOG, logging.WARNING, "low_overdrive", message=msg)
     if "y_mean" in probe:
         res.update(y_leak=probe["y_mean"] * 1e7, lmet_leak=probe["lmet_leak"] * 1e7)
     from .logs import event
@@ -718,6 +825,9 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("iso_ioff", "I_off target (--iso-ioff)", "uA/um", "{:.3g}", 1),
             ("i_on_iso", "I_on at the I_off target", "uA/um", "{:.4g}", 1),
             ("dv_iso", "V_GS where I_D,sat = target (V_t shift = -this)", "V", "{:+.3f}", 1),
+            ("phi_m", "gate work function", "eV", "{:.3f}", 1),
+            ("qf", "fixed oxide charge Q_f", "cm^-2", "{:.3g}", 1),
+            ("dit", "interface-trap density D_it", "cm^-2 eV^-1", "{:.3g}", 1),
             ("y_leak", "leakage depth (off state, mid-channel)", "nm", "{:.2f}", 1),
             ("lmet_leak", "L_met at the leakage depth", "nm", "{:.2f}", 1)]
 
@@ -741,15 +851,17 @@ def cmd_extract(a) -> int:
     if not a.no_plot:
         plt, ieee = figure()
         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
-        ax.semilogy(data["vgs"], data["lin"], label=f"$V_{{DS}}$ = {a.vds_lin:g} V")
-        ax.semilogy(data["vgs"], data["sat"], label=f"$V_{{DS}}$ = {a.vds_sat:g} V")
+        ax.semilogy(data["vgs"], above_floor(data["lin"]), label=f"$V_{{DS}}$ = {a.vds_lin:g} V")
+        ax.semilogy(data["vgs"], above_floor(data["sat"]), label=f"$V_{{DS}}$ = {a.vds_sat:g} V")
+        mark_floor(ax, data["lin"], data["sat"])
         ax.axhline(a.icrit, color="0.5", lw=0.6)
         for v in (res["vt_lin"], res["vt_sat"]):
             if np.isfinite(v):
                 ax.axvline(v, color="0.5", lw=0.6, ls=":")
         ax.set_xlabel("$V_{GS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend()
+        note = gate_note(a, res.get("phi_m"))
         ax.set_title(f"L = {a.L * 1e7:g} nm: SS = {res['ss_lin'] * 1e3:.0f} mV/dec, "
-                     f"DIBL = {res['dibl'] * 1e3:.0f} mV/V", fontsize=7)
+                     f"DIBL = {res['dibl'] * 1e3:.0f} mV/V" + (f"\n{note}" if note else ""), fontsize=7)
         fig.tight_layout(); fig.savefig(d / "extract.png")
     say(f"results: {d}")
     return _fom_status(res)
@@ -1307,7 +1419,10 @@ def cmd_sweep(a) -> int:
         dope_unit = nums[0][1]
         _sweep_doping_plot(a, d, raw, filled)
     rows, results, no_off = [], [], []
-    sweep_extra = SWEEP_EXTRA + ([("i_on_iso", "I_on,iso (uA/um)")] if getattr(a, "iso_ioff", None) else [])
+    sweep_extra = SWEEP_EXTRA + ([("i_on_iso", "I_on,iso (uA/um)")] if getattr(a, "iso_ioff", None) else []) \
+        + ([("phi_m", "phi_m (eV)")] if getattr(a, "vt_target", None) is not None else [])
+    if getattr(a, "vt_target", None) is not None and a.param in ("phi_m", "gate"):
+        raise ValueError("--vt-target sets the work function: it cannot be combined with a sweep of phi_m")
     for k, v in enumerate(values):
         if a.param == "dope":
             a.dope = filled[k]
@@ -1494,7 +1609,8 @@ def _run_deck(deck: dict, a, title: str) -> int:
             f.write(f"{r['variant']}: rc={r['rc']} time_s={r['time_s']:.1f} cmd={' '.join(r['cmd'][1:])}\n")
     header, rows = batch.summarize(results, out)
     say()
-    say(table(header, rows, ["{}", "{}", "{:.0f}", "{:.4g}", "{:.4g}"] + ["{:.4g}"] * (len(header) - 5)))
+    say(fitted_table(header, rows, ["{}", "{}", "{:.0f}", "{:.4g}", "{:.4g}"] + ["{:.4g}"] * (len(header) - 5),
+                     wide=getattr(a, "wide", False)))
     from .doping_plots import View
     view = View(cut_depth_nm=a.cut_depth * 1e7 if a.cut_depth else None, ymax_nm=a.ymax * 1e7 if a.ymax else None,
                 highlight=a.highlight, relative_to=a.relative_to, absolute=a.abs_doping,
@@ -1597,6 +1713,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "(default -1.5)")
         g.add_argument("--vg-step", type=float, default=0.05, help="V_GS step (default 0.05)")
         g.add_argument("--icrit", type=float, default=0.1, help="constant-current V_t criterion, uA/um (default 0.1)")
+        g.add_argument("--vt-target", type=float, default=None, metavar="V",
+                       help="tune the gate work function so that V_t,lin = V (prints the phi_m needed and the "
+                            "nearest gate material): equal-V_t comparison of devices")
         g.add_argument("--iso-ioff", type=float, default=None, metavar="I_OFF",
                        help="also I_on at this I_off (uA/um, e.g. 1e-3), as if V_t were tuned to it by a "
                             "work-function shift: the fair comparison of devices with different V_t")
@@ -1682,6 +1801,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each type")
+    o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     add_doping_view_args(s, groups=True)
     s.set_defaults(func=cmd_compare, command_name="compare")
 
@@ -1695,6 +1815,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each variant")
+    o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     add_doping_view_args(s, groups=False)
     s.set_defaults(func=cmd_batch, command_name="batch")
 

@@ -76,3 +76,54 @@ def test_gate_stack_is_described(tmp_path, capsys):
                      "--out", str(tmp_path / "d")]) == 0
     out = capsys.readouterr().out
     assert "phi_m = 4.65 eV" in out and "Q_f = 5e+10" in out and "D_it = 1e+11" in out
+
+
+# ------------------------------------------------------------------ follow-ups
+def test_more_gate_materials_and_nearest():
+    assert cli.gate_material("Ti") == pytest.approx(4.33)
+    assert cli.gate_material("ni") == pytest.approx(5.15)
+    assert cli.nearest_gate(4.32).startswith("Ti ")
+    assert cli.nearest_gate(4.05).startswith("n+poly")
+
+
+def test_gate_note():
+    import types
+    a = types.SimpleNamespace(gate=None, phi_m=None, qf=0.0, dit=0.0)
+    assert cli.gate_note(a) == ""
+    a.gate, a.dit = 4.65, 1e11
+    assert "4.65 eV" in cli.gate_note(a) and "D_{it}" in cli.gate_note(a)
+    assert "4.32 eV" in cli.gate_note(a, 4.323)
+
+
+def test_above_floor_hides_noise_and_negatives():
+    v = cli.above_floor([1e-12, -3e-10, 0.0, 2e-9, 1.0])
+    assert np.isnan(v[:3]).all() and v[3] == 2e-9 and v[4] == 1.0
+
+
+def test_fitted_table_keeps_key_columns(monkeypatch):
+    import os
+    monkeypatch.setattr("shutil.get_terminal_size", lambda fallback=(160, 24): os.terminal_size((70, 24)))
+    hdr = ["variant", "status", "time (s)", "L_gate (nm)", "L_met (nm)", "V_t,lin (V)", "C_gd (fF/um)", "DIBL (mV/V)"]
+    rows = [["baseline", "ok", 50, 66, 49.12, 0.0272, 0.2199, 80.24]]
+    out = cli.fitted_table(hdr, rows, ["{}", "{}", "{:.0f}"] + ["{:.4g}"] * 5)
+    first = out.split("\n")[0]
+    assert "V_t,lin" in first and "DIBL" in first and "more column" in out
+    assert "C_gd" in cli.fitted_table(hdr, rows, ["{}", "{}", "{:.0f}"] + ["{:.4g}"] * 5, wide=True)
+
+
+@pytest.mark.slow
+def test_vt_target_tunes_the_work_function(tmp_path, capsys):
+    out = tmp_path / "x"
+    assert cli.main(["extract", "--L", "100nm", "--vg-step", "0.1", "--gate", "TiN", "--vt-target", "0.3",
+                     "--no-plot", "--out", str(out)]) == 0
+    rows = {r[0]: float(r[1]) for r in cli.csv.reader(open(out / "figures_of_merit.csv", encoding="utf-8"))
+            if r[0] != "quantity"}
+    assert rows["vt_lin"] == pytest.approx(0.3, abs=0.003)
+    assert rows["phi_m"] == pytest.approx(4.65 - (0.733 - 0.3), abs=0.02)
+    assert "nearest gate" in capsys.readouterr().out
+
+
+def test_vt_target_with_a_phi_m_sweep_is_an_error(tmp_path, capsys):
+    assert cli.main(["sweep", "--param", "phi_m", "--values", "4.1,4.2", "--vt-target", "0.3",
+                     "--out", str(tmp_path / "s")]) == 2
+    assert "cannot be combined" in capsys.readouterr().err

@@ -10,6 +10,20 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: tuning V_t with the gate, and tidier outputs
+- `--vt-target V` (extract, design, sweep; `compare --set vt_target=V`): the gate work function
+  is tuned so that V_t,lin = V (one extra run; the shift is one-for-one); the φ_m found and the
+  nearest gate material are printed and in the results (`phi_m`). Equal-V_t comparison next to
+  `--iso-ioff`. Not with a sweep of phi_m.
+- Warning when V_t,lin > V_on / 2 (little overdrive), with the φ_m that would give V_t = 0.3 V.
+- Gate materials Ti 4.33, Mo 4.60, HfN 4.60, Au 5.10, Ni 5.15 eV.
+- The gate stack is in the results (`phi_m`, and `qf`, `dit` when set), in `summary.csv` and
+  in the extract plot title.
+- `compare`/`batch` print the key columns of the summary and what fits the terminal
+  (`--wide`: all; `summary.csv` always has all).
+- Fixed: I-V plots clipped currents at 1e-9 uA/um, which drew a false plateau in the off
+  state; values below that numerical floor are now left out and the floor is marked.
+
 ### Added: gate stack (work function, fixed oxide charge, interface traps)
 - `--gate MATERIAL`: n+poly, p+poly, midgap, Al, TaN, W, TiN, Pt (typical work functions) or
   a number with eV, instead of `--phi-m` (both together is an error).

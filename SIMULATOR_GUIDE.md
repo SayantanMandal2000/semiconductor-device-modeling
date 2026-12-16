@@ -146,9 +146,9 @@ A real gate is not ideal. Three options describe it:
 
 Gate materials (typical values; they depend on the deposition and the dielectric):
 
-| `--gate` | n+poly | Al | TaN | W | midgap | TiN | p+poly | Pt |
-|---|---|---|---|---|---|---|---|---|
-| φ_m (eV) | 4.05 | 4.28 | 4.40 | 4.55 | 4.61 | 4.65 | 5.17 | 5.65 |
+| `--gate` | n+poly | Al | Ti | TaN | W | Mo | HfN | midgap | TiN | Au | Ni | p+poly | Pt |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| φ_m (eV) | 4.05 | 4.28 | 4.33 | 4.40 | 4.55 | 4.60 | 4.60 | 4.61 | 4.65 | 5.10 | 5.15 | 5.17 | 5.65 |
 
 ```bash
 pmmd-sim extract --gate TiN                          # metal gate: V_t +0.60 V
@@ -167,6 +167,19 @@ V_t,lin 0.260 V, SS 71.9 mV/dec):
 | `--qf -5e11` | +46.2 mV | +46.4 mV | 0 | 0 |
 | `--dit 1e12` | +43.3 mV | ≈ +44 mV | +5.57 | +5.53 |
 | `--dit 3e12` | +131.1 mV | ≈ +133 mV | +16.8 | +16.6 |
+
+**Setting V_t with the gate** (`--vt-target V`): the work function slides the transfer curve
+one-for-one along V_GS, so pmmd-sim runs the device once, shifts φ_m by V_t,lin − V, and runs
+it again. It prints the φ_m needed and the nearest material, e.g. a TiN gate on the 1e18 body
+at L = 60 nm (V_t,lin 0.627 V):
+
+```
+  --vt-target 0.3 V: V_t,lin was 0.6272 V with phi_m = 4.650 eV; phi_m = 4.323 eV gives the target (nearest gate: Ti (4.33 eV))
+```
+
+This is the second fair comparison next to `--iso-ioff`: equal V_t instead of equal leakage
+(`compare --set vt_target=0.3`). When V_t,lin is above half of V_on (designs keep it near
+0.2–0.35 V_DD), a warning says how much overdrive is left and which φ_m would give V_t = 0.3 V.
 
 Q_f and D_it are sheet charges on the interface row of the mesh, in the Poisson equation and
 its Newton Jacobian; the traps follow the local surface potential and the electron
@@ -808,6 +821,7 @@ Options of `compare`:
 | `--set KEY=VALUE` | option for every run, repeatable: `--set L=60nm --set mobility=full`; `--set dope=SPEC` adds a custom profile on top of every type |
 | `-j N`, `--check`, `--list` | parallel runs, check only, list the library |
 | `--out`, `--show`, `--no-plot`, `--log-dir` | output, as for the other commands |
+| `--wide` | print every column of the summary; by default the key columns (V_t, SS, DIBL, I_on, I_off, I_on,iso, φ_m, g_m, gain, f_T) and then what fits the terminal; `summary.csv` always has all |
 | `--cut-depth D`, `--ymax D` | depth of the lateral cut (c); depth axis limit |
 | `--relative-to NAME`, `--highlight NAME`, `--abs`, `--group` | doping-plot views (above); all but `--group` work in `batch` too |
 
