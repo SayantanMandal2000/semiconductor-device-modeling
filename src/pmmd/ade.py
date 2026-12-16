@@ -40,7 +40,8 @@ DV = 0.01                                     # V, step for the small-signal der
 
 DEVICE_VARS = {                               # design variable -> pmmd-sim option
     "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
-    "phi_m": "--phi-m", "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
+    "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
+    "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
     "ecrit": "--ecrit", "grid": "--grid", "body_type": "--body-type", "depth": "--depth",
     "lsd": "--lsd", "ov": "--ov", "sd_sigma": "--sd-sigma",
     "dope": "--dope",           # extra doping profiles, several separated by ';'

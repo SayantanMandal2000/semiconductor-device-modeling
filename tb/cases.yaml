@@ -3702,3 +3702,41 @@ cases:
   - fom: {quantity: dv_iso, expected: -0.214, abs: 0.005}
   - fom: {quantity: y_leak, expected: 1.12, abs: 0.2}
   - fom: {quantity: lmet_leak, expected: 49.12, abs: 0.2}
+- id: gate_stack_cli
+  tags:
+  - smoke
+  - cli
+  description: gate material, fixed oxide charge and interface traps are accepted and described
+  args: [doping, --gate, TiN, --qf, 5e10, --dit, 1e11]
+  checks:
+  - exit_code: 0
+  - stdout_contains: phi_m = 4.65 eV, Q_f = 5e+10 cm^-2, D_it = 1e+11 cm^-2 eV^-1
+- id: gate_stack_conflict
+  tags:
+  - smoke
+  - cli
+  description: --gate and --phi-m together are rejected
+  args: [doping, --gate, TiN, --phi-m, '4.2']
+  checks:
+  - exit_code: 2
+  - stderr_contains: not both
+- id: gate_stack_qf_long_channel
+  tags:
+  - regression
+  - physics
+  description: 'long channel: Q_f = 1e12 cm^-2 lowers V_t by q Q_f / C_ox = 92.8 mV (baseline 0.260 V); SS unchanged'
+  args: [extract, --L, 1um, --qf, 1.0e+12]
+  checks:
+  - exit_code: 0
+  - fom: {quantity: vt_lin, expected: 0.1674, abs: 0.004}
+  - fom: {quantity: ss_lin, expected: 71.9, abs: 0.5}
+- id: gate_stack_dit_long_channel
+  tags:
+  - regression
+  - physics
+  description: 'long channel: D_it = 1e12 cm^-2 eV^-1 raises SS by 59.6 mV x q D_it / C_ox = 5.5 mV/dec (baseline 71.9) and V_t by ~q D_it phi_F / C_ox'
+  args: [extract, --L, 1um, --dit, 1.0e+12]
+  checks:
+  - exit_code: 0
+  - fom: {quantity: ss_lin, expected: 77.45, abs: 0.5}
+  - fom: {quantity: vt_lin, expected: 0.3033, abs: 0.004}

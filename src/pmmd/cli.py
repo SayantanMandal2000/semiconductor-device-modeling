@@ -189,6 +189,14 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                         "(default 3nm; larger = more graded junction)")
     g.add_argument("--phi-m", type=float, default=None,
                    help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
+    g.add_argument("--gate", type=gate_material, default=None, metavar="MATERIAL",
+                   help="gate material instead of --phi-m: " + ", ".join(f"{k} ({v:g} eV)" for k, v in GATES.items()))
+    g.add_argument("--qf", type=float, default=0.0,
+                   help="fixed oxide charge at the interface, cm^-2 (positive charge; default 0). "
+                        "Shifts V_t by -q Qf / C_ox")
+    g.add_argument("--dit", type=nonneg, default=0.0,
+                   help="interface-trap density, cm^-2 eV^-1 (uniform, neutral at midgap; default 0). "
+                        "Raises SS by about q Dit / C_ox and V_t by about q Dit phi_F / C_ox")
     g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
     g.add_argument("--vbs", type=float, default=0.0,
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
@@ -227,10 +235,44 @@ def _warn_once(key, text: str) -> None:
         LOG.warning("warning  %s", text)
 
 
+# gate work functions (eV), typical values: they depend on the deposition and the dielectric
+GATES = {"n+poly": 4.05, "p+poly": 5.17, "midgap": 4.61, "Al": 4.28, "TaN": 4.40, "W": 4.55, "TiN": 4.65,
+         "Pt": 5.65}
+
+
+def gate_material(text: str) -> float:
+    """Work function (eV) of a gate material name (case-insensitive) or a number with eV."""
+    key = {k.lower(): k for k in GATES}.get(text.strip().lower())
+    if key:
+        return GATES[key]
+    s = text.strip().lower().removesuffix("ev")
+    try:
+        return float(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"unknown gate {text!r}: use one of {', '.join(GATES)} or a work "
+                                         "function like 4.6eV") from None
+
+
+def nonneg(text: str) -> float:
+    v = float(text)
+    if v < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {text}")
+    return v
+
+
+def gate_phi_m(a):
+    """phi_m from --gate or --phi-m (not both)."""
+    g, p = getattr(a, "gate", None), getattr(a, "phi_m", None)
+    if g is not None and p is not None and abs(g - p) > 1e-12:
+        raise ValueError("give the gate work function once: --gate or --phi-m, not both")
+    return g if g is not None else p
+
+
 def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
     _no_templates(a)
-    return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=a.phi_m,
+    return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=gate_phi_m(a),
+                qf=getattr(a, "qf", 0.0), dit=getattr(a, "dit", 0.0),
                 body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
                 refine=not getattr(a, "no_refine", False),
                 depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
@@ -267,7 +309,10 @@ def make_device(a, **override):
 
 def describe(a) -> str:
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
-    extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {a.phi_m:g} eV" if a.phi_m is not None else "")
+    pm = gate_phi_m(a)
+    extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {pm:g} eV" if pm is not None else "")
+             + (f", Q_f = {a.qf:g} cm^-2" if getattr(a, "qf", 0) else "")
+             + (f", D_it = {a.dit:g} cm^-2 eV^-1" if getattr(a, "dit", 0) else "")
              + (f", V_BS = {a.vbs:g} V" if a.vbs else "")
              + (f", depth = {a.depth * 1e7:g} nm" if abs(getattr(a, "depth", 120e-7) - 120e-7) > 1e-12 else "")
              + "".join(f", {lab} = {getattr(a, k) * 1e7:g} nm" for k, lab, dflt in
@@ -1199,7 +1244,7 @@ def cmd_ac(a) -> int:
 
 SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "lsd": length, "ov": length,
              "sd_sigma": length, "dope": str, "mu0": float, "vsat": vsat_arg, "ecrit": float, "T": positive,
-             "phi_m": float, "vbs": float}
+             "phi_m": float, "vbs": float, "qf": float, "dit": float}
 NM_PARAMS = ("L", "tox", "xj", "depth", "lsd", "ov", "sd_sigma")
 
 
@@ -1683,7 +1728,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs", "--vov",
-                 "--vgs-out", "--vg-max", "--ov", "--phi-m"}
+                 "--vgs-out", "--vg-max", "--ov", "--phi-m", "--qf"}
 
 
 def _join_negative_values(argv: list[str]) -> list[str]:

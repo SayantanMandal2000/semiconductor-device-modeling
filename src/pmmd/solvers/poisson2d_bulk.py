@@ -217,11 +217,18 @@ class MOS2D:
     phi_m  gate work function (eV); default None = n+ polysilicon (phi_m = chi_Si = 4.05 eV).
            The gate boundary potential is V_G - (phi_m - chi - E_g/2), so a larger phi_m
            shifts V_t up one-for-one (metal-gate V_t tuning).
+    qf     fixed oxide charge at the Si/SiO2 interface (cm^-2, positive = positive charge):
+           a sheet charge q*qf on the interface row; shifts V_FB by -q qf / C_ox.
+    dit    interface-trap density (cm^-2 eV^-1), uniform over the gap with the neutral level at
+           midgap: acceptor-like above E_i, donor-like below, so the trapped charge is
+           Q_it = -q dit (E_F - E_i) = -q dit (psi - phi_n) at each interface node (traps in
+           equilibrium with the electrons). Raises SS by q dit / C_ox and V_t by about
+           q dit phi_F / C_ox (n-channel).
     """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
-                 body_type="p", doping=None, refine=True):
+                 body_type="p", doping=None, refine=True, qf=0.0, dit=0.0):
         s = self
         if not sig > 0:
             raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
@@ -232,6 +239,9 @@ class MOS2D:
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
         s.phi_m = CHI_SI if phi_m is None else float(phi_m)
+        if not dit >= 0:
+            raise ValueError(f"interface-trap density dit must be >= 0, got {dit}")
+        s.qf, s.dit = float(qf), float(dit)
         s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
         s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
         s.xs, s.xd = lsd, lsd + L
@@ -343,6 +353,7 @@ class MOS2D:
         j0 = int(np.argmin(np.abs(y))); s.j0 = j0
         vf[:, j0] = (y[j0 + 1] - y[j0]) / 2 / wy[j0]
         s.vol = wx[:, None] * wy[None, :] * vf
+        s.w_if = np.zeros((nx, ny)); s.w_if[:, s.j0] = wx     # interface length of each node (sheet charges)
 
     @property
     def gate_length(self) -> float:
@@ -438,7 +449,11 @@ class MOS2D:
         for it in range(maxit):  # noqa: B007
             n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp((s.vb - psi) / s.vt)
             F = s.A @ psi.ravel() + (Q * (p - n + s.net) * s.vol).ravel()
-            Jm = (s.A + sp.diags((-Q * (n + p) / s.vt * s.vol).ravel())).tocsr()[free][:, free]
+            dg = -Q * (n + p) / s.vt * s.vol
+            if s.qf or s.dit:                  # interface sheet charges: fixed oxide charge, traps
+                F = F + (Q * (s.qf - s.dit * (psi - phin)) * s.w_if).ravel()
+                dg = dg - Q * s.dit * s.w_if
+            Jm = (s.A + sp.diags(dg.ravel())).tocsr()[free][:, free]
             d = spla.spsolve(Jm.tocsc(), -F[free])
             dm = np.max(np.abs(d))
             if dm > 0.3:

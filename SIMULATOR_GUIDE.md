@@ -11,7 +11,7 @@ All sample output on this page was produced by the commands shown (default devic
 
 1. [Install](#1-install)
 2. [How the simulator works](#2-how-the-simulator-works)
-3. [The device and its options](#3-the-device-and-its-options)
+3. [The device and its options](#3-the-device-and-its-options) ([gate stack](#gate-stack-work-function-oxide-charge-interface-traps))
 4. [Doping](#4-doping) (profiles, graded boxes, [Gaussian implants](#gaussian-implants), [process-style implants and sweeps](#process-style-implants-and-implant-sweeps), [diffusion and anneals](#diffusion-and-anneals), [delta layers, profiles from a file and combined types](#delta-layers-profiles-from-a-file-and-combined-types), [fair comparison: I_on at equal I_off](#fair-comparison-i_on-at-equal-i_off-and-where-the-leakage-flows), [grid](#grid), [doping types and comparison](#doping-types-library-and-comparison))
 5. [Commands with sample output](#5-commands-with-sample-output)
 6. [ADE-style session](#6-ade-style-session)
@@ -115,6 +115,9 @@ Every command accepts the same device and model options:
 | `--ov` | 3nm | gate overlap of each source/drain edge; negative = underlap |
 | `--sd-sigma` | 3nm | width of the error-function source/drain edges |
 | `--phi-m` | 4.05 | gate work function, eV (n⁺ poly) |
+| `--gate` | n+poly | gate material instead of `--phi-m`: n+poly, p+poly, midgap, Al, TaN, W, TiN, Pt (see [Gate stack](#gate-stack-work-function-oxide-charge-interface-traps)) |
+| `--qf` | 0 | fixed oxide charge at the interface, cm⁻² (positive charge) |
+| `--dit` | 0 | interface-trap density, cm⁻² eV⁻¹ |
 | `--T` | 300 | temperature, K |
 | `--vbs` | 0 | body-source voltage (negative = reverse bias) |
 | `--mu0` | 300 | low-field mobility, cm²/Vs |
@@ -130,6 +133,47 @@ Units: lengths take `nm`, `um`, `cm`, `m` (`100nm` = `0.1um`); a bare number is 
 Voltage lists are `0.05,1.0` or ranges `start:stop:step` (`0:1.2:0.05`).
 
 ---
+
+### Gate stack: work function, oxide charge, interface traps
+
+A real gate is not ideal. Three options describe it:
+
+| Option | Physics | Effect |
+|---|---|---|
+| `--gate NAME` / `--phi-m EV` | the gate's work function sets the flat-band voltage, V_FB = φ_m − φ_s | V_t moves one-for-one with φ_m |
+| `--qf Q` (cm⁻²) | fixed positive charge in the oxide at the interface | V_t shifts by −qQ_f/C_ox |
+| `--dit D` (cm⁻² eV⁻¹) | traps at the Si/SiO₂ interface, uniform over the gap, neutral at midgap: they hold Q_it = −qD_it(E_F − E_i) and soak up part of the gate's control | SS rises by 59.6 mV × qD_it/C_ox; V_t rises by about qD_it φ_F/C_ox |
+
+Gate materials (typical values; they depend on the deposition and the dielectric):
+
+| `--gate` | n+poly | Al | TaN | W | midgap | TiN | p+poly | Pt |
+|---|---|---|---|---|---|---|---|---|
+| φ_m (eV) | 4.05 | 4.28 | 4.40 | 4.55 | 4.61 | 4.65 | 5.17 | 5.65 |
+
+```bash
+pmmd-sim extract --gate TiN                          # metal gate: V_t +0.60 V
+pmmd-sim extract --qf 1e12                           # oxide charge: V_t -93 mV
+pmmd-sim extract --dit 1e12                          # damaged interface: SS +5.5 mV/dec
+pmmd-sim sweep --param dit --values 0,1e11,1e12,3e12 # SS against interface quality
+```
+
+Check against theory (L = 1 µm, t_ox = 2 nm so C_ox = 1.73 µF/cm², N_A = 1e18; baseline
+V_t,lin 0.260 V, SS 71.9 mV/dec):
+
+| Case | ΔV_t,lin | theory | ΔSS | theory |
+|---|---|---|---|---|
+| `--gate TiN` | +600.0 mV | +600 mV | 0 | 0 |
+| `--qf 1e12` | −92.5 mV | −92.8 mV | 0 | 0 |
+| `--qf -5e11` | +46.2 mV | +46.4 mV | 0 | 0 |
+| `--dit 1e12` | +43.3 mV | ≈ +44 mV | +5.57 | +5.53 |
+| `--dit 3e12` | +131.1 mV | ≈ +133 mV | +16.8 | +16.6 |
+
+Q_f and D_it are sheet charges on the interface row of the mesh, in the Poisson equation and
+its Newton Jacobian; the traps follow the local surface potential and the electron
+quasi-Fermi level, so they also act in the off state (SS) and along the channel. Good
+thermal oxides have D_it ≈ 1e10 and Q_f ≈ 1e10 cm⁻²; damaged or high-k interfaces 1e11–1e12.
+Not modelled yet: poly depletion, high-k dielectric constants other than `kdiel`, trap
+dynamics (the traps are always in equilibrium).
 
 ## 4. Doping
 
@@ -896,7 +940,7 @@ To compare the design curves of several doping types, see
 ```bash
 pmmd-sim sweep --param L --values 200nm,100nm,60nm --out results/sweep
 ```
-Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, dope, mu0, vsat, ecrit, T, phi_m, vbs` (`dope`: a `--dope` spec with `{v}`).
+Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, dope, mu0, vsat, ecrit, T, phi_m, qf, dit, vbs` (`dope`: a `--dope` spec with `{v}`).
 ```
 L (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)  I_on/I_off  y_leak (nm)  L_met,leak (nm)
 ---------------------------------------------------------------------------------------------------------------------------------
@@ -1214,6 +1258,7 @@ pmmd-sim batch my_deck.yaml -j 2 --show
 **Threshold tuning**
 ```bash
 pmmd-sim extract --phi-m 4.15                                   # metal gate: +0.1 V
+pmmd-sim extract --gate TiN --dit 1e11                          # metal gate with interface traps
 pmmd-sim extract --dope uniform:p:5e17:surface:15nm             # V_t implant
 pmmd-sim sweep --param vbs --values 0,-0.5,-1                   # body effect
 ```

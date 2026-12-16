@@ -10,6 +10,17 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: gate stack (work function, fixed oxide charge, interface traps)
+- `--gate MATERIAL`: n+poly, p+poly, midgap, Al, TaN, W, TiN, Pt (typical work functions) or
+  a number with eV, instead of `--phi-m` (both together is an error).
+- `--qf Q`: fixed oxide charge at the Si/SiO2 interface (cm^-2), a sheet charge in the
+  Poisson equation: V_t shifts by -q Q_f / C_ox (simulated -92.5 mV for 1e12, theory -92.8).
+- `--dit D`: interface traps (cm^-2 eV^-1), uniform over the gap, neutral at midgap,
+  Q_it = -q D_it (psi - phi_n) at each interface node, in the Poisson equation and its
+  Jacobian: SS rises by 59.6 mV x q D_it / C_ox (simulated +5.57 mV/dec for 1e12, theory
+  +5.53) and V_t by about q D_it phi_F / C_ox.
+- `qf`, `dit` sweepable; `gate`, `qf`, `dit` are ADE design variables.
+
 ### Fixed: oxide capacitance (all results move)
 - The permittivity of the mesh edges was the average of the two node values, so the last
   oxide cell above the Si/SiO2 interface used about (eps_ox + eps_Si)/2: C_ox came out ~7 %
