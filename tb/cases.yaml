@@ -3762,3 +3762,26 @@ cases:
   - stdout_contains: 'nearest gate: Ti (4.33 eV)'
   - fom: {quantity: vt_lin, expected: 0.300, abs: 0.002}
   - fom: {quantity: phi_m, expected: 4.323, abs: 0.003}
+- id: gate_vt_sat_snap
+  tags:
+  - regression
+  - physics
+  description: --vt-target 0.3 --vt-at sat at 60 nm needs phi_m 4.399 eV; --snap-gate uses TaN (4.40 eV) and V_t,sat comes out as predicted (0.301 V)
+  args: [extract, --L, 60nm, --vt-target, '0.3', --vt-at, sat, --snap-gate]
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'expected V_t,sat = 0.301 V'
+  - fom: {quantity: vt_sat, expected: 0.301, abs: 0.002}
+  - fom: {quantity: phi_m, expected: 4.40, abs: 0.001}
+- id: compare_fair
+  tags:
+  - regression
+  - physics
+  description: compare --fair at 60 nm; a pure V_t change (heavy body) loses 46 % of raw I_on but is within ~1 % at equal V_t,sat and equal I_off
+  args: [compare, --types, 'baseline,heavy_body', --set, L=60nm, --fair, -j, '2']
+  checks:
+  - exit_code: 0
+  - files: [fair.csv, summary.csv]
+  - csv_value: {file: fair.csv, column: 'I_on raw (%)', row: 1, expected: -45.9, abs: 1.0}
+  - csv_value: {file: fair.csv, column: 'equal V_t,sat (%)', row: 1, expected: 1.2, abs: 1.0}
+  - csv_value: {file: fair.csv, column: 'equal I_off (%)', row: 1, expected: 1.1, abs: 1.0}

@@ -232,6 +232,51 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
     return header, table
 
 
+def fair_table(results: list[dict], out: pathlib.Path, ref: str) -> tuple[list[str], list[list], str]:
+    """I_on of every variant against the reference's, raw and in three fair ways, all read from
+    the variants' trade-off curves (ion_ioff.csv: the saturation curve shifted along V_GS, as a
+    work-function change would): at equal V_t,lin, at equal V_t,sat (curve read at V_on + dV with
+    dV = V_t(variant) - V_t(reference)) and at equal I_off (the reference's I_off). nan where the
+    curve does not reach (compare --fair extends it 0.4 V above V_on)."""
+    import numpy as np
+    data = {}
+    for r in results:
+        d = out / r["variant"]
+        if r["rc"] not in (0, 3) or not (d / "ion_ioff.csv").exists() or not (d / "figures_of_merit.csv").exists():
+            continue
+        _, rows = _read_csv(d / "ion_ioff.csv")
+        c = np.array([[float(v) for v in row] for row in rows])
+        _, fr = _read_csv(d / "figures_of_merit.csv")
+        fq = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
+        data[r["variant"]] = (c, fq)
+    if ref not in data:
+        raise ValueError(f"fair comparison: the reference {ref!r} has no results")
+    c0, f0 = data[ref]
+    base = f0["i_on"]
+
+    def at_shift(c, dv):
+        return float(np.interp(dv, c[:, 0], c[:, 2], left=np.nan, right=np.nan))
+
+    def at_ioff(c, ioff):
+        lo, lon = np.log10(np.maximum(c[:, 1], 1e-300)), np.log10(np.maximum(c[:, 2], 1e-300))
+        x = np.log10(ioff)
+        if not lo.min() <= x <= lo.max():
+            return float("nan")
+        return float(10 ** np.interp(x, lo, lon))
+
+    header = ["variant", "V_t,lin (V)", "V_t,sat (V)", "I_off (uA/um)", "I_on raw (%)", "equal V_t,lin (%)",
+              "equal V_t,sat (%)", "equal I_off (%)"]
+    rows = []
+    for name, (c, fq) in data.items():
+        pct = [100 * (fq["i_on"] / base - 1),
+               100 * (at_shift(c, fq["vt_lin"] - f0["vt_lin"]) / base - 1),
+               100 * (at_shift(c, fq["vt_sat"] - f0["vt_sat"]) / base - 1),
+               100 * (at_ioff(c, f0["i_off"]) / base - 1)]
+        rows.append([name, fq["vt_lin"], fq["vt_sat"], fq["i_off"], *pct])
+    note = f"reference I_on {base:.4g} uA/um, I_off {f0['i_off']:.3g} uA/um"
+    return header, rows, note
+
+
 def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> list[pathlib.Path]:
     """ion_ioff.png: the I_on-I_off trade-off line of every variant (its transfer curve shifted
     along V_GS, as a work-function change would), the simulated device as a dot, I_on,iso as a
@@ -309,11 +354,21 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
         floored: list = []
         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
         styles = ["-", "--", ":", "-."]
+        pms = {}
+        for name in have:                                   # gate work function of each variant
+            fp = out / name / "figures_of_merit.csv"
+            if fp.exists():
+                _, fr = _read_csv(fp)
+                for row in fr:
+                    if row and row[0] == "phi_m" and len(row) > 1:
+                        pms[name] = float(row[1])
+        show_pm = len({round(v, 4) for v in pms.values()}) > 1
         for k, name in enumerate(have):
             h, rows = _read_csv(out / name / f)
             data = np.array([[float(v) for v in r] for r in rows])
             for j, col in enumerate(h[1:], 1):
-                lab = f"{name}, {col.rsplit('_', 1)[-1]}"
+                lab = f"{name}, {col.rsplit('_', 1)[-1]}" + (
+                    f" ($\\phi_m$ {pms[name]:.2f} eV)" if show_pm and name in pms else "")
                 y = above_floor(data[:, j]) if log else data[:, j]
                 ax.plot(data[:, 0], y, color=color(k), ls=styles[(j - 1) % 4], label=lab)
                 if log:

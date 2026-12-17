@@ -10,6 +10,15 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: fair comparison in one table
+- `compare --fair` (or `--set iso_ioff=auto`): against the reference (`--relative-to`, else
+  baseline) the I_on change raw, at equal V_t,lin, at equal V_t,sat and at the reference's own
+  I_off (`fair.csv`), read from each variant's trade-off curve; `--span-up V` extends that curve
+  above V_on (set to 0.4 by --fair; figures of merit unchanged).
+- `--vt-at lin|sat`: which V_t `--vt-target` sets. `--snap-gate`: use the nearest listed
+  material and print the V_t it gives.
+- The I-V comparison legend shows each variant's φ_m when they differ.
+
 ### Added: tuning V_t with the gate, and tidier outputs
 - `--vt-target V` (extract, design, sweep; `compare --set vt_target=V`): the gate work function
   is tuned so that V_t,lin = V (one extra run; the shift is one-for-one); the φ_m found and the

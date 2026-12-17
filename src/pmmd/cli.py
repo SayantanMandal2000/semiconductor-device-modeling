@@ -642,19 +642,27 @@ def tune_work_function(a, target: float, verbose: bool = True):
     pm0 = gate_phi_m(a)
     pm0 = 4.05 if pm0 is None else pm0
     r0, _ = figures_of_merit(b, verbose=False)
-    if not np.isfinite(r0["vt_lin"]):
-        raise ValueError(f"--vt-target {target:g}: V_t,lin of the untuned device was not found "
+    at = getattr(a, "vt_at", "lin") or "lin"
+    key = f"vt_{at}"
+    if not np.isfinite(r0[key]):
+        raise ValueError(f"--vt-target {target:g}: V_t,{at} of the untuned device was not found "
                          f"({r0.get('warning', 'no crossing of I_crit')})")
-    pm = pm0 - (r0["vt_lin"] - target)
+    pm = pm0 - (r0[key] - target)
     b = copy.copy(a)
     b.phi_m, b.gate, b.vt_target = pm, None, None
-    b.tuned_from = (pm0, r0["vt_lin"])
+    b.tuned_from = (pm0, r0[key])
+    msg = (f"  --vt-target {target:g} V (V_t,{at}): it was {r0[key]:.4f} V with phi_m = {pm0:.3f} eV; "
+           f"phi_m = {pm:.3f} eV gives the target (nearest gate: {nearest_gate(pm)})")
+    if getattr(a, "snap_gate", False):                  # use the nearest real material instead
+        name = min(GATES, key=lambda g: abs(GATES[g] - pm))
+        b.phi_m = GATES[name]
+        msg += (f"\n  --snap-gate: using {name} ({GATES[name]:.2f} eV): expected V_t,{at} = "
+                f"{target + (GATES[name] - pm):.3f} V")
     if verbose:
-        say(f"  --vt-target {target:g} V: V_t,lin was {r0['vt_lin']:.4f} V with phi_m = {pm0:.3f} eV; "
-            f"phi_m = {pm:.3f} eV gives the target (nearest gate: {nearest_gate(pm)})")
+        say(msg)
     from .logs import event
-    event(LOG, logging.INFO, "vt_target", target=target, phi_m_before=pm0, vt_before=float(r0["vt_lin"]),
-          phi_m=float(pm), nearest=nearest_gate(pm))
+    event(LOG, logging.INFO, "vt_target", target=target, at=at, phi_m_before=pm0, vt_before=float(r0[key]),
+          phi_m=float(pm), phi_m_used=float(b.phi_m), nearest=nearest_gate(pm))
     return b
 
 
@@ -779,13 +787,18 @@ def iso_ioff(a, vgs, sat, ok, verbose: bool = True) -> dict:
                     say(f"  --iso-ioff {target:g} needs V_GS up to {need:.2f} V (more than {ISO_REACH:g} V above "
                         "V_on): I_on,iso is nan")
             else:
-                if need > v[-1] + 1e-9:
-                    up = np.round(np.arange(v[-1] + a.vg_step, need + a.vg_step + 1e-9, a.vg_step), 6)
+                need_top = max(need, a.von + (getattr(a, "span_up", 0.0) or 0.0))
+                if need_top > v[-1] + 1e-9:
+                    up = np.round(np.arange(v[-1] + a.vg_step, need_top + a.vg_step + 1e-9, a.vg_step), 6)
                     if verbose:
                         say(f"  --iso-ioff {target:g} uA/um: shift dV = {dv:+.3f} V, extending the saturation "
                             f"sweep up to {up[-1]:g} V")
                     v, i = np.concatenate([v, up]), np.concatenate([i, transfer(a, up, a.vds_sat)])
                 out.update(dv_iso=dv, i_on_iso=float(_log_interp(need, v, i)))
+    span = getattr(a, "span_up", 0.0) or 0.0
+    if span > 0 and v[-1] < a.von + span - 1e-9:        # a longer trade-off curve (compare --fair)
+        up = np.round(np.arange(v[-1] + a.vg_step, a.von + span + 1e-9, a.vg_step), 6)
+        v, i = np.concatenate([v, up]), np.concatenate([i, transfer(a, up, a.vds_sat)])
     dvs = np.round(np.arange(v[0], v[-1] - a.von + 1e-9, a.vg_step), 6)
     out["curve"] = (dvs, _log_interp(dvs, v, i), _log_interp(dvs + a.von, v, i)) if len(dvs) else None
     return out
@@ -1560,6 +1573,16 @@ def cmd_compare(a) -> int:
         else:
             common[k] = v
     command = a.run_command
+    if str(common.get("iso_ioff", "")).lower() == "auto":   # equal I_off = the reference's own I_off
+        del common["iso_ioff"]
+        a.fair = True
+    if a.fair:
+        if a.sweep or command not in ("extract", "design"):
+            raise ValueError("--fair (and --set iso_ioff=auto) needs --command extract or design, without --sweep")
+        a.fair_ref = a.relative_to or ("baseline" if "baseline" in names else names[0])
+        if a.fair_ref not in names:
+            names.insert(0, a.fair_ref)
+        common.setdefault("span_up", "0.4")
     if a.sweep:
         if not a.values:
             raise ValueError("--sweep needs --values, e.g. --sweep L --values 200nm,100nm,60nm")
@@ -1611,6 +1634,11 @@ def _run_deck(deck: dict, a, title: str) -> int:
     say()
     say(fitted_table(header, rows, ["{}", "{}", "{:.0f}", "{:.4g}", "{:.4g}"] + ["{:.4g}"] * (len(header) - 5),
                      wide=getattr(a, "wide", False)))
+    if getattr(a, "fair", False):
+        fh, frows, note = batch.fair_table(results, out, a.fair_ref)
+        say(); say(f"fair comparison against {a.fair_ref} (I_on change; {note}):")
+        say(table(fh, frows, ["{}", "{:.4g}", "{:.4g}", "{:.3g}", "{:+.1f}", "{:+.1f}", "{:+.1f}", "{:+.1f}"]))
+        write_csv(out / "fair.csv", fh, frows)
     from .doping_plots import View
     view = View(cut_depth_nm=a.cut_depth * 1e7 if a.cut_depth else None, ymax_nm=a.ymax * 1e7 if a.ymax else None,
                 highlight=a.highlight, relative_to=a.relative_to, absolute=a.abs_doping,
@@ -1716,6 +1744,13 @@ def build_parser() -> argparse.ArgumentParser:
         g.add_argument("--vt-target", type=float, default=None, metavar="V",
                        help="tune the gate work function so that V_t,lin = V (prints the phi_m needed and the "
                             "nearest gate material): equal-V_t comparison of devices")
+        g.add_argument("--vt-at", choices=("lin", "sat"), default="lin",
+                       help="which V_t --vt-target sets: lin (V_DS = --vds-lin, default) or sat (V_DS = --vds-sat)")
+        g.add_argument("--snap-gate", action="store_true",
+                       help="with --vt-target: use the nearest listed gate material instead of the exact phi_m")
+        g.add_argument("--span-up", type=float, default=0.0, metavar="V",
+                       help="extend the saturation sweep V above --von for the I_on-I_off trade-off curve "
+                            "(ion_ioff.csv; figures of merit unchanged). compare --fair sets 0.4")
         g.add_argument("--iso-ioff", type=float, default=None, metavar="I_OFF",
                        help="also I_on at this I_off (uA/um, e.g. 1e-3), as if V_t were tuned to it by a "
                             "work-function shift: the fair comparison of devices with different V_t")
@@ -1802,6 +1837,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each type")
     o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
+    s.add_argument("--fair", action="store_true",
+                   help="also a fair comparison against the reference (--relative-to, else baseline): I_on at equal "
+                        "V_t,lin, at equal V_t,sat and at the reference's I_off (fair.csv). Same as "
+                        "--set iso_ioff=auto")
     add_doping_view_args(s, groups=True)
     s.set_defaults(func=cmd_compare, command_name="compare")
 

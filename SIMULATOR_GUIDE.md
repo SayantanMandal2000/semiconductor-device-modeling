@@ -178,7 +178,13 @@ at L = 60 nm (V_t,lin 0.627 V):
 ```
 
 This is the second fair comparison next to `--iso-ioff`: equal V_t instead of equal leakage
-(`compare --set vt_target=0.3`). When V_t,lin is above half of V_on (designs keep it near
+(`compare --set vt_target=0.3`). `--vt-at sat` sets V_t,sat instead of V_t,lin. `--snap-gate`
+then uses the nearest listed material and prints the V_t it gives:
+
+```
+  --vt-target 0.3 V (V_t,sat): it was -0.0490 V with phi_m = 4.050 eV; phi_m = 4.399 eV gives the target (nearest gate: TaN (4.40 eV))
+  --snap-gate: using TaN (4.40 eV): expected V_t,sat = 0.301 V
+``` When V_t,lin is above half of V_on (designs keep it near
 0.2–0.35 V_DD), a warning says how much overdrive is left and which φ_m would give V_t = 0.3 V.
 
 Q_f and D_it are sheet charges on the interface row of the mesh, in the Poisson equation and
@@ -633,6 +639,32 @@ depth, and `L_met,leak` = L_met(y_leak) is the channel length the leakage actual
 
 ![I_on against I_off at L = 60 nm](docs/simulator/img/compare_ion_ioff.png)
 
+**All fair comparisons at once** (`compare --fair`, or `--set iso_ioff=auto`): against a
+reference (`--relative-to`, else baseline), the I_on change raw, at equal V_t,lin, at equal
+V_t,sat and at the reference's own I_off, in one table (`fair.csv`). No extra runs: each
+variant's trade-off curve (`ion_ioff.csv`, extended 0.4 V above V_on by `--span-up`) is read
+at V_on + ΔV, with ΔV the V_t difference, or at the reference's I_off.
+
+```bash
+pmmd-sim compare --types baseline,combo_short_channel,sd_extensions,heavy_body --set L=60nm --fair -j 2
+```
+```
+fair comparison against baseline (I_on change; reference I_on 955.6 uA/um, I_off 0.402 uA/um):
+            variant  V_t,lin (V)  V_t,sat (V)  I_off (uA/um)  I_on raw (%)  equal V_t,lin (%)  equal V_t,sat (%)  equal I_off (%)
+---------------------------------------------------------------------------------------------------------------------------------
+           baseline      0.02721     -0.04902          0.402          +0.0               +0.0               +0.0             -0.0
+combo_short_channel       0.1334      0.09658        0.00597         -21.6               -6.5               -0.8             -0.9
+      sd_extensions     -0.02911      -0.1443           3.68         +12.9               +4.4               -1.4             -0.7
+         heavy_body        0.324        0.282        2.8e-05         -45.9               -3.9               +1.2             +1.1
+```
+
+- The raw I_on differences (−46 to +13 %) are almost all V_t.
+- At equal V_t,sat or equal I_off every type is within ±1.5 %: at this length the doping sets
+  V_t and DIBL, not the current.
+- At equal V_t,lin the high-DIBL types look better than they are (sd_extensions +4.4 %, the
+  combo −6.5 %): their V_t at V_DS = 1 V is lower than the matched V_t,lin suggests. Compare at
+  V_t,sat or I_off when DIBL differs.
+
 ### Grid
 
 The grid is fixed for the default device: 0.25 nm at the surface, 1 nm down to 30 nm, 4 nm
@@ -821,6 +853,7 @@ Options of `compare`:
 | `--set KEY=VALUE` | option for every run, repeatable: `--set L=60nm --set mobility=full`; `--set dope=SPEC` adds a custom profile on top of every type |
 | `-j N`, `--check`, `--list` | parallel runs, check only, list the library |
 | `--out`, `--show`, `--no-plot`, `--log-dir` | output, as for the other commands |
+| `--fair` | also the fair comparison table (equal V_t,lin, V_t,sat, I_off) against the reference, `fair.csv` |
 | `--wide` | print every column of the summary; by default the key columns (V_t, SS, DIBL, I_on, I_off, I_on,iso, φ_m, g_m, gain, f_T) and then what fits the terminal; `summary.csv` always has all |
 | `--cut-depth D`, `--ymax D` | depth of the lateral cut (c); depth axis limit |
 | `--relative-to NAME`, `--highlight NAME`, `--abs`, `--group` | doping-plot views (above); all but `--group` work in `batch` too |
