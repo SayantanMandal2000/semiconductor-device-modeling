@@ -1,6 +1,6 @@
-# pmmd-sim regression testbench: test cases
+# pmmd regression testbench: test cases
 #
-# Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
+# Each case runs `pmmd <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
 #                       smallsignal | body | workflow | ade | compact | ac | doping
@@ -36,7 +36,7 @@ cases:
   - --version
   checks:
   - exit_code: 0
-  - stdout_contains: pmmd-sim
+  - stdout_contains: pmmd
 - id: cli_help_all_commands
   tags:
   - smoke
@@ -153,11 +153,11 @@ cases:
       expected: 0.0015036
       rel: 0.05
   - files:
-    - logs/pmmd-sim/history.log
-    - logs/pmmd-sim/history.jsonl
+    - logs/pmmd/history.log
+    - logs/pmmd/history.jsonl
     - run.json
   - file_not_contains:
-      file: logs/pmmd-sim/history.log
+      file: logs/pmmd/history.log
       text: 'error:'
   - file_contains:
       file: run.log
@@ -2307,9 +2307,9 @@ cases:
   checks:
   - exit_code: 0
   - files:
-    - mylogs/pmmd-sim/history.log
-    - mylogs/pmmd-sim/history.jsonl
-  - stdout_contains: mylogs/pmmd-sim/idvg_
+    - mylogs/pmmd/history.log
+    - mylogs/pmmd/history.jsonl
+  - stdout_contains: mylogs/pmmd/idvg_
 - id: ss_cli_small_signal
   tags:
   - smoke
@@ -2614,7 +2614,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 1: transfer curves at V_DS = 0.05 and 1 V with small-signal files (pmmd-sim idvg)'
+  description: 'workflow 1: transfer curves at V_DS = 0.05 and 1 V with small-signal files (pmmd idvg)'
   args:
   - idvg
   - --L
@@ -2669,7 +2669,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 2: output curves at V_GS = 0.6, 0.8, 1.0 V with g_ds (pmmd-sim idvd)'
+  description: 'workflow 2: output curves at V_GS = 0.6, 0.8, 1.0 V with g_ds (pmmd idvd)'
   args:
   - idvd
   - --L
@@ -2713,7 +2713,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 3: all figures of merit with the output curve (pmmd-sim extract --output)'
+  description: 'workflow 3: all figures of merit with the output curve (pmmd extract --output)'
   args:
   - extract
   - --L
@@ -2770,7 +2770,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 4: channel profile at V_GS = 1 V, V_DS = 0.05, 0.5, 1 V (pmmd-sim profile)'
+  description: 'workflow 4: channel profile at V_GS = 1 V, V_DS = 0.05, 0.5, 1 V (pmmd profile)'
   args:
   - profile
   - --L
@@ -2823,7 +2823,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 5: body-bias sweep V_BS = 0, -0.5, -1 V and gamma (pmmd-sim sweep --param vbs)'
+  description: 'workflow 5: body-bias sweep V_BS = 0, -0.5, -1 V and gamma (pmmd sweep --param vbs)'
   args:
   - sweep
   - --param
@@ -2864,7 +2864,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 6: effective mobility, L = 400 nm, field model (pmmd-sim mueff)'
+  description: 'workflow 6: effective mobility, L = 400 nm, field model (pmmd mueff)'
   args:
   - mueff
   - --L
@@ -2896,7 +2896,7 @@ cases:
   tags:
   - regression
   - workflow
-  description: 'workflow 7: 2D potential and electron maps, L = 50 nm, off state at V_DS = 1 V (pmmd-sim maps)'
+  description: 'workflow 7: 2D potential and electron maps, L = 50 nm, off state at V_DS = 1 V (pmmd maps)'
   args:
   - maps
   - --L
@@ -2920,7 +2920,7 @@ cases:
   - smoke
   - cli
   - ade
-  description: ADE session panel from the testbench state file (pmmd-sim ade show)
+  description: ADE session panel from the testbench state file (pmmd ade show)
   args:
   - ade
   - show
@@ -2937,7 +2937,7 @@ cases:
   - regression
   - workflow
   - ade
-  description: 'workflow 8: ADE session with operating point and DC sweep, outputs with specs (pmmd-sim ade run)'
+  description: 'workflow 8: ADE session with operating point and DC sweep, outputs with specs (pmmd ade run)'
   args:
   - ade
   - run
@@ -2988,7 +2988,7 @@ cases:
   - regression
   - workflow
   - compact
-  description: 'workflow 9: source/drain series resistance by the L-array method (pmmd-sim rsd)'
+  description: 'workflow 9: source/drain series resistance by the L-array method (pmmd rsd)'
   args:
   - rsd
   checks:
@@ -3017,7 +3017,7 @@ cases:
       file: rsd.csv
       column: Vt_V
       direction: increasing
-  - stdout_contains: pmmd-sim vsfit --rs
+  - stdout_contains: pmmd vsfit --rs
 - id: cmp_rsd_doping
   tags:
   - regression
@@ -3094,7 +3094,7 @@ cases:
   - regression
   - workflow
   - ac
-  description: 'workflow 10: AC small-signal: capacitance matrix, Y-parameters, |h21| and f_T (pmmd-sim ac)'
+  description: 'workflow 10: AC small-signal: capacitance matrix, Y-parameters, |h21| and f_T (pmmd ac)'
   args:
   - ac
   checks:
@@ -3284,7 +3284,7 @@ cases:
   - smoke
   - cli
   - doping
-  description: pmmd-sim doping writes the profile without a bias solve
+  description: pmmd doping writes the profile without a bias solve
   args: [doping, --dope, 'uniform:p:5e17:surface:15nm', --dope, 'uniform:p:3e18:layer:30nm-60nm']
   checks:
   - exit_code: 0
@@ -3361,11 +3361,11 @@ cases:
   - smoke
   - cli
   - doping
-  description: pmmd-sim batch runs every variant of a YAML deck and compares them
+  description: pmmd batch runs every variant of a YAML deck and compares them
   args: [batch, '{root}/tb/batch_doping.yaml', -j, '2']
   checks:
   - exit_code: 0
-  - stdout_contains: pmmd-sim doping over 4 variant(s)
+  - stdout_contains: pmmd doping over 4 variant(s)
   - files: [summary.csv, doping_compare.png, batch.log, baseline/doping.csv, sd_extensions/doping.png]
   - csv_rows: {file: summary.csv, rows: 4}
   - csv_value: {file: summary.csv, column: L_met (nm), row: 0, expected: 89.12, abs: 0.05}
@@ -3398,7 +3398,7 @@ cases:
   - smoke
   - cli
   - doping
-  description: pmmd-sim compare runs every listed doping type and compares the profiles
+  description: pmmd compare runs every listed doping type and compares the profiles
   args: [compare, --types, 'baseline,halo_box,sd_extensions,light_body', --command, doping, -j, '2']
   checks:
   - exit_code: 0

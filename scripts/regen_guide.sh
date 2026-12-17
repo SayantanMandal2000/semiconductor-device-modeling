@@ -6,9 +6,9 @@
 #
 #   scripts/regen_guide.sh [OUT] [JOBS]        default OUT=sim-results/regen_guide, JOBS=2
 #   ONLY="idvg extract" scripts/regen_guide.sh  only some of the runs
-#   PMMD="python -m pmmd.cli" ...                another way to call the simulator (default pmmd-sim)
+#   PMMD="python -m pmmd.cli" ...                another way to call the simulator (default pmmd)
 #
-# Doping-only figures (pmmd-sim doping, compare --command doping) do not depend on the solver
+# Doping-only figures (pmmd doping, compare --command doping) do not depend on the solver
 # and are not re-run here.
 set -u
 OUT=${1:-sim-results/regen_guide}
@@ -50,7 +50,7 @@ run_one() {
     rm -rf "${OUT:?}/$id"
     local t0=$SECONDS
     # shellcheck disable=SC2086
-    ${PMMD:-pmmd-sim} $cmd --out "$OUT/$id" --no-show > "$OUT/$id.txt" 2>&1
+    ${PMMD:-pmmd} $cmd --out "$OUT/$id" --no-show > "$OUT/$id.txt" 2>&1
     local rc=$?
     for f in $figs; do
         [ -f "$OUT/$id/${f%%:*}" ] && cp "$OUT/$id/${f%%:*}" "$IMG/${f#*:}"

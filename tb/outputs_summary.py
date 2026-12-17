@@ -73,7 +73,7 @@ def main() -> int:
     for c in cases:
         d = run / c["id"]
         print(f"### {c['id']}\n\n{c.get('description', '')}\n")
-        print("```\npmmd-sim " + " ".join(c["args"]) + "\n```\n")
+        print("```\npmmd " + " ".join(c["args"]) + "\n```\n")
         for f in sorted(p for p in d.glob("*.csv") if p.name != "doping.csv"):
             print(f"**{f.name}**\n\n{csv_table(f)}")
         pngs = sorted(d.glob("*.png"))

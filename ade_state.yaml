@@ -1,5 +1,5 @@
 # pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use
-#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run
+#   pmmd ade set NAME=VALUE ...    then    pmmd ade run
 design_variables:
   L: 100nm
   tox: 2nm

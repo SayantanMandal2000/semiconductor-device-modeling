@@ -1,4 +1,4 @@
-"""Doping-type library (decks/doping_types.yaml), --doping-type and pmmd-sim compare."""
+"""Doping-type library (decks/doping_types.yaml), --doping-type and pmmd compare."""
 from __future__ import annotations
 
 import csv
@@ -125,7 +125,7 @@ def test_compare_sweep_overlay(tmp_path, capsys):
     rc = cli.main(["compare", "--doping-lib", str(LIB), "--types", "baseline,vt_implant",
                    "--sweep", "L", "--values", "200nm,100nm", "--set", "grid=fast", "-j", "2",
                    "--out", str(out), "--check"])
-    assert rc == 0 and "pmmd-sim sweep over 2 variant(s)" in capsys.readouterr().out
+    assert rc == 0 and "pmmd sweep over 2 variant(s)" in capsys.readouterr().out
 
 
 def test_list(capsys):

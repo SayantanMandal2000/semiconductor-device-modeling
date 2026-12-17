@@ -3,10 +3,10 @@
 Every run gets a short run ID and writes, in a dedicated folder that is not tracked by git:
 
     logs/
-    ├── pmmd-sim/<command>_<YYYYmmdd_HHMMSS>_<run id>.log     human-readable run log
-    ├── pmmd-sim/<command>_<YYYYmmdd_HHMMSS>_<run id>.jsonl   the same events, one JSON object per line
-    ├── pmmd-sim/history.log                                  one line per run (rotated at 5 MB)
-    ├── pmmd-sim/history.jsonl                                one JSON record per run
+    ├── pmmd/<command>_<YYYYmmdd_HHMMSS>_<run id>.log     human-readable run log
+    ├── pmmd/<command>_<YYYYmmdd_HHMMSS>_<run id>.jsonl   the same events, one JSON object per line
+    ├── pmmd/history.log                                  one line per run (rotated at 5 MB)
+    ├── pmmd/history.jsonl                                one JSON record per run
     └── python/<name>_<YYYYmmdd_HHMMSS>_<run id>.log/.jsonl   runs from Python (pmmd.logs.enable)
 
 A run log has three parts:
@@ -366,7 +366,7 @@ def _history(record: dict) -> None:
         f.write(json.dumps(record, default=str) + "\n")
 
 
-def history(line: str, base: str | os.PathLike | None = None, subdir: str = "pmmd-sim") -> pathlib.Path:
+def history(line: str, base: str | os.PathLike | None = None, subdir: str = "pmmd") -> pathlib.Path:
     """Append a free-text line to logs/<subdir>/history.log (kept for compatibility)."""
     folder = log_dir(base) / subdir
     folder.mkdir(parents=True, exist_ok=True)

@@ -1,15 +1,15 @@
-# Doping-type library for pmmd-sim: named, reusable doping recipes.
+# Doping-type library for pmmd: named, reusable doping recipes.
 #
 # Use one on any device command, alone or with your own extra profiles:
-#   pmmd-sim extract --doping-type vt_implant
-#   pmmd-sim idvg    --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm
-#   pmmd-sim doping  --doping-type halo_box --show
+#   pmmd extract --doping-type vt_implant
+#   pmmd idvg    --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm
+#   pmmd doping  --doping-type halo_box --show
 # Compare types (one run each, or a sweep for each):
-#   pmmd-sim compare --types all
-#   pmmd-sim compare --types baseline,vt_implant,punch_stop --sweep L --values 200nm,100nm,60nm
+#   pmmd compare --types all
+#   pmmd compare --types baseline,vt_implant,punch_stop --sweep L --values 200nm,100nm,60nm
 #
 # Each type has:
-#   description  one line, shown by `pmmd-sim compare --list`
+#   description  one line, shown by `pmmd compare --list`
 #   dope         doping profiles (one or a list), the same text as --dope:
 #                  uniform:TYPE:CONC[:REGION]        REGION = body | surface:D | layer:Y1-Y2 | box:X1,X2,Y1,Y2
 #                  gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]  ion implant: DOSE (cm^-2), peak depth RP,

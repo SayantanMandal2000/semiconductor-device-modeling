@@ -181,7 +181,7 @@ def test_cli_rsd_vsfit_ac(tmp_path, capsys):
                      "--out", str(tmp_path / "r"), *logs]) == 0
     rows = dict(ln.split(",")[:2] for ln in (tmp_path / "r" / "rsd_fit.csv").read_text().splitlines()[1:])
     assert 0 < float(rows["R_SD"]) < 30 and float(rows["linearity_r2_min"]) > 0.999
-    assert "pmmd-sim vsfit --rs" in capsys.readouterr().out
+    assert "pmmd vsfit --rs" in capsys.readouterr().out
     assert cli.main(["ac", "--vgs", "0.6,1.0", "--ppd", "3", "--out", str(tmp_path / "a"), *logs]) == 0
     cv = np.genfromtxt(tmp_path / "a" / "cv.csv", delimiter=",", names=True)
     assert len(cv) == 2 and cv["Cgg_fF_per_um"][1] > cv["Cgg_fF_per_um"][0] and 100 < cv["fT_GHz"][1] < 200

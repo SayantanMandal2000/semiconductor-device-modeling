@@ -7,10 +7,10 @@ A session is one state file (like ADE "Save State"), ``ade_state.yaml`` by defau
                        sweep of one design variable); each can be enabled or disabled
     outputs            calculator expressions with optional specs
 
-    pmmd-sim ade init                 # write a starting state file
-    pmmd-sim ade set L=60nm vds=0.8   # change design variables
-    pmmd-sim ade show                 # the session panel
-    pmmd-sim ade run --show           # run; Outputs table with pass/fail, waveform plot
+    pmmd ade init                 # write a starting state file
+    pmmd ade set L=60nm vds=0.8   # change design variables
+    pmmd ade show                 # the session panel
+    pmmd ade run --show           # run; Outputs table with pass/fail, waveform plot
 
 Output expressions use the operating-point names
 
@@ -38,7 +38,7 @@ STATE = pathlib.Path("ade_state.yaml")
 I_CRIT = 0.1                                  # uA/um, constant-current threshold
 DV = 0.01                                     # V, step for the small-signal derivatives
 
-DEVICE_VARS = {                               # design variable -> pmmd-sim option
+DEVICE_VARS = {                               # design variable -> pmmd option
     "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
     "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
     "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
@@ -83,7 +83,7 @@ def render_state(st: dict) -> str:
     """The state file text: block style for design variables, one line per analysis and output."""
     flow = lambda o: yaml.safe_dump(o, default_flow_style=True, width=10000, sort_keys=False).strip()
     lines = ["# pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use",
-             "#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run",
+             "#   pmmd ade set NAME=VALUE ...    then    pmmd ade run",
              "design_variables:"]
     lines += [f"  {k}: {flow(v) if not isinstance(v, str) else v}" for k, v in st["design_variables"].items()]
     lines.append("analyses:")
@@ -95,7 +95,7 @@ def render_state(st: dict) -> str:
 
 def load_state(path: pathlib.Path) -> dict:
     if not path.exists():
-        raise ValueError(f"no ADE state {path}; create one with: pmmd-sim ade init")
+        raise ValueError(f"no ADE state {path}; create one with: pmmd ade init")
     st = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for key in ("design_variables", "analyses", "outputs"):
         if key not in st:
@@ -126,7 +126,7 @@ def set_vars(st: dict, assignments: list[str]) -> list[str]:
 
 # ------------------------------------------------------------------ device from design variables
 def namespace(dv: dict):
-    """argparse namespace of pmmd-sim (device, model and output options) from the design variables."""
+    """argparse namespace of pmmd (device, model and output options) from the design variables."""
     from .cli import build_parser
     argv = ["idvg"]
     for k, opt in DEVICE_VARS.items():

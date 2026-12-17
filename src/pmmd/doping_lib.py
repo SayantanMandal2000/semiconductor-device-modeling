@@ -3,8 +3,8 @@
 A doping type is a reusable device recipe: extra doping profiles plus device options. Any
 device command takes one with ``--doping-type NAME``::
 
-    pmmd-sim extract --doping-type vt_implant
-    pmmd-sim extract --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm   # + custom
+    pmmd extract --doping-type vt_implant
+    pmmd extract --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm   # + custom
 
 Library format::
 
@@ -15,7 +15,7 @@ Library format::
         dope: [uniform:p:5e17:surface:15nm]       # profiles (pmmd.doping text form)
       light_body:
         description: lightly doped body, deeper device
-        options: {Na: 1e17, depth: 210nm}           # pmmd-sim options without the dashes
+        options: {Na: 1e17, depth: 210nm}           # pmmd options without the dashes
 
 Precedence: options given on the command line win over the type's options, which win over
 the defaults. The type's profiles come first and ``--dope`` profiles are added to them.
@@ -88,7 +88,7 @@ def _resolve_file(spec: str, base) -> str:
 
 
 def flag(key: str) -> str:
-    """pmmd-sim option of a key: sd_sigma -> --sd-sigma; L, Na, Nsd keep their case."""
+    """pmmd option of a key: sd_sigma -> --sd-sigma; L, Na, Nsd keep their case."""
     return f"--{key}" if key in ("L", "Na", "Nsd") else "--" + str(key).replace("_", "-")
 
 

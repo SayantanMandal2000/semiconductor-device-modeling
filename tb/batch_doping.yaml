@@ -1,4 +1,4 @@
-# testbench deck for `pmmd-sim batch` (case batch_doping_deck): doping only, a few seconds
+# testbench deck for `pmmd batch` (case batch_doping_deck): doping only, a few seconds
 command: doping
 common:
   L: 100nm

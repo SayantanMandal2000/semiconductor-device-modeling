@@ -34,7 +34,7 @@ A graded box is a product of edge functions, one per side:
 so N = conc deep inside, conc/2 on an edge and conc/4 at a corner; sig = 0 gives sharp edges.
 Its dose is conc (x2 - x1)(y2 - y1) when the box is much larger than sig.
 
-Text form, used by ``pmmd-sim --dope`` (lengths in nm, um or cm; a bare number is cm):
+Text form, used by ``pmmd --dope`` (lengths in nm, um or cm; a bare number is cm):
 
     uniform:TYPE:CONC[:REGION]            REGION = body | surface:15nm | layer:20nm-50nm |
                                                    box:10nm,50nm,0,30nm

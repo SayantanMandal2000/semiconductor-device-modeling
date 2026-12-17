@@ -10,6 +10,12 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Changed: the simulator command is `pmmd`
+- The command is now `pmmd` (`pmmd idvg ...`, `pmmd extract ...`); same commands, options and
+  results. `pmmd-sim` still runs, prints a notice, and will be removed in a later release.
+- Logs go to `logs/pmmd/`; the demo script is `run_demo.sh`. Testbench, premerge, CI, docs and
+  decks use the new name. Run `pip install -e .` once after updating to get the command.
+
 ### Added: fair comparison in one table
 - `compare --fair` (or `--set iso_ioff=auto`): against the reference (`--relative-to`, else
   baseline) the I_on change raw, at equal V_t,lin, at equal V_t,sat and at the reference's own

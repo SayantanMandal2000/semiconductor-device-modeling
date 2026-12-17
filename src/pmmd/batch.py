@@ -1,9 +1,9 @@
-"""Batch runs from a YAML deck: one pmmd-sim command over several named device variants
+"""Batch runs from a YAML deck: one pmmd command over several named device variants
 (typically different doping), with comparison tables and plots.
 
 Deck format::
 
-    command: extract                 # any pmmd-sim device command (default: extract)
+    command: extract                 # any pmmd device command (default: extract)
     common:                          # options shared by every variant
       L: 100nm
       grid: fast
@@ -21,7 +21,7 @@ Deck format::
 
 Values are passed as written (write ranges like ``vgs: 0:1.2:0.05`` without quotes);
 ``true`` gives a bare option without a value, ``false`` leaves it out.
-Keys are pmmd-sim option names without the dashes (``sd_sigma`` -> ``--sd-sigma``,
+Keys are pmmd option names without the dashes (``sd_sigma`` -> ``--sd-sigma``,
 ``phi_m`` -> ``--phi-m``); ``dope`` takes one profile or a list; a variant's ``dope`` is
 added to the common ``dope``. Every variant is checked before anything runs.
 
@@ -41,7 +41,7 @@ Output folder::
     <out>/batch.log             commands, exit codes and times
 
 A variant may name a doping type from the library (``doping_type: vt_implant``, see
-pmmd.doping_lib); ``pmmd-sim compare`` builds such a deck from the library by itself.
+pmmd.doping_lib); ``pmmd compare`` builds such a deck from the library by itself.
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def load(path) -> dict:
                          "for an example)")
     with open(path, encoding="utf-8") as f:
         # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
-        # base-60 number 60.5 and some exponents as text; pmmd-sim parses the values itself
+        # base-60 number 60.5 and some exponents as text; pmmd parses the values itself
         deck = yaml.load(f, Loader=yaml.BaseLoader) or {}
     if not isinstance(deck, dict) or not isinstance(deck.get("variants"), dict) or not deck["variants"]:
         raise ValueError(f"{path}: the deck needs a 'variants:' mapping with at least one variant")
@@ -98,7 +98,7 @@ def _as_list(v) -> list:
 
 
 def variant_args(deck: dict, name: str) -> list[str]:
-    """pmmd-sim arguments (after the command) of one variant: common options, overridden by
+    """pmmd arguments (after the command) of one variant: common options, overridden by
     the variant's, with the two ``dope`` lists concatenated."""
     common, own = dict(deck.get("common") or {}), dict(deck["variants"][name] or {})
     for src in (common, own):
@@ -118,7 +118,7 @@ def variant_args(deck: dict, name: str) -> list[str]:
 
 
 def check(deck: dict) -> dict[str, list[str]]:
-    """Arguments of every variant, each parsed by pmmd-sim's own parser (errors name the variant)."""
+    """Arguments of every variant, each parsed by pmmd's own parser (errors name the variant)."""
     from .cli import build_parser
     parser, out = build_parser(), {}
     for name in deck["variants"]:

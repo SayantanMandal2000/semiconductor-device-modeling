@@ -1,4 +1,4 @@
-"""pmmd-sim regression testbench runner.
+"""pmmd regression testbench runner.
 
     python tb/run_tb.py                    # smoke tests (seconds)
     python tb/run_tb.py --tag regression   # full regression (several minutes)
@@ -167,7 +167,7 @@ def run_case(case: dict, run_dir: str) -> dict:
     env = dict(os.environ, MPLBACKEND="Agg")
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH", "")]))
     p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, env=env, timeout=case.get("timeout", 1800))
-    res = dict(id=case["id"], cmd=" ".join(["pmmd-sim", *args]), rc=p.returncode,
+    res = dict(id=case["id"], cmd=" ".join(["pmmd", *args]), rc=p.returncode,
                stdout=p.stdout, stderr=p.stderr, time=time.perf_counter() - t0, checks=[])
     (d / "stdout.txt").write_text(p.stdout, encoding="utf-8")
     (d / "stderr.txt").write_text(p.stderr, encoding="utf-8")
@@ -201,11 +201,11 @@ def run_cross_checks(case: dict, res: dict, run_dir: pathlib.Path) -> None:
 
 # ------------------------------------------------------------------ reports
 def write_junit(results, path):
-    suite = ET.Element("testsuite", name="pmmd-sim-tb", tests=str(len(results)),
+    suite = ET.Element("testsuite", name="pmmd-tb", tests=str(len(results)),
                        failures=str(sum(not r["ok"] for r in results)),
                        time=f"{sum(r['time'] for r in results):.2f}")
     for r in results:
-        tc = ET.SubElement(suite, "testcase", classname="pmmd-sim", name=r["id"], time=f"{r['time']:.2f}")
+        tc = ET.SubElement(suite, "testcase", classname="pmmd", name=r["id"], time=f"{r['time']:.2f}")
         if not r["ok"]:
             failed = [c for c in r["checks"] if not c["ok"]]
             f = ET.SubElement(tc, "failure", message="; ".join(c["desc"] for c in failed)[:500])
@@ -222,7 +222,7 @@ def write_markdown(results, path, tag, elapsed):
     nchk = sum(len(r["checks"]) for r in results)
     nok = sum(c["status"] == "PASS" for r in results for c in r["checks"])
     nskip = sum(c["status"] == "SKIP" for r in results for c in r["checks"])
-    lines = [f"## {icon} pmmd-sim testbench ({tag})", "",
+    lines = [f"## {icon} pmmd testbench ({tag})", "",
              f"**{npass}/{len(results)} cases passed**, {nok}/{nchk} checks passed"
              + (f" ({nskip} skipped)" if nskip else "") + f", {elapsed:.0f} s", "",
              "| Case | Result | Checks | Time | Command |", "|---|:---:|---:|---:|---|"]
@@ -244,7 +244,7 @@ def write_markdown(results, path, tag, elapsed):
 
 # ------------------------------------------------------------------ main
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="pmmd-sim regression testbench")
+    ap = argparse.ArgumentParser(description="pmmd regression testbench")
     ap.add_argument("--tag", default="smoke",
                     help="smoke | regression | all, or a comma list of tags, e.g. device,physics (default smoke)")
     ap.add_argument("--case", action="append", help="run only this case id (repeatable)")
@@ -272,7 +272,7 @@ def main(argv=None) -> int:
     run.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-5s %(message)s", datefmt="%H:%M:%S",
                         handlers=[logging.FileHandler(run / "tb.log", encoding="utf-8"), logging.StreamHandler()])
-    LOG.info("pmmd-sim testbench: %d case(s), tag=%s, jobs=%d, results in %s", len(cases), a.tag, a.jobs, run)
+    LOG.info("pmmd testbench: %d case(s), tag=%s, jobs=%d, results in %s", len(cases), a.tag, a.jobs, run)
 
     t0 = time.perf_counter()
     results = []

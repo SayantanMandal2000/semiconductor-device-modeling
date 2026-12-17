@@ -1,22 +1,22 @@
-"""pmmd-sim: command-line front end for the 2D drift-diffusion MOSFET simulator.
+"""pmmd: command-line front end for the 2D drift-diffusion MOSFET simulator.
 
-    pmmd-sim idvg    --L 100nm --vds 0.05,1.0 --vgs -0.2:1.2:0.05
-    pmmd-sim idvd    --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.05
-    pmmd-sim extract --L 60nm
-    pmmd-sim sweep   --param L --values 400nm,200nm,100nm,60nm
-    pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
+    pmmd idvg    --L 100nm --vds 0.05,1.0 --vgs -0.2:1.2:0.05
+    pmmd idvd    --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.05
+    pmmd extract --L 60nm
+    pmmd sweep   --param L --values 400nm,200nm,100nm,60nm
+    pmmd maps    --L 50nm --vgs 0 --vds 1.0
 
-    pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
-    pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show
-    pmmd-sim batch decks/doping_variants.yaml -j 2 --show   # compare doping variants
-    pmmd-sim compare --types all -j 2                       # compare the library's doping types
-    pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm
-    pmmd-sim mueff   --L 400nm --mobility field --vbs -1
-    pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
-    pmmd-sim rsd --mobility doping            # series resistance (L-array)
-    pmmd-sim vsfit --rs 3.3                   # virtual-source compact-model fit
-    pmmd-sim ac --vgs 0.2:1.2:0.2 --vds 1.0   # capacitances, Y-parameters, f_T
-    pmmd-sim sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
+    pmmd profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
+    pmmd doping --dope uniform:p:5e17:surface:15nm --show
+    pmmd batch decks/doping_variants.yaml -j 2 --show   # compare doping variants
+    pmmd compare --types all -j 2                       # compare the library's doping types
+    pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm
+    pmmd mueff   --L 400nm --mobility field --vbs -1
+    pmmd ade init && pmmd ade set L=60nm && pmmd ade run      # ADE-style session
+    pmmd rsd --mobility doping            # series resistance (L-array)
+    pmmd vsfit --rs 3.3                   # virtual-source compact-model fit
+    pmmd ac --vgs 0.2:1.2:0.2 --vds 1.0   # capacitances, Y-parameters, f_T
+    pmmd sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
 
 Every command prints a table and writes CSV, PNG and a log to
 sim-results/<command>_<timestamp>/ (or --out DIR). --show (or PMMD_SHOW=1) opens the
@@ -423,11 +423,11 @@ def write_doping(d: pathlib.Path, a) -> None:
 
 
 def start_log(d: pathlib.Path, cmd: str, a) -> None:
-    """Start the run log: logs/pmmd-sim/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
+    """Start the run log: logs/pmmd/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
     from . import logs
     details = {"device": describe(a), "output": str(d)}
-    path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd-sim",
-                       command="pmmd-sim " + " ".join(ARGV), details=details)
+    path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd",
+                       command="pmmd " + " ".join(ARGV), details=details)
     logs.add_file(d / "run.log")
     logs.set_output(d)
     RUN.update(log=path, out=d)
@@ -925,7 +925,7 @@ NO_OFF_STATE = 3            # exit code: results written, but the device has no 
 
 def _fom_status(res: dict) -> int:
     if "warning" in res:
-        print(f"pmmd-sim: warning: {res['warning']}", file=sys.stderr)
+        print(f"pmmd: warning: {res['warning']}", file=sys.stderr)
         return NO_OFF_STATE
     return 0
 
@@ -1066,12 +1066,12 @@ def cmd_ade(a) -> int:
         if path.exists() and not a.force:
             raise ValueError(f"{path} exists; use --force to overwrite")
         ade.save_state(ade.DEFAULT_STATE, path)
-        say(f"wrote {path}: edit it or use 'pmmd-sim ade set NAME=VALUE', then 'pmmd-sim ade run'")
+        say(f"wrote {path}: edit it or use 'pmmd ade set NAME=VALUE', then 'pmmd ade run'")
         return 0
     st = ade.load_state(path)
     if a.action == "set":
         if not a.assignments:
-            raise ValueError("give NAME=VALUE pairs, e.g. pmmd-sim ade set L=60nm vds=0.8")
+            raise ValueError("give NAME=VALUE pairs, e.g. pmmd ade set L=60nm vds=0.8")
         for c in ade.set_vars(st, a.assignments):
             say(f"  {c}")
         ade.save_state(st, path)
@@ -1217,7 +1217,7 @@ def cmd_rsd(a) -> int:
                      ["{:.2f}", "{:.4g}", "{:.4g}"]))
     say(f"  R_SD = {fit['rsd']:.4g} ohm um  (R_S = R_D = {fit['rsd'] / 2:.4g} ohm um),  dL = {fit['dl_nm']:+.2f} nm;"
         f"  lines cross within {fit['spread']:.2g} ohm um, linearity r^2 >= {fit['r2_min']:.5f}")
-    say(f"  for the virtual-source fit: pmmd-sim vsfit --rs {fit['rsd'] / 2:.4g} ...")
+    say(f"  for the virtual-source fit: pmmd vsfit --rs {fit['rsd'] / 2:.4g} ...")
     if not a.no_plot:
         plt, ieee = figure()
         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
@@ -1285,7 +1285,7 @@ def cmd_vsfit(a) -> int:
         f"linear {fit['rms_lin_pct']:.1f} %, saturation {fit['rms_sat_pct']:.1f} %; "
         f"worst above threshold {fit['max_on_pct']:.0f} %  ({fit['n_points']} points)")
     if a.rs is None:
-        say("  tip: R_s trades off against mu in a free fit; pin it from the L-array: pmmd-sim rsd, then --rs R_SD/2")
+        say("  tip: R_s trades off against mu in a free fit; pin it from the L-array: pmmd rsd, then --rs R_SD/2")
     from .logs import event
     event(LOG, logging.INFO, "mvs_fit", **{k: float(f"{v:.5g}") for k, v in p.items()}, beta=round(fit["beta"], 3),
           cinv=float(f"{cinv:.4g}"), rms_pct=round(fit["rms_pct"], 2), max_on_pct=round(fit["max_on_pct"], 1))
@@ -1489,7 +1489,7 @@ def cmd_sweep(a) -> int:
     say(); say(f"results: {d}")
     if no_off:
         bad = ", ".join(f"{rows[k][0]:g}" for k in no_off)
-        print(f"pmmd-sim: warning: no off-state (or no on-state) at {a.param} = {bad}: V_t, SS and DIBL are "
+        print(f"pmmd: warning: no off-state (or no on-state) at {a.param} = {bad}: V_t, SS and DIBL are "
               "nan there (see run.log)", file=sys.stderr)
     return 0
 
@@ -1602,7 +1602,7 @@ def _run_deck(deck: dict, a, title: str) -> int:
         if getattr(a, opt, None) and getattr(a, opt) not in argvs:
             raise ValueError(f"--{opt.replace('_', '-')} {getattr(a, opt)}: not a variant "
                              f"(variants: {', '.join(argvs)})")
-    say(f"{title}: pmmd-sim {deck['command']} over {len(argvs)} variant(s)")
+    say(f"{title}: pmmd {deck['command']} over {len(argvs)} variant(s)")
     w = max(16, *(len(n) for n in argvs))
     for name, argv in argvs.items():
         shown = [x for x in argv[1:] if not x.startswith("--doping-lib=")]
@@ -1704,11 +1704,11 @@ def cmd_maps(a) -> int:
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="pmmd-sim",
+        prog="pmmd",
         description="2D drift-diffusion simulator for planar bulk n-MOSFETs (pmmd.solvers.DD2D).",
         epilog="Lengths accept units (100nm, 0.1um); voltage lists are '0.05,1.0' or ranges "
                "'start:stop:step'. Results go to sim-results/<command>_<time>/.")
-    p.add_argument("--version", action="version", version=f"pmmd-sim {__version__}")
+    p.add_argument("--version", action="version", version=f"pmmd {__version__}")
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     s = sub.add_parser("doping", help="doping profile only (no solve): 2D net map, vertical and lateral cuts")
@@ -1933,12 +1933,12 @@ def main(argv: list[str] | None = None) -> int:
         if rc == NO_OFF_STATE:
             status = "warning: no off-state or no on-state (V_t, SS, DIBL nan)"
     except ValueError as exc:
-        print(f"pmmd-sim: error: {exc}", file=sys.stderr)
+        print(f"pmmd: error: {exc}", file=sys.stderr)
         if RUN:                                   # a run log is open: record the error there too
             logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
         status, rc = f"error: {exc}", 2
     except (FileNotFoundError, IsADirectoryError, PermissionError) as exc:   # an input file (deck, state, ...)
-        print(f"pmmd-sim: error: cannot read {exc.filename}: {exc.strerror}", file=sys.stderr)
+        print(f"pmmd: error: cannot read {exc.filename}: {exc.strerror}", file=sys.stderr)
         if RUN:
             logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
         status, rc = f"error: {exc}", 2
@@ -1962,6 +1962,13 @@ def main(argv: list[str] | None = None) -> int:
             say(f"plots:   {SHOW['reason']}")
         display.show(sorted(pathlib.Path(RUN["out"]).glob("*.png")), SHOW["backend"], say)
     return rc
+
+
+def legacy_main(argv: list[str] | None = None) -> int:
+    """The old command name ``pmmd-sim``: runs ``pmmd`` after a notice (removed in a later release)."""
+    print("pmmd-sim: this command is now called 'pmmd'; 'pmmd-sim' will be removed in a later release",
+          file=sys.stderr)
+    return main(argv)
 
 
 if __name__ == "__main__":

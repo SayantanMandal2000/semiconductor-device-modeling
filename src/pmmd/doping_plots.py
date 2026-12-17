@@ -1,4 +1,4 @@
-"""Doping comparison figures for ``pmmd-sim compare`` and ``pmmd-sim batch``.
+"""Doping comparison figures for ``pmmd compare`` and ``pmmd batch``.
 
 Every variant folder holds ``doping_map.npz`` (the 2D N_D and N_A of the silicon, written by
 every device command). From it:

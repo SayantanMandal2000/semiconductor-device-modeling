@@ -1,4 +1,4 @@
-"""ADE-style session (pmmd-sim ade): state file, design variables, calculator, specs, runs."""
+"""ADE-style session (pmmd ade): state file, design variables, calculator, specs, runs."""
 import math
 
 import numpy as np

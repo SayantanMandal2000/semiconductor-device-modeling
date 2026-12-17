@@ -1,6 +1,6 @@
 """Show plots on the local screen: interactive matplotlib windows, or the saved image files.
 
-    pmmd-sim profile --L 100nm --show        # windows open after the run; close them to finish
+    pmmd profile --L 100nm --show        # windows open after the run; close them to finish
     export PMMD_SHOW=1                       # make --show the default (--no-show turns it off)
     export PMMD_BACKEND=TkAgg                # force one matplotlib backend
 

@@ -1,4 +1,4 @@
-"""The design-curve figure: eight panels from the CSV files of a ``pmmd-sim design`` run, for
+"""The design-curve figure: eight panels from the CSV files of a ``pmmd design`` run, for
 one device or overlaid for several (``compare --command design``, ``batch``).
 
     (a) I_D-V_GS, log, linear and saturation V_DS     (b) I_D-V_GS, linear scale

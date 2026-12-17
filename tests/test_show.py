@@ -56,7 +56,7 @@ def test_cli_show_opens_the_run_figures(tmp_path, monkeypatch, capsys):
                    "--out", str(tmp_path / "r"), "--log-dir", str(tmp_path / "logs")])
     assert rc == 0 and shown == [2]                                            # idvd.png + doping.png
     assert "close the windows to finish" in capsys.readouterr().out
-    log = next((tmp_path / "logs" / "pmmd-sim").glob("idvd_*.log")).read_text(encoding="utf-8")
+    log = next((tmp_path / "logs" / "pmmd").glob("idvd_*.log")).read_text(encoding="utf-8")
     assert "display  backend=Agg" in log
 
 

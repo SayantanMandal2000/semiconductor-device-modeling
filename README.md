@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml/badge.svg?branch=mosfet)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml)
 [![branch](https://img.shields.io/badge/branch-mosfet-blue)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/tree/mosfet)
-[![guide](https://img.shields.io/badge/guide-pmmd--sim-orange)](SIMULATOR_GUIDE.md)
+[![guide](https://img.shields.io/badge/guide-pmmd-orange)](SIMULATOR_GUIDE.md)
 [![license](https://img.shields.io/badge/code-MIT-green)](LICENSE)
 
 > **This is the `mosfet` branch:** an extended study of MOSFET physics and modeling,
@@ -18,7 +18,7 @@ or against an independent numerical solution.
 |---|---|
 | **13 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
-| **`pmmd-sim` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
+| **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
 | **95 figures** | IEEE-style |
 
@@ -31,21 +31,21 @@ or against an independent numerical solution.
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
 
-## Device simulator: `pmmd-sim`
+## Device simulator: `pmmd`
 
 A TCAD-style 2D drift-diffusion simulator for planar bulk n-MOSFETs (Scharfetter-Gummel,
 Gummel iteration with Newton Poisson). One command builds the device, solves every bias
 point and writes tables, plots and a run log.
 
 ```bash
-pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0     # transfer curves
-pmmd-sim extract --show                                    # V_t, SS, DIBL, I_on, I_off, g_m, f_T
-pmmd-sim sweep --param L --values 200nm,100nm,60nm         # short-channel effects
-pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
-pmmd-sim ade run                                           # ADE-style session with specs
-pmmd-sim compare --types all -j 2                          # compare the library's doping types
-pmmd-sim compare --types baseline,punch_stop --command design   # every design curve, overlaid
-pmmd-sim batch decks/doping_variants.yaml -j 2             # compare your own variants
+pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0     # transfer curves
+pmmd extract --show                                    # V_t, SS, DIBL, I_on, I_off, g_m, f_T
+pmmd sweep --param L --values 200nm,100nm,60nm         # short-channel effects
+pmmd doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
+pmmd ade run                                           # ADE-style session with specs
+pmmd compare --types all -j 2                          # compare the library's doping types
+pmmd compare --types baseline,punch_stop --command design   # every design curve, overlaid
+pmmd batch decks/doping_variants.yaml -j 2             # compare your own variants
 ```
 
 | Command | Gives |
@@ -73,7 +73,7 @@ command with real output and plots, workflows and troubleshooting.
 | Stage | Content | Status |
 |---|---|---|
 | Structure | MOSFET-centred layout and documentation | ✔ mosfet-v0.1.0 |
-| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd-sim` CLI and regression testbench | ✔ mosfet-v0.2.0 |
+| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd` CLI and regression testbench | ✔ mosfet-v0.2.0 |
 | Real-device effects | mobility models, temperature, work function, body bias, series resistance (L-array), virtual-source fit, AC small-signal, ADE-style session | ✔ on `mosfet`, towards v0.3.0 |
 | Doping profiles | uniform layers ✔; graded boxes and source/drain geometry ✔; Gaussian implants ✔; process-style implants (species/energy, Pearson IV, tilt, screen oxide) ✔; erfc / drive-in diffusion and anneals ✔; delta layer ✔; profile from file ✔ | done |
 | Quantum effects | 1D Schrödinger–Poisson: subbands, charge centroid, V_t shift | planned |
@@ -90,7 +90,7 @@ cd semiconductor-device-modeling
 python -m venv .venv && source .venv/bin/activate    # Windows: source .venv/Scripts/activate
 pip install -e ".[dev,notebooks]"
 pytest -m "not slow"                                 # fast tests
-pmmd-sim extract                                     # first simulation
+pmmd extract                                     # first simulation
 jupyter lab notebooks/
 ```
 
@@ -101,7 +101,7 @@ from pmmd.solvers import DD2D, DG2D
 natural_length("frank_taur", 9e-7, 1.5e-7) * 1e7   # 5.28 nm, FinFET natural length
 ss, dibl = DG2D(20e-7).ss_dibl()                   # 0.089 V/dec, 0.196 V/V at L = 20 nm
 
-d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd-sim
+d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd
 d.solve_dd(1.0, 1.0)                               # V_GS = 1 V, V_DS = 1 V
 d.drain_current() * 100                            # 670.9 uA/um
 ```
@@ -113,13 +113,13 @@ d.drain_current() * 100                            # 670.9 uA/um
 │                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
 ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
 ├── tests/                physical limits, solver convergence, reference values
-├── tb/                   pmmd-sim regression testbench: cases.yaml, run_tb.py
+├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
 ├── decks/                doping_types.yaml (doping-type library), doping_variants.yaml (batch deck)
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
 ├── scripts/              premerge.sh, run_notebooks.py
 ├── figures/              IEEE-style figures used by the derivation pages
 ├── docs/simulator/img/   plots used by the simulator guide
-└── SIMULATOR_GUIDE.md    how to run pmmd-sim
+└── SIMULATOR_GUIDE.md    how to run pmmd
 ```
 
 Simulation results (`results/`, `sim-results/`), testbench and test reports (`tb-results/`,

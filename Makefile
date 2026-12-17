@@ -20,8 +20,8 @@ notebooks:      ## execute every notebook into build/executed/
 clean:
 	rm -rf build .pytest_cache
 
-tb:             ## pmmd-sim testbench, smoke cases (~15 s)
+tb:             ## pmmd testbench, smoke cases (~15 s)
 	python tb/run_tb.py --tag smoke -j 4
 
-tb-regression:  ## pmmd-sim testbench, all cases (~4 min)
+tb-regression:  ## pmmd testbench, all cases (~4 min)
 	python tb/run_tb.py --tag all -j 4

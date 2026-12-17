@@ -1,6 +1,6 @@
-# pmmd-sim batch deck: the doping-aware grid against the old fixed grid (--no-refine).
+# pmmd batch deck: the doping-aware grid against the old fixed grid (--no-refine).
 #
-#   pmmd-sim batch decks/grid_check.yaml -j 2 --show
+#   pmmd batch decks/grid_check.yaml -j 2 --show
 #
 # Each profile runs twice: refined (default) and with the old fixed grid. The thin layer and
 # the narrow implant are finer than the old 4 nm grid below 30 nm, so the old grid loses part

@@ -38,7 +38,7 @@ logs/
 *.log
 junit*.xml
 
-# Simulator outputs (csv, png, run.json, run.log): pmmd-sim, testbench, pytest plots.
+# Simulator outputs (csv, png, run.json, run.log): pmmd, testbench, pytest plots.
 # Only these folders: the course figures in figures/ stay tracked.
 sim-results/
 results/

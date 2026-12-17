@@ -1,10 +1,10 @@
-# pmmd-sim batch deck: compare doping variants of the default 100 nm n-MOSFET.
+# pmmd batch deck: compare doping variants of the default 100 nm n-MOSFET.
 #
-#   pmmd-sim batch decks/doping_variants.yaml -j 2 --show
-#   pmmd-sim batch decks/doping_variants.yaml --check      # check the deck, run nothing
+#   pmmd batch decks/doping_variants.yaml -j 2 --show
+#   pmmd batch decks/doping_variants.yaml --check      # check the deck, run nothing
 #
 # command:  any device command: doping | idvg | idvd | extract | profile | maps | mueff | ac
-# common:   options shared by every variant (pmmd-sim option names without the dashes:
+# common:   options shared by every variant (pmmd option names without the dashes:
 #           sd_sigma -> --sd-sigma, phi_m -> --phi-m)
 # variants: name -> its own options, merged over common; 'dope' takes one profile or a
 #           list and is added to the common 'dope'

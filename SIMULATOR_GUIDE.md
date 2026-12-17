@@ -1,6 +1,6 @@
-# pmmd-sim: user guide
+# pmmd: user guide
 
-`pmmd-sim` is a 2D drift-diffusion device simulator for planar bulk n-MOSFETs (TCAD-style,
+`pmmd` is a 2D drift-diffusion device simulator for planar bulk n-MOSFETs (TCAD-style,
 lite version). One command builds the device, solves it at every bias point and writes the
 tables, plots and a run log.
 
@@ -35,9 +35,9 @@ cd "/d/BITS HYD Microelectronics Classes/DeviceModeling/semiconductor-device-mod
 python -m venv .venv && source .venv/Scripts/activate
 
 pip install -e ".[dev]"
-pmmd-sim --version
-pmmd-sim --help                 # list of commands
-pmmd-sim idvg --help            # options of one command
+pmmd --version
+pmmd --help                 # list of commands
+pmmd idvg --help            # options of one command
 ```
 
 ---
@@ -46,7 +46,7 @@ pmmd-sim idvg --help            # options of one command
 
 ```mermaid
 flowchart LR
-    A["pmmd-sim COMMAND<br/>device + bias options"] --> B["Build device MOS2D<br/>grid, oxide, contacts"]
+    A["pmmd COMMAND<br/>device + bias options"] --> B["Build device MOS2D<br/>grid, oxide, contacts"]
     B --> C["Doping<br/>body + S/D + --dope profiles<br/>N_D, N_A, net"]
     C --> D["Bias loop<br/>V_GS, V_DS, V_BS"]
     D --> E["Gummel iteration<br/>DD2D.solve_dd"]
@@ -151,10 +151,10 @@ Gate materials (typical values; they depend on the deposition and the dielectric
 | φ_m (eV) | 4.05 | 4.28 | 4.33 | 4.40 | 4.55 | 4.60 | 4.60 | 4.61 | 4.65 | 5.10 | 5.15 | 5.17 | 5.65 |
 
 ```bash
-pmmd-sim extract --gate TiN                          # metal gate: V_t +0.60 V
-pmmd-sim extract --qf 1e12                           # oxide charge: V_t -93 mV
-pmmd-sim extract --dit 1e12                          # damaged interface: SS +5.5 mV/dec
-pmmd-sim sweep --param dit --values 0,1e11,1e12,3e12 # SS against interface quality
+pmmd extract --gate TiN                          # metal gate: V_t +0.60 V
+pmmd extract --qf 1e12                           # oxide charge: V_t -93 mV
+pmmd extract --dit 1e12                          # damaged interface: SS +5.5 mV/dec
+pmmd sweep --param dit --values 0,1e11,1e12,3e12 # SS against interface quality
 ```
 
 Check against theory (L = 1 µm, t_ox = 2 nm so C_ox = 1.73 µF/cm², N_A = 1e18; baseline
@@ -169,7 +169,7 @@ V_t,lin 0.260 V, SS 71.9 mV/dec):
 | `--dit 3e12` | +131.1 mV | ≈ +133 mV | +16.8 | +16.6 |
 
 **Setting V_t with the gate** (`--vt-target V`): the work function slides the transfer curve
-one-for-one along V_GS, so pmmd-sim runs the device once, shifts φ_m by V_t,lin − V, and runs
+one-for-one along V_GS, so pmmd runs the device once, shifts φ_m by V_t,lin − V, and runs
 it again. It prints the φ_m needed and the nearest material, e.g. a TiN gate on the 1e18 body
 at L = 60 nm (V_t,lin 0.627 V):
 
@@ -245,7 +245,7 @@ Uniform regions:
 Look at a profile without solving anything (about 2 s):
 
 ```bash
-pmmd-sim doping --dope uniform:p:5e17:surface:15nm --out results/doping --show
+pmmd doping --dope uniform:p:5e17:surface:15nm --out results/doping --show
 ```
 ```
 doping profile  |  L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, + uniform:p:5e+17:surface:15nm, ...
@@ -264,10 +264,10 @@ this `doping.png` and `doping.csv`.
 Light body doping needs a deeper device; the simulator tells you:
 
 ```bash
-pmmd-sim extract --body-doping 1e17
+pmmd extract --body-doping 1e17
   warning: maximum depletion width 104 nm is close to the simulated depth 120 nm
            (bottom contact distorts the result); use --depth 208nm
-pmmd-sim extract --body-doping 1e17 --depth 210nm       # no warning
+pmmd extract --body-doping 1e17 --depth 210nm       # no warning
 ```
 
 ### Graded boxes and the source/drain geometry
@@ -278,7 +278,7 @@ so N = conc inside, conc/2 on an edge and conc/4 at a corner. Example: shallow s
 extensions reaching 8 nm under the gate, with deeper main junctions:
 
 ```bash
-pmmd-sim doping --xj 30nm \
+pmmd doping --xj 30nm \
   --dope box:n:2e19:-inf,48nm,0,10nm:2nm \
   --dope box:n:2e19:132nm,inf,0,10nm:2nm --out results/ext --show
 ```
@@ -300,8 +300,8 @@ The built-in source/drain has three geometry options, also sweepable:
 | `--lsd` | longer source/drain: more series resistance with `--mobility doping` |
 
 ```bash
-pmmd-sim sweep --param sd_sigma --values 1nm,3nm,6nm
-pmmd-sim sweep --param ov --values -6nm,0nm,3nm,6nm
+pmmd sweep --param sd_sigma --values 1nm,3nm,6nm
+pmmd sweep --param ov --values -6nm,0nm,3nm,6nm
 ```
 
 Effect of a +5e17 surface layer on the default device (`extract`):
@@ -318,10 +318,10 @@ Real doping is made by ion implantation: a dose (atoms per cm²) lands around a 
 range R_p with a spread ΔR_p.
 
 ```bash
-pmmd-sim doping --dope gauss:p:9e12:45nm:10nm --show                   # punch-through stopper
-pmmd-sim doping --dope gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm \
+pmmd doping --dope gauss:p:9e12:45nm:10nm --show                   # punch-through stopper
+pmmd doping --dope gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm \
                 --dope gauss:p:3e12:20nm:6nm:xd-15nm,xd+5nm:3nm --show # halo pockets through a mask
-pmmd-sim extract --doping-type gauss_vt_implant
+pmmd extract --doping-type gauss_vt_implant
 ```
 
 ![Gaussian halo pockets](docs/simulator/img/doping_gauss_halo.png)
@@ -338,7 +338,7 @@ q·D·(1 − ȳ/W_dep)/C_ox. Long channel, N_A = 1e17:
 | 3e11 cm⁻² at 8 nm | 25.4 mV | 25.6 mV |
 | 3e11 cm⁻² at 15 nm | 23.6 mV | 23.8 mV |
 
-**Box against Gaussian** (L = 100 nm, `pmmd-sim compare`):
+**Box against Gaussian** (L = 100 nm, `pmmd compare`):
 
 | Type | ΔV_t,lin vs baseline | DIBL (mV/V) | I_on (µA/µm) |
 |---|---|---|---|
@@ -364,10 +364,10 @@ punch-through (about 20–60 nm), so it loses most of the DIBL benefit of the bo
 Give an implant the way a process engineer writes it: species, energy, dose.
 
 ```bash
-pmmd-sim doping --dope implant:B:10keV:1e13 --show                       # R_p 33 nm, dR_p 17 nm
-pmmd-sim doping --dope implant:BF2:25keV:8e11:screen=2nm --show          # through a 2 nm screen oxide
-pmmd-sim doping --dope implant:B:15keV:9e12:gamma=-0.5 --show            # skewed (Pearson IV)
-pmmd-sim doping --doping-type implant_halo_tilt --show                   # 30° tilted halo
+pmmd doping --dope implant:B:10keV:1e13 --show                       # R_p 33 nm, dR_p 17 nm
+pmmd doping --dope implant:BF2:25keV:8e11:screen=2nm --show          # through a 2 nm screen oxide
+pmmd doping --dope implant:B:15keV:9e12:gamma=-0.5 --show            # skewed (Pearson IV)
+pmmd doping --doping-type implant_halo_tilt --show                   # 30° tilted halo
 ```
 
 | Option | Effect |
@@ -385,11 +385,11 @@ R_p and ΔR_p come from an LSS range table (5–200 keV; e.g. B 100 keV: 299/71 
 
 ```bash
 # V_t against dose (the V_t tuning chart)
-pmmd-sim sweep --param dope --dope "gauss:p:{v}:10nm:4nm" --values 1e11,3e11,1e12,2e12
+pmmd sweep --param dope --dope "gauss:p:{v}:10nm:4nm" --values 1e11,3e11,1e12,2e12
 # DIBL against the depth of a punch-through stopper, at L = 60 nm
-pmmd-sim sweep --param dope --dope "gauss:p:9e12:{v}:10nm" --values 25nm,35nm,45nm,60nm,80nm --L 60nm
+pmmd sweep --param dope --dope "gauss:p:9e12:{v}:10nm" --values 25nm,35nm,45nm,60nm,80nm --L 60nm
 # the same for several doping types
-pmmd-sim compare --types baseline,halo_box --sweep dope --values 1e11,1e12 --set "dope=gauss:p:{v}:10nm:4nm"
+pmmd compare --types baseline,halo_box --sweep dope --values 1e11,1e12 --set "dope=gauss:p:{v}:10nm:4nm"
 ```
 Each sweep also writes `sweep_doping.png`, the profile of every value.
 
@@ -430,7 +430,7 @@ benefit could equally come from heavier channel doping: compare at equal V_t bef
 
 ### Diffusion and anneals
 
-Implants are annealed, and wells and junctions are often diffused. pmmd-sim uses the
+Implants are annealed, and wells and junctions are often diffused. pmmd uses the
 textbook solutions of Fick's law with a constant diffusivity
 D = D0·exp(−Ea/kT) (B, P, As; intrinsic values, 600–1700 K). The spread is the diffusion
 length L_D = √(D·t), given as a length or as a process step:
@@ -452,17 +452,17 @@ Options: `window=X1,X2` (a mask opening; the lateral edge spreads with the same 
 `species=As` (D of another species; default B for p, P for n).
 
 ```bash
-pmmd-sim doping --dope erfc:n:1e20:1000C/5min:window=-inf,xs:species=As --show   # As source diffusion
-pmmd-sim doping --dope drive:p:3e13:1100C/30min --Na 1e15 --depth 250nm --show  # boron well drive-in
-pmmd-sim doping --dope implant:B:15keV:9e12:anneal=1000C/60s --show              # annealed punch stop
-pmmd-sim compare --types implant_punch_stop_b,annealed_punch_stop,diffused_sd --set L=60nm
+pmmd doping --dope erfc:n:1e20:1000C/5min:window=-inf,xs:species=As --show   # As source diffusion
+pmmd doping --dope drive:p:3e13:1100C/30min --Na 1e15 --depth 250nm --show  # boron well drive-in
+pmmd doping --dope implant:B:15keV:9e12:anneal=1000C/60s --show              # annealed punch stop
+pmmd compare --types implant_punch_stop_b,annealed_punch_stop,diffused_sd --set L=60nm
 ```
 
 **Thermal budget sweep.** A boron punch-through implant (15 keV, 9e12 cm⁻², R_p 49.5 nm)
 annealed at 1000 °C for longer and longer, L = 60 nm:
 
 ```bash
-pmmd-sim sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}" \
+pmmd sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}" \
                --values 0s,10s,30s,60s,180s --L 60nm
 ```
 
@@ -499,8 +499,8 @@ channel. It is drawn as a Gaussian of width 1 nm (`width=` to change it); the gr
 around it, so the dose is kept exactly.
 
 ```bash
-pmmd-sim doping --dope delta:p:5e12:25nm --show                  # ground plane at 25 nm
-pmmd-sim extract --dope delta:p:7.5e11:5nm --L 60nm              # V_t adjust as a sheet
+pmmd doping --dope delta:p:5e12:25nm --show                  # ground plane at 25 nm
+pmmd extract --dope delta:p:7.5e11:5nm --L 60nm              # V_t adjust as a sheet
 ```
 
 **Profile from a file** (stage 6): any measured or simulated depth profile (SIMS, a TCAD
@@ -515,9 +515,9 @@ depth_nm,boron_cm3
 ...
 ```
 ```bash
-pmmd-sim doping --dope file:p:sims.csv:background=1e15 --show         # remove the SIMS floor
-pmmd-sim doping --dope file:p:tcad.txt:col=3:depth=um --show          # 3rd column, depth in µm
-pmmd-sim doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, then anneal
+pmmd doping --dope file:p:sims.csv:background=1e15 --show         # remove the SIMS floor
+pmmd doping --dope file:p:tcad.txt:col=3:depth=um --show          # 3rd column, depth in µm
+pmmd doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, then anneal
 ```
 
 | Option | Meaning |
@@ -544,7 +544,7 @@ is 0. A relative path in the library is taken from the library's folder.
 | `combo_rf` | punch stop + halo boxes + 6 nm underlap |
 
 ```bash
-pmmd-sim compare --types baseline,shallow_junction,punch_stop,halo_box,combo_short_channel,\
+pmmd compare --types baseline,shallow_junction,punch_stop,halo_box,combo_short_channel,\
 combo_process,combo_rf,delta_ground_plane,delta_vt_adjust,sims_punch_stop,implant_punch_stop_b \
   --set L=60nm -j 2 --show
 ```
@@ -590,7 +590,7 @@ V_t,sat −0.90 V, DIBL 655 mV/V, SS 300 mV/dec, I_on/I_off 12.
 **I_on at a fixed I_off** (`--iso-ioff`, in µA/µm). Most doping changes move V_t, and a
 higher V_t trades I_on for I_off, so raw I_on values compare V_t, not devices. In a process,
 V_t is tuned at the end (gate work function or a V_t implant), which slides the transfer curve
-along V_GS without changing its shape. pmmd-sim does the same:
+along V_GS without changing its shape. pmmd does the same:
 
     dV = V_GS where I_D,sat = target,   I_on,iso = I_D,sat(V_on + dV)
 
@@ -598,9 +598,9 @@ along V_GS without changing its shape. pmmd-sim does the same:
 above V_on (up to 1 V) or below `--vg-min` (to `--vg-floor`) when the target needs it.
 
 ```bash
-pmmd-sim extract --L 60nm --iso-ioff 1e-3                       # I_on at I_off = 1 nA/µm
-pmmd-sim compare --types all --set L=60nm --set iso_ioff=1e-3 -j 2
-pmmd-sim sweep --param L --values 200nm,100nm,60nm --iso-ioff 1e-3
+pmmd extract --L 60nm --iso-ioff 1e-3                       # I_on at I_off = 1 nA/µm
+pmmd compare --types all --set L=60nm --set iso_ioff=1e-3 -j 2
+pmmd sweep --param L --values 200nm,100nm,60nm --iso-ioff 1e-3
 ```
 
 **The I_on–I_off trade-off** (`ion_ioff.csv` per run, `ion_ioff.png` in `compare`/`batch` and
@@ -646,7 +646,7 @@ variant's trade-off curve (`ion_ioff.csv`, extended 0.4 V above V_on by `--span-
 at V_on + ΔV, with ΔV the V_t difference, or at the reference's I_off.
 
 ```bash
-pmmd-sim compare --types baseline,combo_short_channel,sd_extensions,heavy_body --set L=60nm --fair -j 2
+pmmd compare --types baseline,combo_short_channel,sd_extensions,heavy_body --set L=60nm --fair -j 2
 ```
 ```
 fair comparison against baseline (I_on change; reference I_on 955.6 uA/um, I_off 0.402 uA/um):
@@ -680,7 +680,7 @@ Extra doping profiles refine it automatically:
   converging).
 
 Only the extra profiles drive this, so the baseline and a doping type are meshed alike
-elsewhere. `pmmd-sim doping` prints the result, e.g. `grid: 91 x 77 nodes (+4 lines for the
+elsewhere. `pmmd doping` prints the result, e.g. `grid: 91 x 77 nodes (+4 lines for the
 doping profiles)`; a profile narrower than 0.25 nm gives a warning; `--no-refine` turns it off.
 
 | Profile | dose seen by the solver, fixed grid | refined grid |
@@ -718,10 +718,10 @@ doping_types:
 ```
 
 ```bash
-pmmd-sim compare --list                                    # the types in the library
-pmmd-sim extract --doping-type vt_implant                  # use one type
-pmmd-sim extract --doping-type light_body --Na 2e17        # command line wins over the type
-pmmd-sim idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + custom profile
+pmmd compare --list                                    # the types in the library
+pmmd extract --doping-type vt_implant                  # use one type
+pmmd extract --doping-type light_body --Na 2e17        # command line wins over the type
+pmmd idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + custom profile
 ```
 
 ```mermaid
@@ -732,13 +732,13 @@ flowchart LR
     T --> P["profiles = type dope<br/>+ --dope (custom)"]
     M --> RUN["any command"]
     P --> RUN
-    LIB --> CMP["pmmd-sim compare<br/>--types ... [--sweep P --values ...]"]
+    LIB --> CMP["pmmd compare<br/>--types ... [--sweep P --values ...]"]
     CMP --> OUT["summary.csv, fom_compare.png<br/>sweep_compare.csv/png<br/>doping_compare.png, idvg_compare.png"]
 ```
 
 **Compare all types in one run** (every figure of merit):
 ```bash
-pmmd-sim compare --types all -j 2 --show
+pmmd compare --types all -j 2 --show
 ```
 ```
          variant  L_met  V_t,lin  V_t,sat     SS   DIBL   I_on      I_off  g_m,max   C_gg    f_T
@@ -762,7 +762,7 @@ g_m/I_D; units V, mV/dec, mV/V, µA/µm, µS/µm, fF/µm, GHz.)
 
 **Compare types over a sweep** (every figure of merit against the parameter):
 ```bash
-pmmd-sim compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
+pmmd compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
   --sweep L --values 200nm,100nm,60nm -j 2 --show
 ```
 ```
@@ -791,7 +791,7 @@ The halo pockets and the punch-through stopper reduce the V_t roll-off and DIBL 
 
 **Compare every design curve** (I_D–V_GS, I_D–V_DS, g_m, g_m/I_D, g_ds, C_gg, f_T):
 ```bash
-pmmd-sim compare --types baseline,vt_implant,punch_stop,sd_extensions --command design -j 2 --show
+pmmd compare --types baseline,vt_implant,punch_stop,sd_extensions --command design -j 2 --show
 ```
 ```
       variant  V_t,lin   DIBL   I_on  g_m,max  g_m/I_D max   g_ds  gain g_m/g_ds   C_gg    C_gd    f_T
@@ -812,10 +812,10 @@ dashed saturation), in (c) and (f) it is V_GS. `idvd_compare.png`, `idvg_compare
 
 **Compare only the doping** (no solve, a few seconds):
 ```bash
-pmmd-sim compare --command doping --types all --group --show
-pmmd-sim compare --command doping --types punch_stop,gauss_punch_stop,implant_counter_doping \
+pmmd compare --command doping --types all --group --show
+pmmd compare --command doping --types punch_stop,gauss_punch_stop,implant_counter_doping \
                  --relative-to baseline --cut-depth 45nm --show
-pmmd-sim compare --command doping --types all --highlight diffused_sd --show
+pmmd compare --command doping --types all --highlight diffused_sd --show
 ```
 
 `doping_compare.png` has three panels, (a) a vertical cut at the channel centre, (b) a lateral
@@ -859,7 +859,7 @@ Options of `compare`:
 | `--relative-to NAME`, `--highlight NAME`, `--abs`, `--group` | doping-plot views (above); all but `--group` work in `batch` too |
 
 Types can also be used in `batch` decks (`doping_type: halo_box` in a variant, with your
-own options and `dope` on top) and in the ADE state (`pmmd-sim ade set doping_type=vt_implant`;
+own options and `dope` on top) and in the ADE state (`pmmd ade set doping_type=vt_implant`;
 there the design variables are explicit options and so win over the type's options).
 
 ---
@@ -889,7 +889,7 @@ there the design variables are explicit options and so win over the type's optio
 ### 5.1 `idvg`: transfer characteristics
 
 ```bash
-pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out results/idvg
+pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out results/idvg
 ```
 ```
 I_D-V_GS  |  L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, mu0 = 300 cm^2/Vs, v_sat = 1e+07 cm/s, mobility = constant, grid = fast
@@ -905,14 +905,14 @@ V_GS (V)  I_D @ 0.05 V (uA/um)  I_D @ 1 V (uA/um)
    1.000                 166.8              670.9
 
 results: results/idvg
-log:     logs/pmmd-sim/idvg_20261213_152057_1e46bf19.log
+log:     logs/pmmd/idvg_20261213_152057_1e46bf19.log
 ```
 ![idvg](docs/simulator/img/idvg.png)
 
 ### 5.2 `idvd`: output characteristics
 
 ```bash
-pmmd-sim idvd --L 100nm --vgs 0.6,1.0 --vds 0:1:0.25 --out results/idvd
+pmmd idvd --L 100nm --vgs 0.6,1.0 --vds 0:1:0.25 --out results/idvd
 ```
 ```
 V_DS (V)  I_D @ 0.6 V (uA/um)  I_D @ 1 V (uA/um)
@@ -928,7 +928,7 @@ V_DS (V)  I_D @ 0.6 V (uA/um)  I_D @ 1 V (uA/um)
 ### 5.3 `extract`: figures of merit
 
 ```bash
-pmmd-sim extract --out results/extract
+pmmd extract --out results/extract
 ```
 ```
                   quantity     value    unit
@@ -952,8 +952,8 @@ pmmd-sim extract --out results/extract
 ### 5.3b `design`: every design curve in one run
 
 ```bash
-pmmd-sim design --out results/design --show                 # default device
-pmmd-sim design --doping-type punch_stop --vgs-out 0.5,0.75,1.0
+pmmd design --out results/design --show                 # default device
+pmmd design --doping-type punch_stop --vgs-out 0.5,0.75,1.0
 ```
 Runs the transfer curves (linear and saturation V_DS, with small-signal) and an output
 family, and writes the figures of merit including **g_ds, r_o, intrinsic gain g_m/g_ds and
@@ -985,7 +985,7 @@ To compare the design curves of several doping types, see
 ### 5.4 `sweep`: one parameter at a time
 
 ```bash
-pmmd-sim sweep --param L --values 200nm,100nm,60nm --out results/sweep
+pmmd sweep --param L --values 200nm,100nm,60nm --out results/sweep
 ```
 Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, dope, mu0, vsat, ecrit, T, phi_m, qf, dit, vbs` (`dope`: a `--dope` spec with `{v}`).
 ```
@@ -1002,7 +1002,7 @@ Short-channel effects in one table: V_t roll-off, DIBL and I_off rise as L shrin
 ### 5.5 `maps`: 2D fields at one bias
 
 ```bash
-pmmd-sim maps --L 50nm --vgs 0 --vds 1.0 --out results/maps
+pmmd maps --L 50nm --vgs 0 --vds 1.0 --out results/maps
 ```
 ```
                   quantity   value
@@ -1017,7 +1017,7 @@ barrier height psi_min (V)  0.4529
 ### 5.6 `profile`: along the channel
 
 ```bash
-pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,1.0 --out results/profile
+pmmd profile --L 100nm --vgs 1.0 --vds 0.05,1.0 --out results/profile
 ```
 ```
 V_DS (V)  I_D (uA/um)  barrier E_c (eV)  at x (nm)  v_inj (cm/s)  v_max (cm/s)  peak |E_x| (V/cm)  at x (nm)
@@ -1031,7 +1031,7 @@ V_DS (V)  I_D (uA/um)  barrier E_c (eV)  at x (nm)  v_inj (cm/s)  v_max (cm/s)  
 ### 5.7 `mueff`: effective mobility
 
 ```bash
-pmmd-sim mueff --L 1um --vgs 0.6:1.2:0.2 --mobility full --out results/mueff
+pmmd mueff --L 1um --vgs 0.6:1.2:0.2 --mobility full --out results/mueff
 ```
 Sample (`--mobility full`: μ_eff falls as the effective field E_eff rises):
 ```
@@ -1049,7 +1049,7 @@ Use a long channel and a small V_DS. With the default constant mobility μ_eff s
 ### 5.8 `ac`: small-signal and f_T
 
 ```bash
-pmmd-sim ac --L 100nm --vgs 0.4:1.0:0.3 --vds 1.0 --out results/ac
+pmmd ac --L 100nm --vgs 0.4:1.0:0.3 --vds 1.0 --out results/ac
 ```
 ```
 V_GS (V)  g_m (uS/um)  g_ds (uS/um)   C_gg   C_gs    C_gd  C_dg (fF/um)  f_T (GHz)
@@ -1064,7 +1064,7 @@ V_GS (V)  g_m (uS/um)  g_ds (uS/um)   C_gg   C_gs    C_gd  C_dg (fF/um)  f_T (GH
 ### 5.9 `rsd`: series resistance by the L-array method
 
 ```bash
-pmmd-sim rsd --out results/rsd                  # lengths 60,80,100,150,200nm
+pmmd rsd --out results/rsd                  # lengths 60,80,100,150,200nm
 ```
 ```
   L = 60 nm: V_t = 0.192 V, R_tot = 345.5, 226.5, 169.8, 136.7 ohm um  (5 s)
@@ -1076,14 +1076,14 @@ V_ov (V)  r_ch (ohm um/nm)  R(L=0) (ohm um)
     0.80             2.637            10.89
     1.00             2.085            11.06
   R_SD = 6.851 ohm um  (R_S = R_D = 3.426 ohm um),  dL = -1.60 nm;  lines cross within 0.82 ohm um, linearity r^2 >= 0.99999
-  for the virtual-source fit: pmmd-sim vsfit --rs 3.426 ...
+  for the virtual-source fit: pmmd vsfit --rs 3.426 ...
 ```
 ![rsd](docs/simulator/img/rsd.png)
 
 ### 5.10 `vsfit`: virtual-source compact model
 
 ```bash
-pmmd-sim vsfit --out results/vsfit              # or --rs 3.426 from rsd
+pmmd vsfit --out results/vsfit              # or --rs 3.426 from rsd
 ```
 ```
 parameter  value      unit      meaning                     compare with
@@ -1134,11 +1134,11 @@ variants:                        # name -> its own options (option names without
 ```
 
 ```bash
-pmmd-sim batch decks/doping_variants.yaml --check            # validate, run nothing
-pmmd-sim batch decks/doping_variants.yaml -j 2 --show        # run (2 in parallel) and compare
+pmmd batch decks/doping_variants.yaml --check            # validate, run nothing
+pmmd batch decks/doping_variants.yaml -j 2 --show        # run (2 in parallel) and compare
 ```
 ```
-batch decks/doping_variants.yaml: pmmd-sim extract over 8 variant(s)
+batch decks/doping_variants.yaml: pmmd extract over 8 variant(s)
   baseline         --L=100nm --grid=fast
   vt_implant       --L=100nm --grid=fast --dope=uniform:p:5e17:surface:15nm
   ...
@@ -1191,10 +1191,10 @@ flowchart LR
 ```
 
 ```bash
-pmmd-sim ade init                    # writes ade_state.yaml
-pmmd-sim ade set L=60nm vds=0.8      # change design variables
-pmmd-sim ade show                    # print the panel
-pmmd-sim ade run --out results/ade   # run the enabled analyses
+pmmd ade init                    # writes ade_state.yaml
+pmmd ade set L=60nm vds=0.8      # change design variables
+pmmd ade show                    # print the panel
+pmmd ade run --out results/ade   # run the enabled analyses
 ```
 `ade run` with the default state:
 ```
@@ -1226,9 +1226,9 @@ Device variables in the state: `L, tox, Na, xj, mobility, vsat, T, vgs, vds, vbs
 separated by `;`):
 
 ```bash
-pmmd-sim ade set lsd=50nm ov=-6nm sd_sigma=6nm
-pmmd-sim ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"
-pmmd-sim ade set dope=          # remove the extra profiles
+pmmd ade set lsd=50nm ov=-6nm sd_sigma=6nm
+pmmd ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"
+pmmd ade set dope=          # remove the extra profiles
 ```
 
 ---
@@ -1237,8 +1237,8 @@ pmmd-sim ade set dope=          # remove the extra profiles
 
 ```mermaid
 flowchart LR
-    RUN["pmmd-sim idvg ... --out results/idvg"] --> R["results/idvg/"]
-    RUN --> L["logs/pmmd-sim/"]
+    RUN["pmmd idvg ... --out results/idvg"] --> R["results/idvg/"]
+    RUN --> L["logs/pmmd/"]
     R --> R1["idvg.csv, idvg.png"]
     R --> R2["small_signal_VDS_*.csv"]
     R --> R3["doping.csv, doping.png"]
@@ -1255,8 +1255,8 @@ flowchart LR
 
 `run.log` (start of the file):
 ```
-pmmd-sim run 1e46bf19
-command     pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
+pmmd run 1e46bf19
+command     pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
 packages    pmmd 1.0.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
 device      L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, ...
 ...  INFO  run=1e46bf19 dd2d  bias_point  vgs=0.5 vds=0.05 vbs=0 id_uA_um=56.3926 ... gummel=...
@@ -1271,10 +1271,10 @@ messages    warnings=0  errors=0
 ## 8. Showing plots
 
 ```bash
-pmmd-sim idvg --show                  # result plot + doping plot in matplotlib windows
-pmmd-sim doping --dope ... --show     # doping plot only
+pmmd idvg --show                  # result plot + doping plot in matplotlib windows
+pmmd doping --dope ... --show     # doping plot only
 export PMMD_SHOW=1                    # make --show the default
-pmmd-sim idvg --no-show               # turn it off for one run
+pmmd idvg --no-show               # turn it off for one run
 ```
 The windows support zoom, pan and save. Close them to end the command. If no window can
 open (WSL without a display), the PNGs open in the system image viewer instead.
@@ -1286,45 +1286,45 @@ open (WSL without a display), the PNGs open in the system image viewer instead.
 
 **Short-channel study**
 ```bash
-pmmd-sim sweep --param L --values 400nm,200nm,100nm,60nm,40nm
-pmmd-sim maps --L 40nm --vgs 0 --vds 1.0        # see the barrier lowering
+pmmd sweep --param L --values 400nm,200nm,100nm,60nm,40nm
+pmmd maps --L 40nm --vgs 0 --vds 1.0        # see the barrier lowering
 ```
 
 **Compare the doping types of the library**
 ```bash
-pmmd-sim compare --types all -j 2 --show
-pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 2
+pmmd compare --types all -j 2 --show
+pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 2
 ```
 
 **Doping study in one go**
 ```bash
 cp decks/doping_variants.yaml my_deck.yaml     # edit the variants
-pmmd-sim batch my_deck.yaml -j 2 --show
+pmmd batch my_deck.yaml -j 2 --show
 ```
 
 **Threshold tuning**
 ```bash
-pmmd-sim extract --phi-m 4.15                                   # metal gate: +0.1 V
-pmmd-sim extract --gate TiN --dit 1e11                          # metal gate with interface traps
-pmmd-sim extract --dope uniform:p:5e17:surface:15nm             # V_t implant
-pmmd-sim sweep --param vbs --values 0,-0.5,-1                   # body effect
+pmmd extract --phi-m 4.15                                   # metal gate: +0.1 V
+pmmd extract --gate TiN --dit 1e11                          # metal gate with interface traps
+pmmd extract --dope uniform:p:5e17:surface:15nm             # V_t implant
+pmmd sweep --param vbs --values 0,-0.5,-1                   # body effect
 ```
 
 **Compact model**
 ```bash
-pmmd-sim rsd --mobility doping            # R_SD = 2 R_S
-pmmd-sim vsfit --mobility doping --rs <R_S from rsd>
+pmmd rsd --mobility doping            # R_SD = 2 R_S
+pmmd vsfit --mobility doping --rs <R_S from rsd>
 ```
 
 **RF**
 ```bash
-pmmd-sim ac --vgs 0.2:1.2:0.2 --vds 1.0
+pmmd ac --vgs 0.2:1.2:0.2 --vds 1.0
 ```
 
 **Realistic mobility**
 ```bash
-pmmd-sim extract --mobility full
-pmmd-sim mueff --L 1um --mobility full
+pmmd extract --mobility full
+pmmd mueff --L 1um --mobility full
 ```
 
 ---

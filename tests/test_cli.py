@@ -1,4 +1,4 @@
-"""Command-line tool pmmd-sim: argument parsing and end-to-end runs (small, fast grids)."""
+"""Command-line tool pmmd: argument parsing and end-to-end runs (small, fast grids)."""
 import csv
 
 import numpy as np
@@ -37,7 +37,7 @@ def test_help_and_version(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--version"])
     assert e.value.code == 0
-    assert "pmmd-sim" in capsys.readouterr().out
+    assert "pmmd" in capsys.readouterr().out
 
 
 def test_idvg_end_to_end(tmp_path, check, plot):
@@ -86,11 +86,11 @@ def test_run_logs_in_dedicated_folder(tmp_path):
     rc = cli.main(["idvg", "--L", "100nm", "--vgs", "0.5,1.0", "--vds", "0.05", "--no-plot",
                    "--out", str(tmp_path / "res"), "--log-dir", str(logs)])
     assert rc == 0
-    files = sorted((logs / "pmmd-sim").glob("idvg_*.log"))
+    files = sorted((logs / "pmmd").glob("idvg_*.log"))
     assert len(files) == 1
     run_id = files[0].stem.rsplit("_", 1)[-1]
     text = files[0].read_text(encoding="utf-8")
-    assert f"pmmd-sim run {run_id}" in text and "command     pmmd-sim idvg" in text   # header
+    assert f"pmmd run {run_id}" in text and "command     pmmd idvg" in text   # header
     assert f"run={run_id} dd2d" in text and "bias_point  vgs=1 vds=0.05" in text      # events
     assert "SUMMARY     status=ok  exit_code=0" in text and "bias_points=2" in text  # summary
     assert "gummel_iter" not in text                                                # INFO level
@@ -99,9 +99,9 @@ def test_run_logs_in_dedicated_folder(tmp_path):
     assert events[0]["event"] == "run_start" and events[-1]["event"] == "run_end"
     assert all(e["run_id"] == run_id for e in events)
     assert events[-1]["converged"] == 2 and events[-1]["failed"] == 0
-    hist = (logs / "pmmd-sim" / "history.log").read_text(encoding="utf-8")
-    assert run_id in hist and "pmmd-sim idvg" in hist and files[0].name in hist
-    rec = json.loads((logs / "pmmd-sim" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    hist = (logs / "pmmd" / "history.log").read_text(encoding="utf-8")
+    assert run_id in hist and "pmmd idvg" in hist and files[0].name in hist
+    rec = json.loads((logs / "pmmd" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["run_id"] == run_id and rec["status"] == "ok"
     manifest = json.loads((tmp_path / "res" / "run.json").read_text(encoding="utf-8"))
     assert manifest["run_id"] == run_id and manifest["summary"]["bias_points"] == 2
@@ -113,7 +113,7 @@ def test_debug_level_logs_every_iteration(tmp_path):
     logs = tmp_path / "logs"
     assert cli.main(["idvg", "--L", "100nm", "--vgs", "1.0", "--vds", "0.05", "--no-plot",
                      "--out", str(tmp_path / "r"), "--log-dir", str(logs), "--log-level", "DEBUG"]) == 0
-    text = next((logs / "pmmd-sim").glob("idvg_*.log")).read_text(encoding="utf-8")
+    text = next((logs / "pmmd").glob("idvg_*.log")).read_text(encoding="utf-8")
     assert "DEBUG" in text and "gummel_iter  iter=1 " in text
 
 
@@ -123,11 +123,11 @@ def test_failed_run_is_recorded_in_history(tmp_path):
     rc = cli.main(["extract", "--L", "100nm", "--von", "-1", "--no-plot",
                    "--out", str(tmp_path / "x"), "--log-dir", str(logs)])
     assert rc == 2
-    hist = (logs / "pmmd-sim" / "history.log").read_text(encoding="utf-8")
+    hist = (logs / "pmmd" / "history.log").read_text(encoding="utf-8")
     assert "error:" in hist and "fewer than 3 points" in hist
-    rec = json.loads((logs / "pmmd-sim" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    rec = json.loads((logs / "pmmd" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["exit_code"] == 2 and rec["status"].startswith("error:")
-    text = next((logs / "pmmd-sim").glob("extract_*.log")).read_text(encoding="utf-8")
+    text = next((logs / "pmmd").glob("extract_*.log")).read_text(encoding="utf-8")
     assert "ERROR" in text and "SUMMARY     status=error" in text and "errors=1" in text
 
 
@@ -162,7 +162,7 @@ def test_profile_and_small_signal_outputs(tmp_path):
     assert hdr[0] == "x_nm" and "Ec_eV_VDS_0.3V" in hdr and "v_cm_per_s_VDS_0.05V" in hdr
     rows = (tmp_path / "p" / "profile_summary.csv").read_text(encoding="utf-8").splitlines()
     assert rows[0].startswith("VDS_V,ID_uA_per_um,QG_fC_per_um,x_top_nm") and len(rows) == 3
-    log = next((logs / "pmmd-sim").glob("profile_*.log"))
+    log = next((logs / "pmmd").glob("profile_*.log"))
     assert "channel_profile  VDS_V=0.3" in log.read_text(encoding="utf-8")
     events = [json.loads(ln) for ln in log.with_suffix(".jsonl").read_text(encoding="utf-8").splitlines()]
     bp = [e for e in events if e["event"] == "bias_point"]
@@ -180,7 +180,7 @@ def test_body_bias_options(tmp_path):
     logs = tmp_path / "logs"
     assert cli.main(["idvg", "--L", "100nm", "--vgs", "0.5,1.0", "--vds", "0.05", "--vbs", "-1", "--no-plot",
                      "--out", str(tmp_path / "g"), "--log-dir", str(logs)]) == 0
-    log = next((logs / "pmmd-sim").glob("idvg_*.log")).read_text(encoding="utf-8")
+    log = next((logs / "pmmd").glob("idvg_*.log")).read_text(encoding="utf-8")
     assert "V_BS = -1 V" in log and "vbs=-1 " in log
     assert cli.main(["sweep", "--param", "vbs", "--values", "0,-1", "--L", "100nm", "--vg-step", "0.25", "--no-plot",
                      "--out", str(tmp_path / "s"), "--log-dir", str(logs)]) == 0

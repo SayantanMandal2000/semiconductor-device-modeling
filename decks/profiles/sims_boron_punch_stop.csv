@@ -1,4 +1,4 @@
-# Synthetic SIMS-like boron profile, made for pmmd-sim examples (not a measurement):
+# Synthetic SIMS-like boron profile, made for pmmd examples (not a measurement):
 # implant:B:15keV:9e12:gamma=0.4 after 1000C/30s, a 1e15 cm^-3 detection floor and 4 % noise.
 # Use it with --dope file:p:decks/profiles/sims_boron_punch_stop.csv (column 1 depth in nm).
 depth_nm,boron_cm3

@@ -1,4 +1,4 @@
-"""pmmd-sim batch: YAML decks of device variants (doping and geometry) run and compared."""
+"""pmmd batch: YAML decks of device variants (doping and geometry) run and compared."""
 from __future__ import annotations
 
 import csv
@@ -32,7 +32,7 @@ def _deck(tmp_path: pathlib.Path, command="doping", extra="") -> pathlib.Path:
 
 
 def test_values_stay_text(tmp_path):
-    """Ranges and exponents reach pmmd-sim as written (YAML 1.1 reads 0:1:0.5 as 60.5)."""
+    """Ranges and exponents reach pmmd as written (YAML 1.1 reads 0:1:0.5 as 60.5)."""
     p = tmp_path / "d.yaml"
     p.write_text("command: idvg\nvariants:\n  a:\n    vgs: 0:1:0.5\n    Na: 1e17\n    show_flag: false\n",
                  encoding="utf-8")
@@ -81,7 +81,7 @@ def test_batch_doping_run(tmp_path, check, capsys):
     out = tmp_path / "b"
     rc = cli.main(["batch", str(_deck(tmp_path)), "-j", "2", "--out", str(out)])
     text = capsys.readouterr().out
-    assert rc == 0 and "pmmd-sim doping over 3 variant(s)" in text
+    assert rc == 0 and "pmmd doping over 3 variant(s)" in text
     s = _summary(out)
     assert [s[v]["status"] for v in ("base", "graded", "ext")] == ["ok"] * 3
     from scipy.special import erfcinv
@@ -139,7 +139,7 @@ def test_sweep_and_fom_comparison_plots(tmp_path):
 
 
 def _fake_design(folder: pathlib.Path, scale: float) -> None:
-    """The CSV files of a `pmmd-sim design` run (synthetic but well formed)."""
+    """The CSV files of a `pmmd design` run (synthetic but well formed)."""
     import numpy as np
     folder.mkdir(parents=True)
     vgs = np.linspace(-0.3, 1.0, 14)
