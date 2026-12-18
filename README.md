@@ -59,8 +59,9 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |
 | `doping` | 2D net doping map and cuts; `--dope uniform:TYPE:CONC[:REGION]` on every command |
 | `ade` | design variables, op / dc / ac / param analyses, calculator outputs with pass/fail specs |
-| `compare` | compare the doping types of [`decks/doping_types.yaml`](decks/doping_types.yaml) (`--doping-type NAME` on any command): every figure of merit, single runs or sweeps |
-| `batch` | one command over the variants of a YAML deck (e.g. [`decks/doping_variants.yaml`](decks/doping_variants.yaml)), with comparison table and plots |
+| `compare` | compare the doping types of [`decks/doping_types.yaml`](src/pmmd/decks/doping_types.yaml) (`--doping-type NAME` on any command): every figure of merit, single runs or sweeps |
+| `batch` | one command over the variants of a YAML deck (e.g. [`decks/doping_variants.yaml`](src/pmmd/decks/doping_variants.yaml)), with comparison table and plots |
+| `decks` | list the example decks shipped with the package; `--copy DIR` to edit your own |
 
 Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
 with velocity saturation; temperature; gate work function; body bias.
@@ -82,7 +83,19 @@ command with real output and plots, workflows and troubleshooting.
 
 Every new model is validated against the 2D simulator.
 
-## Quick start
+## Install without cloning
+
+```bash
+pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
+pmmd --version
+pmmd extract --L 60nm
+```
+
+No venv to manage: `pipx` keeps its own. Fixed releases (wheel on the GitHub Release), `uv`,
+plain `pip --user`, PyPI, making a release and troubleshooting:
+[docs/INSTALL_AND_RELEASE.md](docs/INSTALL_AND_RELEASE.md).
+
+## Quick start (development)
 
 ```bash
 git clone -b mosfet https://github.com/SayantanMandal2000/semiconductor-device-modeling.git
@@ -111,14 +124,17 @@ d.drain_current() * 100                            # 670.9 uA/um
 ```
 ├── src/pmmd/             analytical models (mos, mosfet, scaling, ...), doping, extraction, compact
 │                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
+├── src/pmmd/decks/       example decks shipped in the package: doping_types.yaml (library),
+│                         doping_variants.yaml (batch deck), profiles/ (pmmd decks lists them)
 ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
 ├── tests/                physical limits, solver convergence, reference values
 ├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
-├── decks/                doping_types.yaml (doping-type library), doping_variants.yaml (batch deck)
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
 ├── scripts/              premerge.sh, run_notebooks.py
 ├── figures/              IEEE-style figures used by the derivation pages
 ├── docs/simulator/img/   plots used by the simulator guide
+├── docs/INSTALL_AND_RELEASE.md   install without cloning, releases, PyPI, troubleshooting
+├── patches/              git format-patch files of the renaming changes, with an index (README)
 └── SIMULATOR_GUIDE.md    how to run pmmd
 ```
 

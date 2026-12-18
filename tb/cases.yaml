@@ -2729,7 +2729,7 @@ cases:
     - run.json
   - csv_rows:
       file: figures_of_merit.csv
-      rows: 20
+      rows: 21
   - fom:
       quantity: vt_lin
       expected: 0.13324

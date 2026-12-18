@@ -25,6 +25,52 @@ All sample output on this page was produced by the commands shown (default devic
 
 ## 1. Install
 
+### Without cloning the repository
+
+Full details (what is installed, every option per system, upgrading, releases, PyPI,
+troubleshooting): **[docs/INSTALL_AND_RELEASE.md](docs/INSTALL_AND_RELEASE.md)**.
+
+`pmmd` is a normal Python package with a command. The example decks (doping-type library,
+batch decks, the SIMS-like profile) are inside the package, so everything below works from any
+folder. Python 3.10 or newer is needed.
+
+**No venv to manage (recommended): `pipx`** installs the command in its own hidden environment
+and puts `pmmd` on your PATH.
+```bash
+sudo apt install pipx && pipx ensurepath          # Ubuntu / WSL (once); Windows: py -m pip install --user pipx
+pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
+pmmd --version
+pipx upgrade pmmd                                 # later: get the newest mosfet
+pipx uninstall pmmd
+```
+
+`uv` works the same way: `uv tool install "git+https://github.com/...git@mosfet"`.
+
+**A fixed release** (wheel attached to the GitHub Release of each tag, no git needed):
+```bash
+pipx install https://github.com/SayantanMandal2000/semiconductor-device-modeling/releases/download/mosfet-vX.Y.Z/pmmd-X.Y.Z-py3-none-any.whl
+```
+
+**From PyPI**, once it is published there: `pipx install pmmd` (or `pip install pmmd`).
+
+**Plain pip, no venv:** `pip install --user "git+https://...git@mosfet"` works on Windows and
+macOS. On Ubuntu 23.04+ / Debian 12+ pip refuses with *externally-managed-environment* (the
+system Python is protected): use `pipx` instead, not `--break-system-packages`.
+
+**In a venv** (when you also want the Python API, `from pmmd.solvers import DD2D`):
+```bash
+python -m venv venv && source venv/bin/activate
+pip install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
+```
+
+**Example decks.** `pmmd decks` lists the shipped decks; they are used by name from any
+folder (`pmmd batch decks/doping_variants.yaml`, `--doping-type punch_stop`). To edit them:
+```bash
+pmmd decks --copy decks          # ./decks/doping_types.yaml now wins over the shipped library
+```
+
+### From the repository (development)
+
 ```bash
 # WSL / Linux
 cd "/mnt/d/BITS HYD Microelectronics Classes/DeviceModeling/semiconductor-device-modeling"
@@ -39,6 +85,20 @@ pmmd --version
 pmmd --help                 # list of commands
 pmmd idvg --help            # options of one command
 ```
+
+The example decks live in `src/pmmd/decks/` in the repository.
+
+### Releases
+
+Pushing a tag `mosfet-vX.Y.Z` runs `.github/workflows/release.yml`: it builds the wheel and
+sdist, installs the wheel on Linux, Windows and macOS and runs `pmmd` from an empty folder,
+then attaches both files to the GitHub Release of the tag (creating the release if you have not
+made it yet). The tag must equal `__version__` in `src/pmmd/__init__.py`, or nothing is
+published. *Actions > release > Run workflow* builds and tests without publishing.
+
+PyPI publishing is off until switched on: check that the name is free on pypi.org, add a
+trusted publisher there (this repository, workflow `release.yml`, environment `pypi`), create
+the GitHub environment `pypi`, and set the Actions variable `PUBLISH_PYPI = true`.
 
 ---
 
@@ -106,8 +166,8 @@ Every command accepts the same device and model options:
 | `--Na`, `--body-doping` | 1e18 | body doping, cm⁻³ |
 | `--body-type` | p | body dopant type (p = n-MOSFET) |
 | `--dope SPEC` | none | extra doping profile, repeatable (see [Doping](#4-doping)) |
-| `--doping-type NAME` | none | named doping type from `decks/doping_types.yaml` (see [Doping types](#doping-types-library-and-comparison)) |
-| `--doping-lib FILE` | decks/doping_types.yaml | another doping-type library |
+| `--doping-type NAME` | none | named doping type from the library (`pmmd compare --list`) (see [Doping types](#doping-types-library-and-comparison)) |
+| `--doping-lib FILE` | ./decks/doping_types.yaml, else the shipped one | another doping-type library |
 | `--depth` | 120nm | simulated silicon depth |
 | `--xj` | 20nm | source/drain junction depth |
 | `--Nsd` | 1e20 | source/drain doping |
@@ -532,7 +592,7 @@ pmmd doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, 
 
 Between the points the concentration is interpolated on a log scale; below the last point it
 is 0. A relative path in the library is taken from the library's folder.
-`decks/profiles/sims_boron_punch_stop.csv` is a synthetic SIMS-like example (library type
+`profiles/sims_boron_punch_stop.csv` (shipped next to the library; `pmmd decks`) is a synthetic SIMS-like example (library type
 `sims_punch_stop`); it is not a measurement.
 
 **Combined types**: the best single fixes of the 60 nm study together:
@@ -697,7 +757,9 @@ at 1–2 µm, with I_D within 0.04 % of the uniform grid.
 
 ### Doping types: library and comparison
 
-Named doping recipes live in **`decks/doping_types.yaml`**. Each type has a description,
+Named doping recipes live in **`doping_types.yaml`**, shipped with the package
+(`src/pmmd/decks/` in the repository; `pmmd decks --copy decks` gives you an editable
+`./decks/doping_types.yaml`, which then wins). Each type has a description,
 its profiles (`dope`) and device options (`options`); later doping stages add new types
 there.
 
@@ -726,7 +788,7 @@ pmmd idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + c
 
 ```mermaid
 flowchart LR
-    LIB["decks/doping_types.yaml<br/>named types"] --> T["--doping-type NAME"]
+    LIB["doping_types.yaml<br/>named types"] --> T["--doping-type NAME"]
     CLI["command-line options<br/>(--Na, --xj, ...)"] --> M
     T --> M["device = defaults<br/>← type options<br/>← command-line options"]
     T --> P["profiles = type dope<br/>+ --dope (custom)"]
@@ -883,6 +945,7 @@ there the design variables are explicit options and so win over the type's optio
 | `ade` | ADE-style session (see [section 6](#6-ade-style-session)) | op/dc/ac csv, waveforms.png | 1 min |
 | `compare` | compare doping types from the library, single runs or sweeps (see [Doping types](#doping-types-library-and-comparison)) | `summary.csv`, `fom_compare.png`, `sweep_compare.*` | types × command |
 | `batch` | one command over the variants of a YAML deck (see [5.11](#511-batch-compare-doping-variants-from-a-yaml-deck)) | `summary.csv`, `*_compare.png` | variants × command |
+| `decks` | list the example decks shipped with the package, or `--copy DIR` them to edit | files in DIR | none |
 
 \* default options, `--grid fast`, 2 cores.
 
@@ -1298,7 +1361,7 @@ pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 
 
 **Doping study in one go**
 ```bash
-cp decks/doping_variants.yaml my_deck.yaml     # edit the variants
+pmmd decks --copy decks && cp decks/doping_variants.yaml my_deck.yaml   # edit the variants
 pmmd batch my_deck.yaml -j 2 --show
 ```
 

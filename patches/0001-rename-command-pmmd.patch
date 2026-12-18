@@ -1,0 +1,1856 @@
+From 8e4a383375a7128aa20510980d988edf7e566895 Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Thu, 17 Dec 2026 15:18:11 +0000
+Subject: [PATCH] Rename simulator command pmmd-sim to pmmd (pmmd-sim kept as
+ deprecated alias)
+
+---
+ .github/workflows/tb.yml                 |   2 +-
+ .gitignore                               |   2 +-
+ CHANGELOG.md                             |   6 +
+ Makefile                                 |   4 +-
+ README.md                                |  32 ++--
+ SIMULATOR_GUIDE.md                       | 206 +++++++++++------------
+ ade_state.yaml                           |   2 +-
+ decks/doping_types.yaml                  |  14 +-
+ decks/doping_variants.yaml               |   8 +-
+ decks/grid_check.yaml                    |   4 +-
+ decks/profiles/sims_boron_punch_stop.csv |   2 +-
+ pyproject.toml                           |   3 +-
+ run_pmmd_demo.sh => run_demo.sh          |  24 +--
+ scripts/regen_guide.sh                   |   6 +-
+ src/pmmd/ade.py                          |  16 +-
+ src/pmmd/batch.py                        |  14 +-
+ src/pmmd/cli.py                          |  73 ++++----
+ src/pmmd/design_plots.py                 |   2 +-
+ src/pmmd/doping.py                       |   2 +-
+ src/pmmd/doping_lib.py                   |   8 +-
+ src/pmmd/doping_plots.py                 |   2 +-
+ src/pmmd/logs.py                         |  10 +-
+ src/pmmd/plotting/show.py                |   2 +-
+ tb/README.md                             |   8 +-
+ tb/ade_state.yaml                        |   2 +-
+ tb/batch_doping.yaml                     |   2 +-
+ tb/cases.yaml                            |  50 +++---
+ tb/outputs_summary.py                    |   2 +-
+ tb/run_tb.py                             |  14 +-
+ tests/test_ade.py                        |   2 +-
+ tests/test_batch.py                      |   8 +-
+ tests/test_cli.py                        |  26 +--
+ tests/test_compact_ac.py                 |   2 +-
+ tests/test_doping_lib.py                 |   4 +-
+ tests/test_show.py                       |   2 +-
+ 35 files changed, 290 insertions(+), 276 deletions(-)
+ rename run_pmmd_demo.sh => run_demo.sh (65%)
+
+diff --git a/.github/workflows/tb.yml b/.github/workflows/tb.yml
+index e9b9830..8fa14fa 100644
+--- a/.github/workflows/tb.yml
++++ b/.github/workflows/tb.yml
+@@ -19,7 +19,7 @@ permissions:
+ 
+ jobs:
+   tb:
+-    name: pmmd-sim testbench
++    name: pmmd testbench
+     runs-on: ubuntu-latest
+     timeout-minutes: 60
+     steps:
+diff --git a/.gitignore b/.gitignore
+index 93948eb..b4bd5ac 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -38,7 +38,7 @@ logs/
+ *.log
+ junit*.xml
+ 
+-# Simulator outputs (csv, png, run.json, run.log): pmmd-sim, testbench, pytest plots.
++# Simulator outputs (csv, png, run.json, run.log): pmmd, testbench, pytest plots.
+ # Only these folders: the course figures in figures/ stay tracked.
+ sim-results/
+ results/
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1293a90..d2fd6e3 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,12 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
+ analysis, an ADE-style analog session, a faster and more robust solver, production-style
+ run logs, plot windows, workflow testbench cases and a premerge check.
+ 
++### Changed: the simulator command is `pmmd`
++- The command is now `pmmd` (`pmmd idvg ...`, `pmmd extract ...`); same commands, options and
++  results. `pmmd-sim` still runs, prints a notice, and will be removed in a later release.
++- Logs go to `logs/pmmd/`; the demo script is `run_demo.sh`. Testbench, premerge, CI, docs and
++  decks use the new name. Run `pip install -e .` once after updating to get the command.
++
+ ### Added: fair comparison in one table
+ - `compare --fair` (or `--set iso_ioff=auto`): against the reference (`--relative-to`, else
+   baseline) the I_on change raw, at equal V_t,lin, at equal V_t,sat and at the reference's own
+diff --git a/Makefile b/Makefile
+index 04625b8..1eb0003 100644
+--- a/Makefile
++++ b/Makefile
+@@ -20,8 +20,8 @@ notebooks:      ## execute every notebook into build/executed/
+ clean:
+ 	rm -rf build .pytest_cache
+ 
+-tb:             ## pmmd-sim testbench, smoke cases (~15 s)
++tb:             ## pmmd testbench, smoke cases (~15 s)
+ 	python tb/run_tb.py --tag smoke -j 4
+ 
+-tb-regression:  ## pmmd-sim testbench, all cases (~4 min)
++tb-regression:  ## pmmd testbench, all cases (~4 min)
+ 	python tb/run_tb.py --tag all -j 4
+diff --git a/README.md b/README.md
+index d252a6f..fed310e 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ [![tests](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml/badge.svg?branch=mosfet)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/actions/workflows/tests.yml)
+ [![branch](https://img.shields.io/badge/branch-mosfet-blue)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/tree/mosfet)
+-[![guide](https://img.shields.io/badge/guide-pmmd--sim-orange)](SIMULATOR_GUIDE.md)
++[![guide](https://img.shields.io/badge/guide-pmmd-orange)](SIMULATOR_GUIDE.md)
+ [![license](https://img.shields.io/badge/code-MIT-green)](LICENSE)
+ 
+ > **This is the `mosfet` branch:** an extended study of MOSFET physics and modeling,
+@@ -18,7 +18,7 @@ or against an independent numerical solution.
+ |---|---|
+ | **13 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET |
+ | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
+-| **`pmmd-sim` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
++| **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
+ | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
+ | **95 figures** | IEEE-style |
+ 
+@@ -31,21 +31,21 @@ or against an independent numerical solution.
+ | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
+ | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
+ 
+-## Device simulator: `pmmd-sim`
++## Device simulator: `pmmd`
+ 
+ A TCAD-style 2D drift-diffusion simulator for planar bulk n-MOSFETs (Scharfetter-Gummel,
+ Gummel iteration with Newton Poisson). One command builds the device, solves every bias
+ point and writes tables, plots and a run log.
+ 
+ ```bash
+-pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0     # transfer curves
+-pmmd-sim extract --show                                    # V_t, SS, DIBL, I_on, I_off, g_m, f_T
+-pmmd-sim sweep --param L --values 200nm,100nm,60nm         # short-channel effects
+-pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
+-pmmd-sim ade run                                           # ADE-style session with specs
+-pmmd-sim compare --types all -j 2                          # compare the library's doping types
+-pmmd-sim compare --types baseline,punch_stop --command design   # every design curve, overlaid
+-pmmd-sim batch decks/doping_variants.yaml -j 2             # compare your own variants
++pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0     # transfer curves
++pmmd extract --show                                    # V_t, SS, DIBL, I_on, I_off, g_m, f_T
++pmmd sweep --param L --values 200nm,100nm,60nm         # short-channel effects
++pmmd doping --dope uniform:p:5e17:surface:15nm --show  # doping profile, no solve
++pmmd ade run                                           # ADE-style session with specs
++pmmd compare --types all -j 2                          # compare the library's doping types
++pmmd compare --types baseline,punch_stop --command design   # every design curve, overlaid
++pmmd batch decks/doping_variants.yaml -j 2             # compare your own variants
+ ```
+ 
+ | Command | Gives |
+@@ -73,7 +73,7 @@ command with real output and plots, workflows and troubleshooting.
+ | Stage | Content | Status |
+ |---|---|---|
+ | Structure | MOSFET-centred layout and documentation | ✔ mosfet-v0.1.0 |
+-| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd-sim` CLI and regression testbench | ✔ mosfet-v0.2.0 |
++| Simulator | 2D drift-diffusion solver: full I_D–V_GS and I_D–V_DS, extraction of V_t, SS, DIBL, g_m, r_o; `pmmd` CLI and regression testbench | ✔ mosfet-v0.2.0 |
+ | Real-device effects | mobility models, temperature, work function, body bias, series resistance (L-array), virtual-source fit, AC small-signal, ADE-style session | ✔ on `mosfet`, towards v0.3.0 |
+ | Doping profiles | uniform layers ✔; graded boxes and source/drain geometry ✔; Gaussian implants ✔; process-style implants (species/energy, Pearson IV, tilt, screen oxide) ✔; erfc / drive-in diffusion and anneals ✔; delta layer ✔; profile from file ✔ | done |
+ | Quantum effects | 1D Schrödinger–Poisson: subbands, charge centroid, V_t shift | planned |
+@@ -90,7 +90,7 @@ cd semiconductor-device-modeling
+ python -m venv .venv && source .venv/bin/activate    # Windows: source .venv/Scripts/activate
+ pip install -e ".[dev,notebooks]"
+ pytest -m "not slow"                                 # fast tests
+-pmmd-sim extract                                     # first simulation
++pmmd extract                                     # first simulation
+ jupyter lab notebooks/
+ ```
+ 
+@@ -101,7 +101,7 @@ from pmmd.solvers import DD2D, DG2D
+ natural_length("frank_taur", 9e-7, 1.5e-7) * 1e7   # 5.28 nm, FinFET natural length
+ ss, dibl = DG2D(20e-7).ss_dibl()                   # 0.089 V/dec, 0.196 V/V at L = 20 nm
+ 
+-d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd-sim
++d = DD2D(L=100e-7, hc=2e-7, vsat=1e7)             # 2D drift-diffusion, same device as pmmd
+ d.solve_dd(1.0, 1.0)                               # V_GS = 1 V, V_DS = 1 V
+ d.drain_current() * 100                            # 670.9 uA/um
+ ```
+@@ -113,13 +113,13 @@ d.drain_current() * 100                            # 670.9 uA/um
+ │                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
+ ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
+ ├── tests/                physical limits, solver convergence, reference values
+-├── tb/                   pmmd-sim regression testbench: cases.yaml, run_tb.py
++├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
+ ├── decks/                doping_types.yaml (doping-type library), doping_variants.yaml (batch deck)
+ ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
+ ├── scripts/              premerge.sh, run_notebooks.py
+ ├── figures/              IEEE-style figures used by the derivation pages
+ ├── docs/simulator/img/   plots used by the simulator guide
+-└── SIMULATOR_GUIDE.md    how to run pmmd-sim
++└── SIMULATOR_GUIDE.md    how to run pmmd
+ ```
+ 
+ Simulation results (`results/`, `sim-results/`), testbench and test reports (`tb-results/`,
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 107db3f..9ab857b 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -1,6 +1,6 @@
+-# pmmd-sim: user guide
++# pmmd: user guide
+ 
+-`pmmd-sim` is a 2D drift-diffusion device simulator for planar bulk n-MOSFETs (TCAD-style,
++`pmmd` is a 2D drift-diffusion device simulator for planar bulk n-MOSFETs (TCAD-style,
+ lite version). One command builds the device, solves it at every bias point and writes the
+ tables, plots and a run log.
+ 
+@@ -35,9 +35,9 @@ cd "/d/BITS HYD Microelectronics Classes/DeviceModeling/semiconductor-device-mod
+ python -m venv .venv && source .venv/Scripts/activate
+ 
+ pip install -e ".[dev]"
+-pmmd-sim --version
+-pmmd-sim --help                 # list of commands
+-pmmd-sim idvg --help            # options of one command
++pmmd --version
++pmmd --help                 # list of commands
++pmmd idvg --help            # options of one command
+ ```
+ 
+ ---
+@@ -46,7 +46,7 @@ pmmd-sim idvg --help            # options of one command
+ 
+ ```mermaid
+ flowchart LR
+-    A["pmmd-sim COMMAND<br/>device + bias options"] --> B["Build device MOS2D<br/>grid, oxide, contacts"]
++    A["pmmd COMMAND<br/>device + bias options"] --> B["Build device MOS2D<br/>grid, oxide, contacts"]
+     B --> C["Doping<br/>body + S/D + --dope profiles<br/>N_D, N_A, net"]
+     C --> D["Bias loop<br/>V_GS, V_DS, V_BS"]
+     D --> E["Gummel iteration<br/>DD2D.solve_dd"]
+@@ -151,10 +151,10 @@ Gate materials (typical values; they depend on the deposition and the dielectric
+ | φ_m (eV) | 4.05 | 4.28 | 4.33 | 4.40 | 4.55 | 4.60 | 4.60 | 4.61 | 4.65 | 5.10 | 5.15 | 5.17 | 5.65 |
+ 
+ ```bash
+-pmmd-sim extract --gate TiN                          # metal gate: V_t +0.60 V
+-pmmd-sim extract --qf 1e12                           # oxide charge: V_t -93 mV
+-pmmd-sim extract --dit 1e12                          # damaged interface: SS +5.5 mV/dec
+-pmmd-sim sweep --param dit --values 0,1e11,1e12,3e12 # SS against interface quality
++pmmd extract --gate TiN                          # metal gate: V_t +0.60 V
++pmmd extract --qf 1e12                           # oxide charge: V_t -93 mV
++pmmd extract --dit 1e12                          # damaged interface: SS +5.5 mV/dec
++pmmd sweep --param dit --values 0,1e11,1e12,3e12 # SS against interface quality
+ ```
+ 
+ Check against theory (L = 1 µm, t_ox = 2 nm so C_ox = 1.73 µF/cm², N_A = 1e18; baseline
+@@ -169,7 +169,7 @@ V_t,lin 0.260 V, SS 71.9 mV/dec):
+ | `--dit 3e12` | +131.1 mV | ≈ +133 mV | +16.8 | +16.6 |
+ 
+ **Setting V_t with the gate** (`--vt-target V`): the work function slides the transfer curve
+-one-for-one along V_GS, so pmmd-sim runs the device once, shifts φ_m by V_t,lin − V, and runs
++one-for-one along V_GS, so pmmd runs the device once, shifts φ_m by V_t,lin − V, and runs
+ it again. It prints the φ_m needed and the nearest material, e.g. a TiN gate on the 1e18 body
+ at L = 60 nm (V_t,lin 0.627 V):
+ 
+@@ -245,7 +245,7 @@ Uniform regions:
+ Look at a profile without solving anything (about 2 s):
+ 
+ ```bash
+-pmmd-sim doping --dope uniform:p:5e17:surface:15nm --out results/doping --show
++pmmd doping --dope uniform:p:5e17:surface:15nm --out results/doping --show
+ ```
+ ```
+ doping profile  |  L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, + uniform:p:5e+17:surface:15nm, ...
+@@ -264,10 +264,10 @@ this `doping.png` and `doping.csv`.
+ Light body doping needs a deeper device; the simulator tells you:
+ 
+ ```bash
+-pmmd-sim extract --body-doping 1e17
++pmmd extract --body-doping 1e17
+   warning: maximum depletion width 104 nm is close to the simulated depth 120 nm
+            (bottom contact distorts the result); use --depth 208nm
+-pmmd-sim extract --body-doping 1e17 --depth 210nm       # no warning
++pmmd extract --body-doping 1e17 --depth 210nm       # no warning
+ ```
+ 
+ ### Graded boxes and the source/drain geometry
+@@ -278,7 +278,7 @@ so N = conc inside, conc/2 on an edge and conc/4 at a corner. Example: shallow s
+ extensions reaching 8 nm under the gate, with deeper main junctions:
+ 
+ ```bash
+-pmmd-sim doping --xj 30nm \
++pmmd doping --xj 30nm \
+   --dope box:n:2e19:-inf,48nm,0,10nm:2nm \
+   --dope box:n:2e19:132nm,inf,0,10nm:2nm --out results/ext --show
+ ```
+@@ -300,8 +300,8 @@ The built-in source/drain has three geometry options, also sweepable:
+ | `--lsd` | longer source/drain: more series resistance with `--mobility doping` |
+ 
+ ```bash
+-pmmd-sim sweep --param sd_sigma --values 1nm,3nm,6nm
+-pmmd-sim sweep --param ov --values -6nm,0nm,3nm,6nm
++pmmd sweep --param sd_sigma --values 1nm,3nm,6nm
++pmmd sweep --param ov --values -6nm,0nm,3nm,6nm
+ ```
+ 
+ Effect of a +5e17 surface layer on the default device (`extract`):
+@@ -318,10 +318,10 @@ Real doping is made by ion implantation: a dose (atoms per cm²) lands around a
+ range R_p with a spread ΔR_p.
+ 
+ ```bash
+-pmmd-sim doping --dope gauss:p:9e12:45nm:10nm --show                   # punch-through stopper
+-pmmd-sim doping --dope gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm \
++pmmd doping --dope gauss:p:9e12:45nm:10nm --show                   # punch-through stopper
++pmmd doping --dope gauss:p:3e12:20nm:6nm:xs-5nm,xs+15nm:3nm \
+                 --dope gauss:p:3e12:20nm:6nm:xd-15nm,xd+5nm:3nm --show # halo pockets through a mask
+-pmmd-sim extract --doping-type gauss_vt_implant
++pmmd extract --doping-type gauss_vt_implant
+ ```
+ 
+ ![Gaussian halo pockets](docs/simulator/img/doping_gauss_halo.png)
+@@ -338,7 +338,7 @@ q·D·(1 − ȳ/W_dep)/C_ox. Long channel, N_A = 1e17:
+ | 3e11 cm⁻² at 8 nm | 25.4 mV | 25.6 mV |
+ | 3e11 cm⁻² at 15 nm | 23.6 mV | 23.8 mV |
+ 
+-**Box against Gaussian** (L = 100 nm, `pmmd-sim compare`):
++**Box against Gaussian** (L = 100 nm, `pmmd compare`):
+ 
+ | Type | ΔV_t,lin vs baseline | DIBL (mV/V) | I_on (µA/µm) |
+ |---|---|---|---|
+@@ -364,10 +364,10 @@ punch-through (about 20–60 nm), so it loses most of the DIBL benefit of the bo
+ Give an implant the way a process engineer writes it: species, energy, dose.
+ 
+ ```bash
+-pmmd-sim doping --dope implant:B:10keV:1e13 --show                       # R_p 33 nm, dR_p 17 nm
+-pmmd-sim doping --dope implant:BF2:25keV:8e11:screen=2nm --show          # through a 2 nm screen oxide
+-pmmd-sim doping --dope implant:B:15keV:9e12:gamma=-0.5 --show            # skewed (Pearson IV)
+-pmmd-sim doping --doping-type implant_halo_tilt --show                   # 30° tilted halo
++pmmd doping --dope implant:B:10keV:1e13 --show                       # R_p 33 nm, dR_p 17 nm
++pmmd doping --dope implant:BF2:25keV:8e11:screen=2nm --show          # through a 2 nm screen oxide
++pmmd doping --dope implant:B:15keV:9e12:gamma=-0.5 --show            # skewed (Pearson IV)
++pmmd doping --doping-type implant_halo_tilt --show                   # 30° tilted halo
+ ```
+ 
+ | Option | Effect |
+@@ -385,11 +385,11 @@ R_p and ΔR_p come from an LSS range table (5–200 keV; e.g. B 100 keV: 299/71
+ 
+ ```bash
+ # V_t against dose (the V_t tuning chart)
+-pmmd-sim sweep --param dope --dope "gauss:p:{v}:10nm:4nm" --values 1e11,3e11,1e12,2e12
++pmmd sweep --param dope --dope "gauss:p:{v}:10nm:4nm" --values 1e11,3e11,1e12,2e12
+ # DIBL against the depth of a punch-through stopper, at L = 60 nm
+-pmmd-sim sweep --param dope --dope "gauss:p:9e12:{v}:10nm" --values 25nm,35nm,45nm,60nm,80nm --L 60nm
++pmmd sweep --param dope --dope "gauss:p:9e12:{v}:10nm" --values 25nm,35nm,45nm,60nm,80nm --L 60nm
+ # the same for several doping types
+-pmmd-sim compare --types baseline,halo_box --sweep dope --values 1e11,1e12 --set "dope=gauss:p:{v}:10nm:4nm"
++pmmd compare --types baseline,halo_box --sweep dope --values 1e11,1e12 --set "dope=gauss:p:{v}:10nm:4nm"
+ ```
+ Each sweep also writes `sweep_doping.png`, the profile of every value.
+ 
+@@ -430,7 +430,7 @@ benefit could equally come from heavier channel doping: compare at equal V_t bef
+ 
+ ### Diffusion and anneals
+ 
+-Implants are annealed, and wells and junctions are often diffused. pmmd-sim uses the
++Implants are annealed, and wells and junctions are often diffused. pmmd uses the
+ textbook solutions of Fick's law with a constant diffusivity
+ D = D0·exp(−Ea/kT) (B, P, As; intrinsic values, 600–1700 K). The spread is the diffusion
+ length L_D = √(D·t), given as a length or as a process step:
+@@ -452,17 +452,17 @@ Options: `window=X1,X2` (a mask opening; the lateral edge spreads with the same
+ `species=As` (D of another species; default B for p, P for n).
+ 
+ ```bash
+-pmmd-sim doping --dope erfc:n:1e20:1000C/5min:window=-inf,xs:species=As --show   # As source diffusion
+-pmmd-sim doping --dope drive:p:3e13:1100C/30min --Na 1e15 --depth 250nm --show  # boron well drive-in
+-pmmd-sim doping --dope implant:B:15keV:9e12:anneal=1000C/60s --show              # annealed punch stop
+-pmmd-sim compare --types implant_punch_stop_b,annealed_punch_stop,diffused_sd --set L=60nm
++pmmd doping --dope erfc:n:1e20:1000C/5min:window=-inf,xs:species=As --show   # As source diffusion
++pmmd doping --dope drive:p:3e13:1100C/30min --Na 1e15 --depth 250nm --show  # boron well drive-in
++pmmd doping --dope implant:B:15keV:9e12:anneal=1000C/60s --show              # annealed punch stop
++pmmd compare --types implant_punch_stop_b,annealed_punch_stop,diffused_sd --set L=60nm
+ ```
+ 
+ **Thermal budget sweep.** A boron punch-through implant (15 keV, 9e12 cm⁻², R_p 49.5 nm)
+ annealed at 1000 °C for longer and longer, L = 60 nm:
+ 
+ ```bash
+-pmmd-sim sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}" \
++pmmd sweep --param dope --dope "implant:B:15keV:9e12:anneal=1000C/{v}" \
+                --values 0s,10s,30s,60s,180s --L 60nm
+ ```
+ 
+@@ -499,8 +499,8 @@ channel. It is drawn as a Gaussian of width 1 nm (`width=` to change it); the gr
+ around it, so the dose is kept exactly.
+ 
+ ```bash
+-pmmd-sim doping --dope delta:p:5e12:25nm --show                  # ground plane at 25 nm
+-pmmd-sim extract --dope delta:p:7.5e11:5nm --L 60nm              # V_t adjust as a sheet
++pmmd doping --dope delta:p:5e12:25nm --show                  # ground plane at 25 nm
++pmmd extract --dope delta:p:7.5e11:5nm --L 60nm              # V_t adjust as a sheet
+ ```
+ 
+ **Profile from a file** (stage 6): any measured or simulated depth profile (SIMS, a TCAD
+@@ -515,9 +515,9 @@ depth_nm,boron_cm3
+ ...
+ ```
+ ```bash
+-pmmd-sim doping --dope file:p:sims.csv:background=1e15 --show         # remove the SIMS floor
+-pmmd-sim doping --dope file:p:tcad.txt:col=3:depth=um --show          # 3rd column, depth in µm
+-pmmd-sim doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, then anneal
++pmmd doping --dope file:p:sims.csv:background=1e15 --show         # remove the SIMS floor
++pmmd doping --dope file:p:tcad.txt:col=3:depth=um --show          # 3rd column, depth in µm
++pmmd doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm, then anneal
+ ```
+ 
+ | Option | Meaning |
+@@ -544,7 +544,7 @@ is 0. A relative path in the library is taken from the library's folder.
+ | `combo_rf` | punch stop + halo boxes + 6 nm underlap |
+ 
+ ```bash
+-pmmd-sim compare --types baseline,shallow_junction,punch_stop,halo_box,combo_short_channel,\
++pmmd compare --types baseline,shallow_junction,punch_stop,halo_box,combo_short_channel,\
+ combo_process,combo_rf,delta_ground_plane,delta_vt_adjust,sims_punch_stop,implant_punch_stop_b \
+   --set L=60nm -j 2 --show
+ ```
+@@ -590,7 +590,7 @@ V_t,sat −0.90 V, DIBL 655 mV/V, SS 300 mV/dec, I_on/I_off 12.
+ **I_on at a fixed I_off** (`--iso-ioff`, in µA/µm). Most doping changes move V_t, and a
+ higher V_t trades I_on for I_off, so raw I_on values compare V_t, not devices. In a process,
+ V_t is tuned at the end (gate work function or a V_t implant), which slides the transfer curve
+-along V_GS without changing its shape. pmmd-sim does the same:
++along V_GS without changing its shape. pmmd does the same:
+ 
+     dV = V_GS where I_D,sat = target,   I_on,iso = I_D,sat(V_on + dV)
+ 
+@@ -598,9 +598,9 @@ along V_GS without changing its shape. pmmd-sim does the same:
+ above V_on (up to 1 V) or below `--vg-min` (to `--vg-floor`) when the target needs it.
+ 
+ ```bash
+-pmmd-sim extract --L 60nm --iso-ioff 1e-3                       # I_on at I_off = 1 nA/µm
+-pmmd-sim compare --types all --set L=60nm --set iso_ioff=1e-3 -j 2
+-pmmd-sim sweep --param L --values 200nm,100nm,60nm --iso-ioff 1e-3
++pmmd extract --L 60nm --iso-ioff 1e-3                       # I_on at I_off = 1 nA/µm
++pmmd compare --types all --set L=60nm --set iso_ioff=1e-3 -j 2
++pmmd sweep --param L --values 200nm,100nm,60nm --iso-ioff 1e-3
+ ```
+ 
+ **The I_on–I_off trade-off** (`ion_ioff.csv` per run, `ion_ioff.png` in `compare`/`batch` and
+@@ -646,7 +646,7 @@ variant's trade-off curve (`ion_ioff.csv`, extended 0.4 V above V_on by `--span-
+ at V_on + ΔV, with ΔV the V_t difference, or at the reference's I_off.
+ 
+ ```bash
+-pmmd-sim compare --types baseline,combo_short_channel,sd_extensions,heavy_body --set L=60nm --fair -j 2
++pmmd compare --types baseline,combo_short_channel,sd_extensions,heavy_body --set L=60nm --fair -j 2
+ ```
+ ```
+ fair comparison against baseline (I_on change; reference I_on 955.6 uA/um, I_off 0.402 uA/um):
+@@ -680,7 +680,7 @@ Extra doping profiles refine it automatically:
+   converging).
+ 
+ Only the extra profiles drive this, so the baseline and a doping type are meshed alike
+-elsewhere. `pmmd-sim doping` prints the result, e.g. `grid: 91 x 77 nodes (+4 lines for the
++elsewhere. `pmmd doping` prints the result, e.g. `grid: 91 x 77 nodes (+4 lines for the
+ doping profiles)`; a profile narrower than 0.25 nm gives a warning; `--no-refine` turns it off.
+ 
+ | Profile | dose seen by the solver, fixed grid | refined grid |
+@@ -718,10 +718,10 @@ doping_types:
+ ```
+ 
+ ```bash
+-pmmd-sim compare --list                                    # the types in the library
+-pmmd-sim extract --doping-type vt_implant                  # use one type
+-pmmd-sim extract --doping-type light_body --Na 2e17        # command line wins over the type
+-pmmd-sim idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + custom profile
++pmmd compare --list                                    # the types in the library
++pmmd extract --doping-type vt_implant                  # use one type
++pmmd extract --doping-type light_body --Na 2e17        # command line wins over the type
++pmmd idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + custom profile
+ ```
+ 
+ ```mermaid
+@@ -732,13 +732,13 @@ flowchart LR
+     T --> P["profiles = type dope<br/>+ --dope (custom)"]
+     M --> RUN["any command"]
+     P --> RUN
+-    LIB --> CMP["pmmd-sim compare<br/>--types ... [--sweep P --values ...]"]
++    LIB --> CMP["pmmd compare<br/>--types ... [--sweep P --values ...]"]
+     CMP --> OUT["summary.csv, fom_compare.png<br/>sweep_compare.csv/png<br/>doping_compare.png, idvg_compare.png"]
+ ```
+ 
+ **Compare all types in one run** (every figure of merit):
+ ```bash
+-pmmd-sim compare --types all -j 2 --show
++pmmd compare --types all -j 2 --show
+ ```
+ ```
+          variant  L_met  V_t,lin  V_t,sat     SS   DIBL   I_on      I_off  g_m,max   C_gg    f_T
+@@ -762,7 +762,7 @@ g_m/I_D; units V, mV/dec, mV/V, µA/µm, µS/µm, fF/µm, GHz.)
+ 
+ **Compare types over a sweep** (every figure of merit against the parameter):
+ ```bash
+-pmmd-sim compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
++pmmd compare --types baseline,vt_implant,punch_stop,halo_box,sd_extensions \
+   --sweep L --values 200nm,100nm,60nm -j 2 --show
+ ```
+ ```
+@@ -791,7 +791,7 @@ The halo pockets and the punch-through stopper reduce the V_t roll-off and DIBL
+ 
+ **Compare every design curve** (I_D–V_GS, I_D–V_DS, g_m, g_m/I_D, g_ds, C_gg, f_T):
+ ```bash
+-pmmd-sim compare --types baseline,vt_implant,punch_stop,sd_extensions --command design -j 2 --show
++pmmd compare --types baseline,vt_implant,punch_stop,sd_extensions --command design -j 2 --show
+ ```
+ ```
+       variant  V_t,lin   DIBL   I_on  g_m,max  g_m/I_D max   g_ds  gain g_m/g_ds   C_gg    C_gd    f_T
+@@ -812,10 +812,10 @@ dashed saturation), in (c) and (f) it is V_GS. `idvd_compare.png`, `idvg_compare
+ 
+ **Compare only the doping** (no solve, a few seconds):
+ ```bash
+-pmmd-sim compare --command doping --types all --group --show
+-pmmd-sim compare --command doping --types punch_stop,gauss_punch_stop,implant_counter_doping \
++pmmd compare --command doping --types all --group --show
++pmmd compare --command doping --types punch_stop,gauss_punch_stop,implant_counter_doping \
+                  --relative-to baseline --cut-depth 45nm --show
+-pmmd-sim compare --command doping --types all --highlight diffused_sd --show
++pmmd compare --command doping --types all --highlight diffused_sd --show
+ ```
+ 
+ `doping_compare.png` has three panels, (a) a vertical cut at the channel centre, (b) a lateral
+@@ -859,7 +859,7 @@ Options of `compare`:
+ | `--relative-to NAME`, `--highlight NAME`, `--abs`, `--group` | doping-plot views (above); all but `--group` work in `batch` too |
+ 
+ Types can also be used in `batch` decks (`doping_type: halo_box` in a variant, with your
+-own options and `dope` on top) and in the ADE state (`pmmd-sim ade set doping_type=vt_implant`;
++own options and `dope` on top) and in the ADE state (`pmmd ade set doping_type=vt_implant`;
+ there the design variables are explicit options and so win over the type's options).
+ 
+ ---
+@@ -889,7 +889,7 @@ there the design variables are explicit options and so win over the type's optio
+ ### 5.1 `idvg`: transfer characteristics
+ 
+ ```bash
+-pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out results/idvg
++pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out results/idvg
+ ```
+ ```
+ I_D-V_GS  |  L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, mu0 = 300 cm^2/Vs, v_sat = 1e+07 cm/s, mobility = constant, grid = fast
+@@ -905,14 +905,14 @@ V_GS (V)  I_D @ 0.05 V (uA/um)  I_D @ 1 V (uA/um)
+    1.000                 166.8              670.9
+ 
+ results: results/idvg
+-log:     logs/pmmd-sim/idvg_20261213_152057_1e46bf19.log
++log:     logs/pmmd/idvg_20261213_152057_1e46bf19.log
+ ```
+ ![idvg](docs/simulator/img/idvg.png)
+ 
+ ### 5.2 `idvd`: output characteristics
+ 
+ ```bash
+-pmmd-sim idvd --L 100nm --vgs 0.6,1.0 --vds 0:1:0.25 --out results/idvd
++pmmd idvd --L 100nm --vgs 0.6,1.0 --vds 0:1:0.25 --out results/idvd
+ ```
+ ```
+ V_DS (V)  I_D @ 0.6 V (uA/um)  I_D @ 1 V (uA/um)
+@@ -928,7 +928,7 @@ V_DS (V)  I_D @ 0.6 V (uA/um)  I_D @ 1 V (uA/um)
+ ### 5.3 `extract`: figures of merit
+ 
+ ```bash
+-pmmd-sim extract --out results/extract
++pmmd extract --out results/extract
+ ```
+ ```
+                   quantity     value    unit
+@@ -952,8 +952,8 @@ pmmd-sim extract --out results/extract
+ ### 5.3b `design`: every design curve in one run
+ 
+ ```bash
+-pmmd-sim design --out results/design --show                 # default device
+-pmmd-sim design --doping-type punch_stop --vgs-out 0.5,0.75,1.0
++pmmd design --out results/design --show                 # default device
++pmmd design --doping-type punch_stop --vgs-out 0.5,0.75,1.0
+ ```
+ Runs the transfer curves (linear and saturation V_DS, with small-signal) and an output
+ family, and writes the figures of merit including **g_ds, r_o, intrinsic gain g_m/g_ds and
+@@ -985,7 +985,7 @@ To compare the design curves of several doping types, see
+ ### 5.4 `sweep`: one parameter at a time
+ 
+ ```bash
+-pmmd-sim sweep --param L --values 200nm,100nm,60nm --out results/sweep
++pmmd sweep --param L --values 200nm,100nm,60nm --out results/sweep
+ ```
+ Sweepable: `L, tox, xj, Na, depth, lsd, ov, sd_sigma, dope, mu0, vsat, ecrit, T, phi_m, qf, dit, vbs` (`dope`: a `--dope` spec with `{v}`).
+ ```
+@@ -1002,7 +1002,7 @@ Short-channel effects in one table: V_t roll-off, DIBL and I_off rise as L shrin
+ ### 5.5 `maps`: 2D fields at one bias
+ 
+ ```bash
+-pmmd-sim maps --L 50nm --vgs 0 --vds 1.0 --out results/maps
++pmmd maps --L 50nm --vgs 0 --vds 1.0 --out results/maps
+ ```
+ ```
+                   quantity   value
+@@ -1017,7 +1017,7 @@ barrier height psi_min (V)  0.4529
+ ### 5.6 `profile`: along the channel
+ 
+ ```bash
+-pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,1.0 --out results/profile
++pmmd profile --L 100nm --vgs 1.0 --vds 0.05,1.0 --out results/profile
+ ```
+ ```
+ V_DS (V)  I_D (uA/um)  barrier E_c (eV)  at x (nm)  v_inj (cm/s)  v_max (cm/s)  peak |E_x| (V/cm)  at x (nm)
+@@ -1031,7 +1031,7 @@ V_DS (V)  I_D (uA/um)  barrier E_c (eV)  at x (nm)  v_inj (cm/s)  v_max (cm/s)
+ ### 5.7 `mueff`: effective mobility
+ 
+ ```bash
+-pmmd-sim mueff --L 1um --vgs 0.6:1.2:0.2 --mobility full --out results/mueff
++pmmd mueff --L 1um --vgs 0.6:1.2:0.2 --mobility full --out results/mueff
+ ```
+ Sample (`--mobility full`: μ_eff falls as the effective field E_eff rises):
+ ```
+@@ -1049,7 +1049,7 @@ Use a long channel and a small V_DS. With the default constant mobility μ_eff s
+ ### 5.8 `ac`: small-signal and f_T
+ 
+ ```bash
+-pmmd-sim ac --L 100nm --vgs 0.4:1.0:0.3 --vds 1.0 --out results/ac
++pmmd ac --L 100nm --vgs 0.4:1.0:0.3 --vds 1.0 --out results/ac
+ ```
+ ```
+ V_GS (V)  g_m (uS/um)  g_ds (uS/um)   C_gg   C_gs    C_gd  C_dg (fF/um)  f_T (GHz)
+@@ -1064,7 +1064,7 @@ V_GS (V)  g_m (uS/um)  g_ds (uS/um)   C_gg   C_gs    C_gd  C_dg (fF/um)  f_T (GH
+ ### 5.9 `rsd`: series resistance by the L-array method
+ 
+ ```bash
+-pmmd-sim rsd --out results/rsd                  # lengths 60,80,100,150,200nm
++pmmd rsd --out results/rsd                  # lengths 60,80,100,150,200nm
+ ```
+ ```
+   L = 60 nm: V_t = 0.192 V, R_tot = 345.5, 226.5, 169.8, 136.7 ohm um  (5 s)
+@@ -1076,14 +1076,14 @@ V_ov (V)  r_ch (ohm um/nm)  R(L=0) (ohm um)
+     0.80             2.637            10.89
+     1.00             2.085            11.06
+   R_SD = 6.851 ohm um  (R_S = R_D = 3.426 ohm um),  dL = -1.60 nm;  lines cross within 0.82 ohm um, linearity r^2 >= 0.99999
+-  for the virtual-source fit: pmmd-sim vsfit --rs 3.426 ...
++  for the virtual-source fit: pmmd vsfit --rs 3.426 ...
+ ```
+ ![rsd](docs/simulator/img/rsd.png)
+ 
+ ### 5.10 `vsfit`: virtual-source compact model
+ 
+ ```bash
+-pmmd-sim vsfit --out results/vsfit              # or --rs 3.426 from rsd
++pmmd vsfit --out results/vsfit              # or --rs 3.426 from rsd
+ ```
+ ```
+ parameter  value      unit      meaning                     compare with
+@@ -1134,11 +1134,11 @@ variants:                        # name -> its own options (option names without
+ ```
+ 
+ ```bash
+-pmmd-sim batch decks/doping_variants.yaml --check            # validate, run nothing
+-pmmd-sim batch decks/doping_variants.yaml -j 2 --show        # run (2 in parallel) and compare
++pmmd batch decks/doping_variants.yaml --check            # validate, run nothing
++pmmd batch decks/doping_variants.yaml -j 2 --show        # run (2 in parallel) and compare
+ ```
+ ```
+-batch decks/doping_variants.yaml: pmmd-sim extract over 8 variant(s)
++batch decks/doping_variants.yaml: pmmd extract over 8 variant(s)
+   baseline         --L=100nm --grid=fast
+   vt_implant       --L=100nm --grid=fast --dope=uniform:p:5e17:surface:15nm
+   ...
+@@ -1191,10 +1191,10 @@ flowchart LR
+ ```
+ 
+ ```bash
+-pmmd-sim ade init                    # writes ade_state.yaml
+-pmmd-sim ade set L=60nm vds=0.8      # change design variables
+-pmmd-sim ade show                    # print the panel
+-pmmd-sim ade run --out results/ade   # run the enabled analyses
++pmmd ade init                    # writes ade_state.yaml
++pmmd ade set L=60nm vds=0.8      # change design variables
++pmmd ade show                    # print the panel
++pmmd ade run --out results/ade   # run the enabled analyses
+ ```
+ `ade run` with the default state:
+ ```
+@@ -1226,9 +1226,9 @@ Device variables in the state: `L, tox, Na, xj, mobility, vsat, T, vgs, vds, vbs
+ separated by `;`):
+ 
+ ```bash
+-pmmd-sim ade set lsd=50nm ov=-6nm sd_sigma=6nm
+-pmmd-sim ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"
+-pmmd-sim ade set dope=          # remove the extra profiles
++pmmd ade set lsd=50nm ov=-6nm sd_sigma=6nm
++pmmd ade set "dope=uniform:p:5e17:surface:15nm; box:n:2e19:-inf,48nm,0,10nm:2nm"
++pmmd ade set dope=          # remove the extra profiles
+ ```
+ 
+ ---
+@@ -1237,8 +1237,8 @@ pmmd-sim ade set dope=          # remove the extra profiles
+ 
+ ```mermaid
+ flowchart LR
+-    RUN["pmmd-sim idvg ... --out results/idvg"] --> R["results/idvg/"]
+-    RUN --> L["logs/pmmd-sim/"]
++    RUN["pmmd idvg ... --out results/idvg"] --> R["results/idvg/"]
++    RUN --> L["logs/pmmd/"]
+     R --> R1["idvg.csv, idvg.png"]
+     R --> R2["small_signal_VDS_*.csv"]
+     R --> R3["doping.csv, doping.png"]
+@@ -1255,8 +1255,8 @@ flowchart LR
+ 
+ `run.log` (start of the file):
+ ```
+-pmmd-sim run 1e46bf19
+-command     pmmd-sim idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
++pmmd run 1e46bf19
++command     pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
+ packages    pmmd 1.0.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
+ device      L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, ...
+ ...  INFO  run=1e46bf19 dd2d  bias_point  vgs=0.5 vds=0.05 vbs=0 id_uA_um=56.3926 ... gummel=...
+@@ -1271,10 +1271,10 @@ messages    warnings=0  errors=0
+ ## 8. Showing plots
+ 
+ ```bash
+-pmmd-sim idvg --show                  # result plot + doping plot in matplotlib windows
+-pmmd-sim doping --dope ... --show     # doping plot only
++pmmd idvg --show                  # result plot + doping plot in matplotlib windows
++pmmd doping --dope ... --show     # doping plot only
+ export PMMD_SHOW=1                    # make --show the default
+-pmmd-sim idvg --no-show               # turn it off for one run
++pmmd idvg --no-show               # turn it off for one run
+ ```
+ The windows support zoom, pan and save. Close them to end the command. If no window can
+ open (WSL without a display), the PNGs open in the system image viewer instead.
+@@ -1286,45 +1286,45 @@ open (WSL without a display), the PNGs open in the system image viewer instead.
+ 
+ **Short-channel study**
+ ```bash
+-pmmd-sim sweep --param L --values 400nm,200nm,100nm,60nm,40nm
+-pmmd-sim maps --L 40nm --vgs 0 --vds 1.0        # see the barrier lowering
++pmmd sweep --param L --values 400nm,200nm,100nm,60nm,40nm
++pmmd maps --L 40nm --vgs 0 --vds 1.0        # see the barrier lowering
+ ```
+ 
+ **Compare the doping types of the library**
+ ```bash
+-pmmd-sim compare --types all -j 2 --show
+-pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 2
++pmmd compare --types all -j 2 --show
++pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j 2
+ ```
+ 
+ **Doping study in one go**
+ ```bash
+ cp decks/doping_variants.yaml my_deck.yaml     # edit the variants
+-pmmd-sim batch my_deck.yaml -j 2 --show
++pmmd batch my_deck.yaml -j 2 --show
+ ```
+ 
+ **Threshold tuning**
+ ```bash
+-pmmd-sim extract --phi-m 4.15                                   # metal gate: +0.1 V
+-pmmd-sim extract --gate TiN --dit 1e11                          # metal gate with interface traps
+-pmmd-sim extract --dope uniform:p:5e17:surface:15nm             # V_t implant
+-pmmd-sim sweep --param vbs --values 0,-0.5,-1                   # body effect
++pmmd extract --phi-m 4.15                                   # metal gate: +0.1 V
++pmmd extract --gate TiN --dit 1e11                          # metal gate with interface traps
++pmmd extract --dope uniform:p:5e17:surface:15nm             # V_t implant
++pmmd sweep --param vbs --values 0,-0.5,-1                   # body effect
+ ```
+ 
+ **Compact model**
+ ```bash
+-pmmd-sim rsd --mobility doping            # R_SD = 2 R_S
+-pmmd-sim vsfit --mobility doping --rs <R_S from rsd>
++pmmd rsd --mobility doping            # R_SD = 2 R_S
++pmmd vsfit --mobility doping --rs <R_S from rsd>
+ ```
+ 
+ **RF**
+ ```bash
+-pmmd-sim ac --vgs 0.2:1.2:0.2 --vds 1.0
++pmmd ac --vgs 0.2:1.2:0.2 --vds 1.0
+ ```
+ 
+ **Realistic mobility**
+ ```bash
+-pmmd-sim extract --mobility full
+-pmmd-sim mueff --L 1um --mobility full
++pmmd extract --mobility full
++pmmd mueff --L 1um --mobility full
+ ```
+ 
+ ---
+diff --git a/ade_state.yaml b/ade_state.yaml
+index a3e173f..4d5f664 100644
+--- a/ade_state.yaml
++++ b/ade_state.yaml
+@@ -1,5 +1,5 @@
+ # pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use
+-#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run
++#   pmmd ade set NAME=VALUE ...    then    pmmd ade run
+ design_variables:
+   L: 100nm
+   tox: 2nm
+diff --git a/decks/doping_types.yaml b/decks/doping_types.yaml
+index 78cb847..e951b2f 100644
+--- a/decks/doping_types.yaml
++++ b/decks/doping_types.yaml
+@@ -1,15 +1,15 @@
+-# Doping-type library for pmmd-sim: named, reusable doping recipes.
++# Doping-type library for pmmd: named, reusable doping recipes.
+ #
+ # Use one on any device command, alone or with your own extra profiles:
+-#   pmmd-sim extract --doping-type vt_implant
+-#   pmmd-sim idvg    --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm
+-#   pmmd-sim doping  --doping-type halo_box --show
++#   pmmd extract --doping-type vt_implant
++#   pmmd idvg    --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm
++#   pmmd doping  --doping-type halo_box --show
+ # Compare types (one run each, or a sweep for each):
+-#   pmmd-sim compare --types all
+-#   pmmd-sim compare --types baseline,vt_implant,punch_stop --sweep L --values 200nm,100nm,60nm
++#   pmmd compare --types all
++#   pmmd compare --types baseline,vt_implant,punch_stop --sweep L --values 200nm,100nm,60nm
+ #
+ # Each type has:
+-#   description  one line, shown by `pmmd-sim compare --list`
++#   description  one line, shown by `pmmd compare --list`
+ #   dope         doping profiles (one or a list), the same text as --dope:
+ #                  uniform:TYPE:CONC[:REGION]        REGION = body | surface:D | layer:Y1-Y2 | box:X1,X2,Y1,Y2
+ #                  gauss:TYPE:DOSE:RP:DRP[:X1,X2[:SIGX]]  ion implant: DOSE (cm^-2), peak depth RP,
+diff --git a/decks/doping_variants.yaml b/decks/doping_variants.yaml
+index a43236b..fcc32a7 100644
+--- a/decks/doping_variants.yaml
++++ b/decks/doping_variants.yaml
+@@ -1,10 +1,10 @@
+-# pmmd-sim batch deck: compare doping variants of the default 100 nm n-MOSFET.
++# pmmd batch deck: compare doping variants of the default 100 nm n-MOSFET.
+ #
+-#   pmmd-sim batch decks/doping_variants.yaml -j 2 --show
+-#   pmmd-sim batch decks/doping_variants.yaml --check      # check the deck, run nothing
++#   pmmd batch decks/doping_variants.yaml -j 2 --show
++#   pmmd batch decks/doping_variants.yaml --check      # check the deck, run nothing
+ #
+ # command:  any device command: doping | idvg | idvd | extract | profile | maps | mueff | ac
+-# common:   options shared by every variant (pmmd-sim option names without the dashes:
++# common:   options shared by every variant (pmmd option names without the dashes:
+ #           sd_sigma -> --sd-sigma, phi_m -> --phi-m)
+ # variants: name -> its own options, merged over common; 'dope' takes one profile or a
+ #           list and is added to the common 'dope'
+diff --git a/decks/grid_check.yaml b/decks/grid_check.yaml
+index 7a54463..d87b5fe 100644
+--- a/decks/grid_check.yaml
++++ b/decks/grid_check.yaml
+@@ -1,6 +1,6 @@
+-# pmmd-sim batch deck: the doping-aware grid against the old fixed grid (--no-refine).
++# pmmd batch deck: the doping-aware grid against the old fixed grid (--no-refine).
+ #
+-#   pmmd-sim batch decks/grid_check.yaml -j 2 --show
++#   pmmd batch decks/grid_check.yaml -j 2 --show
+ #
+ # Each profile runs twice: refined (default) and with the old fixed grid. The thin layer and
+ # the narrow implant are finer than the old 4 nm grid below 30 nm, so the old grid loses part
+diff --git a/decks/profiles/sims_boron_punch_stop.csv b/decks/profiles/sims_boron_punch_stop.csv
+index 2bf7cf1..8ac15d8 100644
+--- a/decks/profiles/sims_boron_punch_stop.csv
++++ b/decks/profiles/sims_boron_punch_stop.csv
+@@ -1,4 +1,4 @@
+-# Synthetic SIMS-like boron profile, made for pmmd-sim examples (not a measurement):
++# Synthetic SIMS-like boron profile, made for pmmd examples (not a measurement):
+ # implant:B:15keV:9e12:gamma=0.4 after 1000C/30s, a 1e15 cm^-3 detection floor and 4 % noise.
+ # Use it with --dope file:p:decks/profiles/sims_boron_punch_stop.csv (column 1 depth in nm).
+ depth_nm,boron_cm3
+diff --git a/pyproject.toml b/pyproject.toml
+index df5e0fc..0c1c6f1 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -13,7 +13,8 @@ authors = [{ name = "Class of Physics and Modeling of Microelectronic Devices (M
+ dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
+ 
+ [project.scripts]
+-pmmd-sim = "pmmd.cli:main"
++pmmd = "pmmd.cli:main"
++pmmd-sim = "pmmd.cli:legacy_main"     # old name: prints a notice, removed in a later release
+ 
+ [project.optional-dependencies]
+ dev = ["pytest>=7", "pyyaml", "nbstripout", "pre-commit", "ruff"]
+diff --git a/run_pmmd_demo.sh b/run_demo.sh
+similarity index 65%
+rename from run_pmmd_demo.sh
+rename to run_demo.sh
+index 317d509..f7dce6c 100644
+--- a/run_pmmd_demo.sh
++++ b/run_demo.sh
+@@ -1,10 +1,10 @@
+ #!/usr/bin/env bash
+-# Run every pmmd-sim command once, open the plots, and print the CSV results.
++# Run every pmmd command once, open the plots, and print the CSV results.
+ #
+-#   bash run_pmmd_demo.sh            # plots open in windows (close each to continue)
+-#   SHOW=--no-show bash run_pmmd_demo.sh   # only save the plots, no windows
++#   bash run_demo.sh            # plots open in windows (close each to continue)
++#   SHOW=--no-show bash run_demo.sh   # only save the plots, no windows
+ #
+-# Results go to sim-results/demo/<step>/, logs to logs/pmmd-sim/.
++# Results go to sim-results/demo/<step>/, logs to logs/pmmd/.
+ set -euo pipefail
+ SHOW="${SHOW:---show}"
+ OUT=sim-results/demo
+@@ -34,37 +34,37 @@ PY
+ }
+ 
+ echo "### 1. Transfer curves I_D-V_GS (linear and saturation)"
+-pmmd-sim idvg --L 100nm --vgs 0:1.2:0.1 --vds 0.05,1.0 --out $OUT/1_idvg $SHOW
++pmmd idvg --L 100nm --vgs 0:1.2:0.1 --vds 0.05,1.0 --out $OUT/1_idvg $SHOW
+ showcsv $OUT/1_idvg/idvg.csv
+ showcsv $OUT/1_idvg/small_signal_VDS_1V.csv
+ 
+ echo "### 2. Output curves I_D-V_DS"
+-pmmd-sim idvd --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.1 --out $OUT/2_idvd $SHOW
++pmmd idvd --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.1 --out $OUT/2_idvd $SHOW
+ showcsv $OUT/2_idvd/idvd.csv
+ showcsv $OUT/2_idvd/gds.csv
+ 
+ echo "### 3. Figures of merit (V_t, SS, DIBL, I_on/I_off, g_m, C_gg, f_T, gain)"
+-pmmd-sim extract --L 100nm --output --out $OUT/3_extract $SHOW
++pmmd extract --L 100nm --output --out $OUT/3_extract $SHOW
+ showcsv $OUT/3_extract/figures_of_merit.csv 30
+ 
+ echo "### 4. Channel profile (band, charge, velocity, field)"
+-pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --out $OUT/4_profile $SHOW
++pmmd profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --out $OUT/4_profile $SHOW
+ showcsv $OUT/4_profile/profile_summary.csv
+ 
+ echo "### 5. Body effect (sweep V_BS)"
+-pmmd-sim sweep --param vbs --values 0,-0.5,-1 --L 100nm --vg-step 0.1 --out $OUT/5_body $SHOW
++pmmd sweep --param vbs --values 0,-0.5,-1 --L 100nm --vg-step 0.1 --out $OUT/5_body $SHOW
+ showcsv $OUT/5_body/sweep.csv
+ showcsv $OUT/5_body/body_effect.csv
+ 
+ echo "### 6. Effective mobility (long channel, field-dependent mobility)"
+-pmmd-sim mueff --L 400nm --mobility field --vgs 0.6:1.4:0.2 --out $OUT/6_mueff $SHOW
++pmmd mueff --L 400nm --mobility field --vgs 0.6:1.4:0.2 --out $OUT/6_mueff $SHOW
+ showcsv $OUT/6_mueff/mueff.csv
+ 
+ echo "### 7. 2D maps of potential and electrons (short channel, off state)"
+-pmmd-sim maps --L 50nm --vgs 0 --vds 1.0 --out $OUT/7_maps $SHOW
++pmmd maps --L 50nm --vgs 0 --vds 1.0 --out $OUT/7_maps $SHOW
+ 
+ echo
+ echo "### Run history"
+-cat logs/pmmd-sim/history.log | tail -8
++cat logs/pmmd/history.log | tail -8
+ echo
+ echo "All results: $OUT/   (open the folder: explorer.exe \"\$(wslpath -w $OUT)\" in WSL, start $OUT in Git Bash)"
+diff --git a/scripts/regen_guide.sh b/scripts/regen_guide.sh
+index 82cfd67..67d0887 100644
+--- a/scripts/regen_guide.sh
++++ b/scripts/regen_guide.sh
+@@ -6,9 +6,9 @@
+ #
+ #   scripts/regen_guide.sh [OUT] [JOBS]        default OUT=sim-results/regen_guide, JOBS=2
+ #   ONLY="idvg extract" scripts/regen_guide.sh  only some of the runs
+-#   PMMD="python -m pmmd.cli" ...                another way to call the simulator (default pmmd-sim)
++#   PMMD="python -m pmmd.cli" ...                another way to call the simulator (default pmmd)
+ #
+-# Doping-only figures (pmmd-sim doping, compare --command doping) do not depend on the solver
++# Doping-only figures (pmmd doping, compare --command doping) do not depend on the solver
+ # and are not re-run here.
+ set -u
+ OUT=${1:-sim-results/regen_guide}
+@@ -50,7 +50,7 @@ run_one() {
+     rm -rf "${OUT:?}/$id"
+     local t0=$SECONDS
+     # shellcheck disable=SC2086
+-    ${PMMD:-pmmd-sim} $cmd --out "$OUT/$id" --no-show > "$OUT/$id.txt" 2>&1
++    ${PMMD:-pmmd} $cmd --out "$OUT/$id" --no-show > "$OUT/$id.txt" 2>&1
+     local rc=$?
+     for f in $figs; do
+         [ -f "$OUT/$id/${f%%:*}" ] && cp "$OUT/$id/${f%%:*}" "$IMG/${f#*:}"
+diff --git a/src/pmmd/ade.py b/src/pmmd/ade.py
+index cd7508e..c27372c 100644
+--- a/src/pmmd/ade.py
++++ b/src/pmmd/ade.py
+@@ -7,10 +7,10 @@ A session is one state file (like ADE "Save State"), ``ade_state.yaml`` by defau
+                        sweep of one design variable); each can be enabled or disabled
+     outputs            calculator expressions with optional specs
+ 
+-    pmmd-sim ade init                 # write a starting state file
+-    pmmd-sim ade set L=60nm vds=0.8   # change design variables
+-    pmmd-sim ade show                 # the session panel
+-    pmmd-sim ade run --show           # run; Outputs table with pass/fail, waveform plot
++    pmmd ade init                 # write a starting state file
++    pmmd ade set L=60nm vds=0.8   # change design variables
++    pmmd ade show                 # the session panel
++    pmmd ade run --show           # run; Outputs table with pass/fail, waveform plot
+ 
+ Output expressions use the operating-point names
+ 
+@@ -38,7 +38,7 @@ STATE = pathlib.Path("ade_state.yaml")
+ I_CRIT = 0.1                                  # uA/um, constant-current threshold
+ DV = 0.01                                     # V, step for the small-signal derivatives
+ 
+-DEVICE_VARS = {                               # design variable -> pmmd-sim option
++DEVICE_VARS = {                               # design variable -> pmmd option
+     "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
+     "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
+     "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
+@@ -83,7 +83,7 @@ def render_state(st: dict) -> str:
+     """The state file text: block style for design variables, one line per analysis and output."""
+     flow = lambda o: yaml.safe_dump(o, default_flow_style=True, width=10000, sort_keys=False).strip()
+     lines = ["# pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use",
+-             "#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run",
++             "#   pmmd ade set NAME=VALUE ...    then    pmmd ade run",
+              "design_variables:"]
+     lines += [f"  {k}: {flow(v) if not isinstance(v, str) else v}" for k, v in st["design_variables"].items()]
+     lines.append("analyses:")
+@@ -95,7 +95,7 @@ def render_state(st: dict) -> str:
+ 
+ def load_state(path: pathlib.Path) -> dict:
+     if not path.exists():
+-        raise ValueError(f"no ADE state {path}; create one with: pmmd-sim ade init")
++        raise ValueError(f"no ADE state {path}; create one with: pmmd ade init")
+     st = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+     for key in ("design_variables", "analyses", "outputs"):
+         if key not in st:
+@@ -126,7 +126,7 @@ def set_vars(st: dict, assignments: list[str]) -> list[str]:
+ 
+ # ------------------------------------------------------------------ device from design variables
+ def namespace(dv: dict):
+-    """argparse namespace of pmmd-sim (device, model and output options) from the design variables."""
++    """argparse namespace of pmmd (device, model and output options) from the design variables."""
+     from .cli import build_parser
+     argv = ["idvg"]
+     for k, opt in DEVICE_VARS.items():
+diff --git a/src/pmmd/batch.py b/src/pmmd/batch.py
+index 12cca45..2186688 100644
+--- a/src/pmmd/batch.py
++++ b/src/pmmd/batch.py
+@@ -1,9 +1,9 @@
+-"""Batch runs from a YAML deck: one pmmd-sim command over several named device variants
++"""Batch runs from a YAML deck: one pmmd command over several named device variants
+ (typically different doping), with comparison tables and plots.
+ 
+ Deck format::
+ 
+-    command: extract                 # any pmmd-sim device command (default: extract)
++    command: extract                 # any pmmd device command (default: extract)
+     common:                          # options shared by every variant
+       L: 100nm
+       grid: fast
+@@ -21,7 +21,7 @@ Deck format::
+ 
+ Values are passed as written (write ranges like ``vgs: 0:1.2:0.05`` without quotes);
+ ``true`` gives a bare option without a value, ``false`` leaves it out.
+-Keys are pmmd-sim option names without the dashes (``sd_sigma`` -> ``--sd-sigma``,
++Keys are pmmd option names without the dashes (``sd_sigma`` -> ``--sd-sigma``,
+ ``phi_m`` -> ``--phi-m``); ``dope`` takes one profile or a list; a variant's ``dope`` is
+ added to the common ``dope``. Every variant is checked before anything runs.
+ 
+@@ -41,7 +41,7 @@ Output folder::
+     <out>/batch.log             commands, exit codes and times
+ 
+ A variant may name a doping type from the library (``doping_type: vt_implant``, see
+-pmmd.doping_lib); ``pmmd-sim compare`` builds such a deck from the library by itself.
++pmmd.doping_lib); ``pmmd compare`` builds such a deck from the library by itself.
+ """
+ from __future__ import annotations
+ 
+@@ -77,7 +77,7 @@ def load(path) -> dict:
+                          "for an example)")
+     with open(path, encoding="utf-8") as f:
+         # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
+-        # base-60 number 60.5 and some exponents as text; pmmd-sim parses the values itself
++        # base-60 number 60.5 and some exponents as text; pmmd parses the values itself
+         deck = yaml.load(f, Loader=yaml.BaseLoader) or {}
+     if not isinstance(deck, dict) or not isinstance(deck.get("variants"), dict) or not deck["variants"]:
+         raise ValueError(f"{path}: the deck needs a 'variants:' mapping with at least one variant")
+@@ -98,7 +98,7 @@ def _as_list(v) -> list:
+ 
+ 
+ def variant_args(deck: dict, name: str) -> list[str]:
+-    """pmmd-sim arguments (after the command) of one variant: common options, overridden by
++    """pmmd arguments (after the command) of one variant: common options, overridden by
+     the variant's, with the two ``dope`` lists concatenated."""
+     common, own = dict(deck.get("common") or {}), dict(deck["variants"][name] or {})
+     for src in (common, own):
+@@ -118,7 +118,7 @@ def variant_args(deck: dict, name: str) -> list[str]:
+ 
+ 
+ def check(deck: dict) -> dict[str, list[str]]:
+-    """Arguments of every variant, each parsed by pmmd-sim's own parser (errors name the variant)."""
++    """Arguments of every variant, each parsed by pmmd's own parser (errors name the variant)."""
+     from .cli import build_parser
+     parser, out = build_parser(), {}
+     for name in deck["variants"]:
+diff --git a/src/pmmd/cli.py b/src/pmmd/cli.py
+index 13018e0..c1ab58b 100644
+--- a/src/pmmd/cli.py
++++ b/src/pmmd/cli.py
+@@ -1,22 +1,22 @@
+-"""pmmd-sim: command-line front end for the 2D drift-diffusion MOSFET simulator.
+-
+-    pmmd-sim idvg    --L 100nm --vds 0.05,1.0 --vgs -0.2:1.2:0.05
+-    pmmd-sim idvd    --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.05
+-    pmmd-sim extract --L 60nm
+-    pmmd-sim sweep   --param L --values 400nm,200nm,100nm,60nm
+-    pmmd-sim maps    --L 50nm --vgs 0 --vds 1.0
+-
+-    pmmd-sim profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
+-    pmmd-sim doping --dope uniform:p:5e17:surface:15nm --show
+-    pmmd-sim batch decks/doping_variants.yaml -j 2 --show   # compare doping variants
+-    pmmd-sim compare --types all -j 2                       # compare the library's doping types
+-    pmmd-sim compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm
+-    pmmd-sim mueff   --L 400nm --mobility field --vbs -1
+-    pmmd-sim ade init && pmmd-sim ade set L=60nm && pmmd-sim ade run      # ADE-style session
+-    pmmd-sim rsd --mobility doping            # series resistance (L-array)
+-    pmmd-sim vsfit --rs 3.3                   # virtual-source compact-model fit
+-    pmmd-sim ac --vgs 0.2:1.2:0.2 --vds 1.0   # capacitances, Y-parameters, f_T
+-    pmmd-sim sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
++"""pmmd: command-line front end for the 2D drift-diffusion MOSFET simulator.
++
++    pmmd idvg    --L 100nm --vds 0.05,1.0 --vgs -0.2:1.2:0.05
++    pmmd idvd    --L 100nm --vgs 0.6,0.8,1.0 --vds 0:1.2:0.05
++    pmmd extract --L 60nm
++    pmmd sweep   --param L --values 400nm,200nm,100nm,60nm
++    pmmd maps    --L 50nm --vgs 0 --vds 1.0
++
++    pmmd profile --L 100nm --vgs 1.0 --vds 0.05,0.5,1.0 --show
++    pmmd doping --dope uniform:p:5e17:surface:15nm --show
++    pmmd batch decks/doping_variants.yaml -j 2 --show   # compare doping variants
++    pmmd compare --types all -j 2                       # compare the library's doping types
++    pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm
++    pmmd mueff   --L 400nm --mobility field --vbs -1
++    pmmd ade init && pmmd ade set L=60nm && pmmd ade run      # ADE-style session
++    pmmd rsd --mobility doping            # series resistance (L-array)
++    pmmd vsfit --rs 3.3                   # virtual-source compact-model fit
++    pmmd ac --vgs 0.2:1.2:0.2 --vds 1.0   # capacitances, Y-parameters, f_T
++    pmmd sweep   --param vbs --values 0,-0.5,-1,-2 --L 400nm     # body effect, gamma
+ 
+ Every command prints a table and writes CSV, PNG and a log to
+ sim-results/<command>_<timestamp>/ (or --out DIR). --show (or PMMD_SHOW=1) opens the
+@@ -423,11 +423,11 @@ def write_doping(d: pathlib.Path, a) -> None:
+ 
+ 
+ def start_log(d: pathlib.Path, cmd: str, a) -> None:
+-    """Start the run log: logs/pmmd-sim/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
++    """Start the run log: logs/pmmd/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
+     from . import logs
+     details = {"device": describe(a), "output": str(d)}
+-    path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd-sim",
+-                       command="pmmd-sim " + " ".join(ARGV), details=details)
++    path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd",
++                       command="pmmd " + " ".join(ARGV), details=details)
+     logs.add_file(d / "run.log")
+     logs.set_output(d)
+     RUN.update(log=path, out=d)
+@@ -925,7 +925,7 @@ NO_OFF_STATE = 3            # exit code: results written, but the device has no
+ 
+ def _fom_status(res: dict) -> int:
+     if "warning" in res:
+-        print(f"pmmd-sim: warning: {res['warning']}", file=sys.stderr)
++        print(f"pmmd: warning: {res['warning']}", file=sys.stderr)
+         return NO_OFF_STATE
+     return 0
+ 
+@@ -1066,12 +1066,12 @@ def cmd_ade(a) -> int:
+         if path.exists() and not a.force:
+             raise ValueError(f"{path} exists; use --force to overwrite")
+         ade.save_state(ade.DEFAULT_STATE, path)
+-        say(f"wrote {path}: edit it or use 'pmmd-sim ade set NAME=VALUE', then 'pmmd-sim ade run'")
++        say(f"wrote {path}: edit it or use 'pmmd ade set NAME=VALUE', then 'pmmd ade run'")
+         return 0
+     st = ade.load_state(path)
+     if a.action == "set":
+         if not a.assignments:
+-            raise ValueError("give NAME=VALUE pairs, e.g. pmmd-sim ade set L=60nm vds=0.8")
++            raise ValueError("give NAME=VALUE pairs, e.g. pmmd ade set L=60nm vds=0.8")
+         for c in ade.set_vars(st, a.assignments):
+             say(f"  {c}")
+         ade.save_state(st, path)
+@@ -1217,7 +1217,7 @@ def cmd_rsd(a) -> int:
+                      ["{:.2f}", "{:.4g}", "{:.4g}"]))
+     say(f"  R_SD = {fit['rsd']:.4g} ohm um  (R_S = R_D = {fit['rsd'] / 2:.4g} ohm um),  dL = {fit['dl_nm']:+.2f} nm;"
+         f"  lines cross within {fit['spread']:.2g} ohm um, linearity r^2 >= {fit['r2_min']:.5f}")
+-    say(f"  for the virtual-source fit: pmmd-sim vsfit --rs {fit['rsd'] / 2:.4g} ...")
++    say(f"  for the virtual-source fit: pmmd vsfit --rs {fit['rsd'] / 2:.4g} ...")
+     if not a.no_plot:
+         plt, ieee = figure()
+         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
+@@ -1285,7 +1285,7 @@ def cmd_vsfit(a) -> int:
+         f"linear {fit['rms_lin_pct']:.1f} %, saturation {fit['rms_sat_pct']:.1f} %; "
+         f"worst above threshold {fit['max_on_pct']:.0f} %  ({fit['n_points']} points)")
+     if a.rs is None:
+-        say("  tip: R_s trades off against mu in a free fit; pin it from the L-array: pmmd-sim rsd, then --rs R_SD/2")
++        say("  tip: R_s trades off against mu in a free fit; pin it from the L-array: pmmd rsd, then --rs R_SD/2")
+     from .logs import event
+     event(LOG, logging.INFO, "mvs_fit", **{k: float(f"{v:.5g}") for k, v in p.items()}, beta=round(fit["beta"], 3),
+           cinv=float(f"{cinv:.4g}"), rms_pct=round(fit["rms_pct"], 2), max_on_pct=round(fit["max_on_pct"], 1))
+@@ -1489,7 +1489,7 @@ def cmd_sweep(a) -> int:
+     say(); say(f"results: {d}")
+     if no_off:
+         bad = ", ".join(f"{rows[k][0]:g}" for k in no_off)
+-        print(f"pmmd-sim: warning: no off-state (or no on-state) at {a.param} = {bad}: V_t, SS and DIBL are "
++        print(f"pmmd: warning: no off-state (or no on-state) at {a.param} = {bad}: V_t, SS and DIBL are "
+               "nan there (see run.log)", file=sys.stderr)
+     return 0
+ 
+@@ -1602,7 +1602,7 @@ def _run_deck(deck: dict, a, title: str) -> int:
+         if getattr(a, opt, None) and getattr(a, opt) not in argvs:
+             raise ValueError(f"--{opt.replace('_', '-')} {getattr(a, opt)}: not a variant "
+                              f"(variants: {', '.join(argvs)})")
+-    say(f"{title}: pmmd-sim {deck['command']} over {len(argvs)} variant(s)")
++    say(f"{title}: pmmd {deck['command']} over {len(argvs)} variant(s)")
+     w = max(16, *(len(n) for n in argvs))
+     for name, argv in argvs.items():
+         shown = [x for x in argv[1:] if not x.startswith("--doping-lib=")]
+@@ -1704,11 +1704,11 @@ def cmd_maps(a) -> int:
+ # ------------------------------------------------------------------ parser
+ def build_parser() -> argparse.ArgumentParser:
+     p = argparse.ArgumentParser(
+-        prog="pmmd-sim",
++        prog="pmmd",
+         description="2D drift-diffusion simulator for planar bulk n-MOSFETs (pmmd.solvers.DD2D).",
+         epilog="Lengths accept units (100nm, 0.1um); voltage lists are '0.05,1.0' or ranges "
+                "'start:stop:step'. Results go to sim-results/<command>_<time>/.")
+-    p.add_argument("--version", action="version", version=f"pmmd-sim {__version__}")
++    p.add_argument("--version", action="version", version=f"pmmd {__version__}")
+     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+ 
+     s = sub.add_parser("doping", help="doping profile only (no solve): 2D net map, vertical and lateral cuts")
+@@ -1933,12 +1933,12 @@ def main(argv: list[str] | None = None) -> int:
+         if rc == NO_OFF_STATE:
+             status = "warning: no off-state or no on-state (V_t, SS, DIBL nan)"
+     except ValueError as exc:
+-        print(f"pmmd-sim: error: {exc}", file=sys.stderr)
++        print(f"pmmd: error: {exc}", file=sys.stderr)
+         if RUN:                                   # a run log is open: record the error there too
+             logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
+         status, rc = f"error: {exc}", 2
+     except (FileNotFoundError, IsADirectoryError, PermissionError) as exc:   # an input file (deck, state, ...)
+-        print(f"pmmd-sim: error: cannot read {exc.filename}: {exc.strerror}", file=sys.stderr)
++        print(f"pmmd: error: cannot read {exc.filename}: {exc.strerror}", file=sys.stderr)
+         if RUN:
+             logs.event(LOG, logging.ERROR, "error", type=type(exc).__name__, message=str(exc))
+         status, rc = f"error: {exc}", 2
+@@ -1964,5 +1964,12 @@ def main(argv: list[str] | None = None) -> int:
+     return rc
+ 
+ 
++def legacy_main(argv: list[str] | None = None) -> int:
++    """The old command name ``pmmd-sim``: runs ``pmmd`` after a notice (removed in a later release)."""
++    print("pmmd-sim: this command is now called 'pmmd'; 'pmmd-sim' will be removed in a later release",
++          file=sys.stderr)
++    return main(argv)
++
++
+ if __name__ == "__main__":
+     sys.exit(main())
+diff --git a/src/pmmd/design_plots.py b/src/pmmd/design_plots.py
+index 792ba1b..93cede5 100644
+--- a/src/pmmd/design_plots.py
++++ b/src/pmmd/design_plots.py
+@@ -1,4 +1,4 @@
+-"""The design-curve figure: eight panels from the CSV files of a ``pmmd-sim design`` run, for
++"""The design-curve figure: eight panels from the CSV files of a ``pmmd design`` run, for
+ one device or overlaid for several (``compare --command design``, ``batch``).
+ 
+     (a) I_D-V_GS, log, linear and saturation V_DS     (b) I_D-V_GS, linear scale
+diff --git a/src/pmmd/doping.py b/src/pmmd/doping.py
+index b7f3114..d8e1f07 100644
+--- a/src/pmmd/doping.py
++++ b/src/pmmd/doping.py
+@@ -34,7 +34,7 @@ A graded box is a product of edge functions, one per side:
+ so N = conc deep inside, conc/2 on an edge and conc/4 at a corner; sig = 0 gives sharp edges.
+ Its dose is conc (x2 - x1)(y2 - y1) when the box is much larger than sig.
+ 
+-Text form, used by ``pmmd-sim --dope`` (lengths in nm, um or cm; a bare number is cm):
++Text form, used by ``pmmd --dope`` (lengths in nm, um or cm; a bare number is cm):
+ 
+     uniform:TYPE:CONC[:REGION]            REGION = body | surface:15nm | layer:20nm-50nm |
+                                                    box:10nm,50nm,0,30nm
+diff --git a/src/pmmd/doping_lib.py b/src/pmmd/doping_lib.py
+index 2a5c594..a6ff669 100644
+--- a/src/pmmd/doping_lib.py
++++ b/src/pmmd/doping_lib.py
+@@ -3,8 +3,8 @@
+ A doping type is a reusable device recipe: extra doping profiles plus device options. Any
+ device command takes one with ``--doping-type NAME``::
+ 
+-    pmmd-sim extract --doping-type vt_implant
+-    pmmd-sim extract --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm   # + custom
++    pmmd extract --doping-type vt_implant
++    pmmd extract --doping-type sd_extensions --dope uniform:p:5e17:surface:15nm   # + custom
+ 
+ Library format::
+ 
+@@ -15,7 +15,7 @@ Library format::
+         dope: [uniform:p:5e17:surface:15nm]       # profiles (pmmd.doping text form)
+       light_body:
+         description: lightly doped body, deeper device
+-        options: {Na: 1e17, depth: 210nm}           # pmmd-sim options without the dashes
++        options: {Na: 1e17, depth: 210nm}           # pmmd options without the dashes
+ 
+ Precedence: options given on the command line win over the type's options, which win over
+ the defaults. The type's profiles come first and ``--dope`` profiles are added to them.
+@@ -88,7 +88,7 @@ def _resolve_file(spec: str, base) -> str:
+ 
+ 
+ def flag(key: str) -> str:
+-    """pmmd-sim option of a key: sd_sigma -> --sd-sigma; L, Na, Nsd keep their case."""
++    """pmmd option of a key: sd_sigma -> --sd-sigma; L, Na, Nsd keep their case."""
+     return f"--{key}" if key in ("L", "Na", "Nsd") else "--" + str(key).replace("_", "-")
+ 
+ 
+diff --git a/src/pmmd/doping_plots.py b/src/pmmd/doping_plots.py
+index bb79b1a..e08b924 100644
+--- a/src/pmmd/doping_plots.py
++++ b/src/pmmd/doping_plots.py
+@@ -1,4 +1,4 @@
+-"""Doping comparison figures for ``pmmd-sim compare`` and ``pmmd-sim batch``.
++"""Doping comparison figures for ``pmmd compare`` and ``pmmd batch``.
+ 
+ Every variant folder holds ``doping_map.npz`` (the 2D N_D and N_A of the silicon, written by
+ every device command). From it:
+diff --git a/src/pmmd/logs.py b/src/pmmd/logs.py
+index 928ee04..6f0eb09 100644
+--- a/src/pmmd/logs.py
++++ b/src/pmmd/logs.py
+@@ -3,10 +3,10 @@
+ Every run gets a short run ID and writes, in a dedicated folder that is not tracked by git:
+ 
+     logs/
+-    ├── pmmd-sim/<command>_<YYYYmmdd_HHMMSS>_<run id>.log     human-readable run log
+-    ├── pmmd-sim/<command>_<YYYYmmdd_HHMMSS>_<run id>.jsonl   the same events, one JSON object per line
+-    ├── pmmd-sim/history.log                                  one line per run (rotated at 5 MB)
+-    ├── pmmd-sim/history.jsonl                                one JSON record per run
++    ├── pmmd/<command>_<YYYYmmdd_HHMMSS>_<run id>.log     human-readable run log
++    ├── pmmd/<command>_<YYYYmmdd_HHMMSS>_<run id>.jsonl   the same events, one JSON object per line
++    ├── pmmd/history.log                                  one line per run (rotated at 5 MB)
++    ├── pmmd/history.jsonl                                one JSON record per run
+     └── python/<name>_<YYYYmmdd_HHMMSS>_<run id>.log/.jsonl   runs from Python (pmmd.logs.enable)
+ 
+ A run log has three parts:
+@@ -366,7 +366,7 @@ def _history(record: dict) -> None:
+         f.write(json.dumps(record, default=str) + "\n")
+ 
+ 
+-def history(line: str, base: str | os.PathLike | None = None, subdir: str = "pmmd-sim") -> pathlib.Path:
++def history(line: str, base: str | os.PathLike | None = None, subdir: str = "pmmd") -> pathlib.Path:
+     """Append a free-text line to logs/<subdir>/history.log (kept for compatibility)."""
+     folder = log_dir(base) / subdir
+     folder.mkdir(parents=True, exist_ok=True)
+diff --git a/src/pmmd/plotting/show.py b/src/pmmd/plotting/show.py
+index ae1d8ed..c281e3a 100644
+--- a/src/pmmd/plotting/show.py
++++ b/src/pmmd/plotting/show.py
+@@ -1,6 +1,6 @@
+ """Show plots on the local screen: interactive matplotlib windows, or the saved image files.
+ 
+-    pmmd-sim profile --L 100nm --show        # windows open after the run; close them to finish
++    pmmd profile --L 100nm --show        # windows open after the run; close them to finish
+     export PMMD_SHOW=1                       # make --show the default (--no-show turns it off)
+     export PMMD_BACKEND=TkAgg                # force one matplotlib backend
+ 
+diff --git a/tb/README.md b/tb/README.md
+index 17cde55..75a2579 100644
+--- a/tb/README.md
++++ b/tb/README.md
+@@ -1,6 +1,6 @@
+-# pmmd-sim testbench
++# pmmd testbench
+ 
+-A regression testbench for the `pmmd-sim` command-line tool, organised like a hardware
++A regression testbench for the `pmmd` command-line tool, organised like a hardware
+ verification regression: a list of **test cases** (`cases.yaml`), a **runner** (`run_tb.py`)
+ that executes the real command for each case, **checks** against golden values and
+ physical limits, and a **pass/fail report**.
+@@ -37,7 +37,7 @@ python tb/run_tb.py --list                # list the cases
+ | `ade` | 3 | `ade show` panel from `tb/ade_state.yaml`; `ade run`: operating point and DC sweep, all specs pass, I_D and V_th golden values, I_D = `extract` I_on |
+ | `compact` | 3 | `rsd`: R_SD golden values (constant and doping-dependent mobility), straight R_tot(L) lines, doping/constant ratio; `vsfit`: MVS parameters (n0, v_x0) and fit error bounds |
+ | `ac` | 3 | `ac`: C_gg rises with V_GS, f_T golden value, C_gg = `extract` C_gg; long channel in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L; ADE state lists the ac analysis |
+-| `doping` | 41 | L_met against depth (lmet_depth.csv); `pmmd-sim doping` (profile only, no solve); delta layer (dose kept on the grid), profile from a file (library path, SIMS floor removed, missing file), combined types; doping comparison views (groups, reference added automatically, cut at a depth, maps, doses; unknown highlight rejected); diffusion (erfc with L_D from temperature/time, drive-in, annealed implant, diffused S/D library type, out-of-range temperature rejected; anneal-time sweep raises V_t and lowers I_off); process-style implants (tilted halo, Pearson IV from species and energy), `{v}` templates need a sweep, V_t linear in implant dose; Gaussian implants (`gauss:` on the command line, library halo through mask windows, zero straggle rejected); `--doping-type` from the library (xs/xd boxes follow L); `pmmd-sim compare` of doping types (profiles, figures of merit, L sweep: punch-through stopper keeps DIBL lower; design curves: stopper raises the intrinsic gain), unknown type rejected; `pmmd-sim batch` YAML deck (summary, L_met per variant, bad deck rejected); graded `box:` profiles and metallurgical length; `--lsd`, negative `--ov`, `--sd-sigma`; bad box rejected; larger S/D sigma lowers V_t and raises DIBL and I_on; 6 nm underlap lowers I_on; `--dope uniform:...` surface and buried layers (doping.csv values, I_D golden value); `--body-doping` = `--Na`; depletion-depth warning and `--depth` fix; a +5e17 surface layer raises V_t,lin by 30-90 mV against the default device |
++| `doping` | 41 | L_met against depth (lmet_depth.csv); `pmmd doping` (profile only, no solve); delta layer (dose kept on the grid), profile from a file (library path, SIMS floor removed, missing file), combined types; doping comparison views (groups, reference added automatically, cut at a depth, maps, doses; unknown highlight rejected); diffusion (erfc with L_D from temperature/time, drive-in, annealed implant, diffused S/D library type, out-of-range temperature rejected; anneal-time sweep raises V_t and lowers I_off); process-style implants (tilted halo, Pearson IV from species and energy), `{v}` templates need a sweep, V_t linear in implant dose; Gaussian implants (`gauss:` on the command line, library halo through mask windows, zero straggle rejected); `--doping-type` from the library (xs/xd boxes follow L); `pmmd compare` of doping types (profiles, figures of merit, L sweep: punch-through stopper keeps DIBL lower; design curves: stopper raises the intrinsic gain), unknown type rejected; `pmmd batch` YAML deck (summary, L_met per variant, bad deck rejected); graded `box:` profiles and metallurgical length; `--lsd`, negative `--ov`, `--sd-sigma`; bad box rejected; larger S/D sigma lowers V_t and raises DIBL and I_on; 6 nm underlap lowers I_on; `--dope uniform:...` surface and buried layers (doping.csv values, I_D golden value); `--body-doping` = `--Na`; depletion-depth warning and `--depth` fix; a +5e17 surface layer raises V_t,lin by 30-90 mV against the default device |
+ | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
+ 
+ Run tags: `smoke` (60 cases, ~60 s) on every push, `regression` (75 cases, ~20 min on 2 cores,
+@@ -60,7 +60,7 @@ tb-results/<tag>_<time>/
+ └── <case>/           that case's CSV, PNG, run.log, stdout.txt, stderr.txt
+ ```
+ 
+-Each case's `pmmd-sim` run also writes its own `logs/pmmd-sim/` folder (run log and
++Each case's `pmmd` run also writes its own `logs/pmmd/` folder (run log and
+ `history.log`) inside the case folder.
+ 
+ ## Adding a case
+diff --git a/tb/ade_state.yaml b/tb/ade_state.yaml
+index e6fb967..73d621e 100644
+--- a/tb/ade_state.yaml
++++ b/tb/ade_state.yaml
+@@ -1,5 +1,5 @@
+ # pmmd ADE state (like a Cadence ADE L saved state). Edit it, or use
+-#   pmmd-sim ade set NAME=VALUE ...    then    pmmd-sim ade run
++#   pmmd ade set NAME=VALUE ...    then    pmmd ade run
+ design_variables:
+   L: 100nm
+   tox: 2nm
+diff --git a/tb/batch_doping.yaml b/tb/batch_doping.yaml
+index 335858f..0bbda81 100644
+--- a/tb/batch_doping.yaml
++++ b/tb/batch_doping.yaml
+@@ -1,4 +1,4 @@
+-# testbench deck for `pmmd-sim batch` (case batch_doping_deck): doping only, a few seconds
++# testbench deck for `pmmd batch` (case batch_doping_deck): doping only, a few seconds
+ command: doping
+ common:
+   L: 100nm
+diff --git a/tb/cases.yaml b/tb/cases.yaml
+index 246d99b..943225a 100644
+--- a/tb/cases.yaml
++++ b/tb/cases.yaml
+@@ -1,6 +1,6 @@
+-# pmmd-sim regression testbench: test cases
++# pmmd regression testbench: test cases
+ #
+-# Each case runs `pmmd-sim <args>` in its own output folder and applies its checks.
++# Each case runs `pmmd <args>` in its own output folder and applies its checks.
+ # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
+ # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
+ #                       smallsignal | body | workflow | ade | compact | ac | doping
+@@ -36,7 +36,7 @@ cases:
+   - --version
+   checks:
+   - exit_code: 0
+-  - stdout_contains: pmmd-sim
++  - stdout_contains: pmmd
+ - id: cli_help_all_commands
+   tags:
+   - smoke
+@@ -153,11 +153,11 @@ cases:
+       expected: 0.0015036
+       rel: 0.05
+   - files:
+-    - logs/pmmd-sim/history.log
+-    - logs/pmmd-sim/history.jsonl
++    - logs/pmmd/history.log
++    - logs/pmmd/history.jsonl
+     - run.json
+   - file_not_contains:
+-      file: logs/pmmd-sim/history.log
++      file: logs/pmmd/history.log
+       text: 'error:'
+   - file_contains:
+       file: run.log
+@@ -2307,9 +2307,9 @@ cases:
+   checks:
+   - exit_code: 0
+   - files:
+-    - mylogs/pmmd-sim/history.log
+-    - mylogs/pmmd-sim/history.jsonl
+-  - stdout_contains: mylogs/pmmd-sim/idvg_
++    - mylogs/pmmd/history.log
++    - mylogs/pmmd/history.jsonl
++  - stdout_contains: mylogs/pmmd/idvg_
+ - id: ss_cli_small_signal
+   tags:
+   - smoke
+@@ -2614,7 +2614,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 1: transfer curves at V_DS = 0.05 and 1 V with small-signal files (pmmd-sim idvg)'
++  description: 'workflow 1: transfer curves at V_DS = 0.05 and 1 V with small-signal files (pmmd idvg)'
+   args:
+   - idvg
+   - --L
+@@ -2669,7 +2669,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 2: output curves at V_GS = 0.6, 0.8, 1.0 V with g_ds (pmmd-sim idvd)'
++  description: 'workflow 2: output curves at V_GS = 0.6, 0.8, 1.0 V with g_ds (pmmd idvd)'
+   args:
+   - idvd
+   - --L
+@@ -2713,7 +2713,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 3: all figures of merit with the output curve (pmmd-sim extract --output)'
++  description: 'workflow 3: all figures of merit with the output curve (pmmd extract --output)'
+   args:
+   - extract
+   - --L
+@@ -2770,7 +2770,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 4: channel profile at V_GS = 1 V, V_DS = 0.05, 0.5, 1 V (pmmd-sim profile)'
++  description: 'workflow 4: channel profile at V_GS = 1 V, V_DS = 0.05, 0.5, 1 V (pmmd profile)'
+   args:
+   - profile
+   - --L
+@@ -2823,7 +2823,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 5: body-bias sweep V_BS = 0, -0.5, -1 V and gamma (pmmd-sim sweep --param vbs)'
++  description: 'workflow 5: body-bias sweep V_BS = 0, -0.5, -1 V and gamma (pmmd sweep --param vbs)'
+   args:
+   - sweep
+   - --param
+@@ -2864,7 +2864,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 6: effective mobility, L = 400 nm, field model (pmmd-sim mueff)'
++  description: 'workflow 6: effective mobility, L = 400 nm, field model (pmmd mueff)'
+   args:
+   - mueff
+   - --L
+@@ -2896,7 +2896,7 @@ cases:
+   tags:
+   - regression
+   - workflow
+-  description: 'workflow 7: 2D potential and electron maps, L = 50 nm, off state at V_DS = 1 V (pmmd-sim maps)'
++  description: 'workflow 7: 2D potential and electron maps, L = 50 nm, off state at V_DS = 1 V (pmmd maps)'
+   args:
+   - maps
+   - --L
+@@ -2920,7 +2920,7 @@ cases:
+   - smoke
+   - cli
+   - ade
+-  description: ADE session panel from the testbench state file (pmmd-sim ade show)
++  description: ADE session panel from the testbench state file (pmmd ade show)
+   args:
+   - ade
+   - show
+@@ -2937,7 +2937,7 @@ cases:
+   - regression
+   - workflow
+   - ade
+-  description: 'workflow 8: ADE session with operating point and DC sweep, outputs with specs (pmmd-sim ade run)'
++  description: 'workflow 8: ADE session with operating point and DC sweep, outputs with specs (pmmd ade run)'
+   args:
+   - ade
+   - run
+@@ -2988,7 +2988,7 @@ cases:
+   - regression
+   - workflow
+   - compact
+-  description: 'workflow 9: source/drain series resistance by the L-array method (pmmd-sim rsd)'
++  description: 'workflow 9: source/drain series resistance by the L-array method (pmmd rsd)'
+   args:
+   - rsd
+   checks:
+@@ -3017,7 +3017,7 @@ cases:
+       file: rsd.csv
+       column: Vt_V
+       direction: increasing
+-  - stdout_contains: pmmd-sim vsfit --rs
++  - stdout_contains: pmmd vsfit --rs
+ - id: cmp_rsd_doping
+   tags:
+   - regression
+@@ -3094,7 +3094,7 @@ cases:
+   - regression
+   - workflow
+   - ac
+-  description: 'workflow 10: AC small-signal: capacitance matrix, Y-parameters, |h21| and f_T (pmmd-sim ac)'
++  description: 'workflow 10: AC small-signal: capacitance matrix, Y-parameters, |h21| and f_T (pmmd ac)'
+   args:
+   - ac
+   checks:
+@@ -3284,7 +3284,7 @@ cases:
+   - smoke
+   - cli
+   - doping
+-  description: pmmd-sim doping writes the profile without a bias solve
++  description: pmmd doping writes the profile without a bias solve
+   args: [doping, --dope, 'uniform:p:5e17:surface:15nm', --dope, 'uniform:p:3e18:layer:30nm-60nm']
+   checks:
+   - exit_code: 0
+@@ -3361,11 +3361,11 @@ cases:
+   - smoke
+   - cli
+   - doping
+-  description: pmmd-sim batch runs every variant of a YAML deck and compares them
++  description: pmmd batch runs every variant of a YAML deck and compares them
+   args: [batch, '{root}/tb/batch_doping.yaml', -j, '2']
+   checks:
+   - exit_code: 0
+-  - stdout_contains: pmmd-sim doping over 4 variant(s)
++  - stdout_contains: pmmd doping over 4 variant(s)
+   - files: [summary.csv, doping_compare.png, batch.log, baseline/doping.csv, sd_extensions/doping.png]
+   - csv_rows: {file: summary.csv, rows: 4}
+   - csv_value: {file: summary.csv, column: L_met (nm), row: 0, expected: 89.12, abs: 0.05}
+@@ -3398,7 +3398,7 @@ cases:
+   - smoke
+   - cli
+   - doping
+-  description: pmmd-sim compare runs every listed doping type and compares the profiles
++  description: pmmd compare runs every listed doping type and compares the profiles
+   args: [compare, --types, 'baseline,halo_box,sd_extensions,light_body', --command, doping, -j, '2']
+   checks:
+   - exit_code: 0
+diff --git a/tb/outputs_summary.py b/tb/outputs_summary.py
+index 6a81b4b..fed457b 100644
+--- a/tb/outputs_summary.py
++++ b/tb/outputs_summary.py
+@@ -73,7 +73,7 @@ def main() -> int:
+     for c in cases:
+         d = run / c["id"]
+         print(f"### {c['id']}\n\n{c.get('description', '')}\n")
+-        print("```\npmmd-sim " + " ".join(c["args"]) + "\n```\n")
++        print("```\npmmd " + " ".join(c["args"]) + "\n```\n")
+         for f in sorted(p for p in d.glob("*.csv") if p.name != "doping.csv"):
+             print(f"**{f.name}**\n\n{csv_table(f)}")
+         pngs = sorted(d.glob("*.png"))
+diff --git a/tb/run_tb.py b/tb/run_tb.py
+index b0ebc34..6c3928e 100644
+--- a/tb/run_tb.py
++++ b/tb/run_tb.py
+@@ -1,4 +1,4 @@
+-"""pmmd-sim regression testbench runner.
++"""pmmd regression testbench runner.
+ 
+     python tb/run_tb.py                    # smoke tests (seconds)
+     python tb/run_tb.py --tag regression   # full regression (several minutes)
+@@ -167,7 +167,7 @@ def run_case(case: dict, run_dir: str) -> dict:
+     env = dict(os.environ, MPLBACKEND="Agg")
+     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH", "")]))
+     p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, env=env, timeout=case.get("timeout", 1800))
+-    res = dict(id=case["id"], cmd=" ".join(["pmmd-sim", *args]), rc=p.returncode,
++    res = dict(id=case["id"], cmd=" ".join(["pmmd", *args]), rc=p.returncode,
+                stdout=p.stdout, stderr=p.stderr, time=time.perf_counter() - t0, checks=[])
+     (d / "stdout.txt").write_text(p.stdout, encoding="utf-8")
+     (d / "stderr.txt").write_text(p.stderr, encoding="utf-8")
+@@ -201,11 +201,11 @@ def run_cross_checks(case: dict, res: dict, run_dir: pathlib.Path) -> None:
+ 
+ # ------------------------------------------------------------------ reports
+ def write_junit(results, path):
+-    suite = ET.Element("testsuite", name="pmmd-sim-tb", tests=str(len(results)),
++    suite = ET.Element("testsuite", name="pmmd-tb", tests=str(len(results)),
+                        failures=str(sum(not r["ok"] for r in results)),
+                        time=f"{sum(r['time'] for r in results):.2f}")
+     for r in results:
+-        tc = ET.SubElement(suite, "testcase", classname="pmmd-sim", name=r["id"], time=f"{r['time']:.2f}")
++        tc = ET.SubElement(suite, "testcase", classname="pmmd", name=r["id"], time=f"{r['time']:.2f}")
+         if not r["ok"]:
+             failed = [c for c in r["checks"] if not c["ok"]]
+             f = ET.SubElement(tc, "failure", message="; ".join(c["desc"] for c in failed)[:500])
+@@ -222,7 +222,7 @@ def write_markdown(results, path, tag, elapsed):
+     nchk = sum(len(r["checks"]) for r in results)
+     nok = sum(c["status"] == "PASS" for r in results for c in r["checks"])
+     nskip = sum(c["status"] == "SKIP" for r in results for c in r["checks"])
+-    lines = [f"## {icon} pmmd-sim testbench ({tag})", "",
++    lines = [f"## {icon} pmmd testbench ({tag})", "",
+              f"**{npass}/{len(results)} cases passed**, {nok}/{nchk} checks passed"
+              + (f" ({nskip} skipped)" if nskip else "") + f", {elapsed:.0f} s", "",
+              "| Case | Result | Checks | Time | Command |", "|---|:---:|---:|---:|---|"]
+@@ -244,7 +244,7 @@ def write_markdown(results, path, tag, elapsed):
+ 
+ # ------------------------------------------------------------------ main
+ def main(argv=None) -> int:
+-    ap = argparse.ArgumentParser(description="pmmd-sim regression testbench")
++    ap = argparse.ArgumentParser(description="pmmd regression testbench")
+     ap.add_argument("--tag", default="smoke",
+                     help="smoke | regression | all, or a comma list of tags, e.g. device,physics (default smoke)")
+     ap.add_argument("--case", action="append", help="run only this case id (repeatable)")
+@@ -272,7 +272,7 @@ def main(argv=None) -> int:
+     run.mkdir(parents=True, exist_ok=True)
+     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-5s %(message)s", datefmt="%H:%M:%S",
+                         handlers=[logging.FileHandler(run / "tb.log", encoding="utf-8"), logging.StreamHandler()])
+-    LOG.info("pmmd-sim testbench: %d case(s), tag=%s, jobs=%d, results in %s", len(cases), a.tag, a.jobs, run)
++    LOG.info("pmmd testbench: %d case(s), tag=%s, jobs=%d, results in %s", len(cases), a.tag, a.jobs, run)
+ 
+     t0 = time.perf_counter()
+     results = []
+diff --git a/tests/test_ade.py b/tests/test_ade.py
+index 0df610f..6d8c174 100644
+--- a/tests/test_ade.py
++++ b/tests/test_ade.py
+@@ -1,4 +1,4 @@
+-"""ADE-style session (pmmd-sim ade): state file, design variables, calculator, specs, runs."""
++"""ADE-style session (pmmd ade): state file, design variables, calculator, specs, runs."""
+ import math
+ 
+ import numpy as np
+diff --git a/tests/test_batch.py b/tests/test_batch.py
+index 8ae8fea..2fed3d4 100644
+--- a/tests/test_batch.py
++++ b/tests/test_batch.py
+@@ -1,4 +1,4 @@
+-"""pmmd-sim batch: YAML decks of device variants (doping and geometry) run and compared."""
++"""pmmd batch: YAML decks of device variants (doping and geometry) run and compared."""
+ from __future__ import annotations
+ 
+ import csv
+@@ -32,7 +32,7 @@ def _deck(tmp_path: pathlib.Path, command="doping", extra="") -> pathlib.Path:
+ 
+ 
+ def test_values_stay_text(tmp_path):
+-    """Ranges and exponents reach pmmd-sim as written (YAML 1.1 reads 0:1:0.5 as 60.5)."""
++    """Ranges and exponents reach pmmd as written (YAML 1.1 reads 0:1:0.5 as 60.5)."""
+     p = tmp_path / "d.yaml"
+     p.write_text("command: idvg\nvariants:\n  a:\n    vgs: 0:1:0.5\n    Na: 1e17\n    show_flag: false\n",
+                  encoding="utf-8")
+@@ -81,7 +81,7 @@ def test_batch_doping_run(tmp_path, check, capsys):
+     out = tmp_path / "b"
+     rc = cli.main(["batch", str(_deck(tmp_path)), "-j", "2", "--out", str(out)])
+     text = capsys.readouterr().out
+-    assert rc == 0 and "pmmd-sim doping over 3 variant(s)" in text
++    assert rc == 0 and "pmmd doping over 3 variant(s)" in text
+     s = _summary(out)
+     assert [s[v]["status"] for v in ("base", "graded", "ext")] == ["ok"] * 3
+     from scipy.special import erfcinv
+@@ -139,7 +139,7 @@ def test_sweep_and_fom_comparison_plots(tmp_path):
+ 
+ 
+ def _fake_design(folder: pathlib.Path, scale: float) -> None:
+-    """The CSV files of a `pmmd-sim design` run (synthetic but well formed)."""
++    """The CSV files of a `pmmd design` run (synthetic but well formed)."""
+     import numpy as np
+     folder.mkdir(parents=True)
+     vgs = np.linspace(-0.3, 1.0, 14)
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 758b5f3..0badd3b 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -1,4 +1,4 @@
+-"""Command-line tool pmmd-sim: argument parsing and end-to-end runs (small, fast grids)."""
++"""Command-line tool pmmd: argument parsing and end-to-end runs (small, fast grids)."""
+ import csv
+ 
+ import numpy as np
+@@ -37,7 +37,7 @@ def test_help_and_version(capsys):
+     with pytest.raises(SystemExit) as e:
+         cli.main(["--version"])
+     assert e.value.code == 0
+-    assert "pmmd-sim" in capsys.readouterr().out
++    assert "pmmd" in capsys.readouterr().out
+ 
+ 
+ def test_idvg_end_to_end(tmp_path, check, plot):
+@@ -86,11 +86,11 @@ def test_run_logs_in_dedicated_folder(tmp_path):
+     rc = cli.main(["idvg", "--L", "100nm", "--vgs", "0.5,1.0", "--vds", "0.05", "--no-plot",
+                    "--out", str(tmp_path / "res"), "--log-dir", str(logs)])
+     assert rc == 0
+-    files = sorted((logs / "pmmd-sim").glob("idvg_*.log"))
++    files = sorted((logs / "pmmd").glob("idvg_*.log"))
+     assert len(files) == 1
+     run_id = files[0].stem.rsplit("_", 1)[-1]
+     text = files[0].read_text(encoding="utf-8")
+-    assert f"pmmd-sim run {run_id}" in text and "command     pmmd-sim idvg" in text   # header
++    assert f"pmmd run {run_id}" in text and "command     pmmd idvg" in text   # header
+     assert f"run={run_id} dd2d" in text and "bias_point  vgs=1 vds=0.05" in text      # events
+     assert "SUMMARY     status=ok  exit_code=0" in text and "bias_points=2" in text  # summary
+     assert "gummel_iter" not in text                                                # INFO level
+@@ -99,9 +99,9 @@ def test_run_logs_in_dedicated_folder(tmp_path):
+     assert events[0]["event"] == "run_start" and events[-1]["event"] == "run_end"
+     assert all(e["run_id"] == run_id for e in events)
+     assert events[-1]["converged"] == 2 and events[-1]["failed"] == 0
+-    hist = (logs / "pmmd-sim" / "history.log").read_text(encoding="utf-8")
+-    assert run_id in hist and "pmmd-sim idvg" in hist and files[0].name in hist
+-    rec = json.loads((logs / "pmmd-sim" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
++    hist = (logs / "pmmd" / "history.log").read_text(encoding="utf-8")
++    assert run_id in hist and "pmmd idvg" in hist and files[0].name in hist
++    rec = json.loads((logs / "pmmd" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+     assert rec["run_id"] == run_id and rec["status"] == "ok"
+     manifest = json.loads((tmp_path / "res" / "run.json").read_text(encoding="utf-8"))
+     assert manifest["run_id"] == run_id and manifest["summary"]["bias_points"] == 2
+@@ -113,7 +113,7 @@ def test_debug_level_logs_every_iteration(tmp_path):
+     logs = tmp_path / "logs"
+     assert cli.main(["idvg", "--L", "100nm", "--vgs", "1.0", "--vds", "0.05", "--no-plot",
+                      "--out", str(tmp_path / "r"), "--log-dir", str(logs), "--log-level", "DEBUG"]) == 0
+-    text = next((logs / "pmmd-sim").glob("idvg_*.log")).read_text(encoding="utf-8")
++    text = next((logs / "pmmd").glob("idvg_*.log")).read_text(encoding="utf-8")
+     assert "DEBUG" in text and "gummel_iter  iter=1 " in text
+ 
+ 
+@@ -123,11 +123,11 @@ def test_failed_run_is_recorded_in_history(tmp_path):
+     rc = cli.main(["extract", "--L", "100nm", "--von", "-1", "--no-plot",
+                    "--out", str(tmp_path / "x"), "--log-dir", str(logs)])
+     assert rc == 2
+-    hist = (logs / "pmmd-sim" / "history.log").read_text(encoding="utf-8")
++    hist = (logs / "pmmd" / "history.log").read_text(encoding="utf-8")
+     assert "error:" in hist and "fewer than 3 points" in hist
+-    rec = json.loads((logs / "pmmd-sim" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
++    rec = json.loads((logs / "pmmd" / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+     assert rec["exit_code"] == 2 and rec["status"].startswith("error:")
+-    text = next((logs / "pmmd-sim").glob("extract_*.log")).read_text(encoding="utf-8")
++    text = next((logs / "pmmd").glob("extract_*.log")).read_text(encoding="utf-8")
+     assert "ERROR" in text and "SUMMARY     status=error" in text and "errors=1" in text
+ 
+ 
+@@ -162,7 +162,7 @@ def test_profile_and_small_signal_outputs(tmp_path):
+     assert hdr[0] == "x_nm" and "Ec_eV_VDS_0.3V" in hdr and "v_cm_per_s_VDS_0.05V" in hdr
+     rows = (tmp_path / "p" / "profile_summary.csv").read_text(encoding="utf-8").splitlines()
+     assert rows[0].startswith("VDS_V,ID_uA_per_um,QG_fC_per_um,x_top_nm") and len(rows) == 3
+-    log = next((logs / "pmmd-sim").glob("profile_*.log"))
++    log = next((logs / "pmmd").glob("profile_*.log"))
+     assert "channel_profile  VDS_V=0.3" in log.read_text(encoding="utf-8")
+     events = [json.loads(ln) for ln in log.with_suffix(".jsonl").read_text(encoding="utf-8").splitlines()]
+     bp = [e for e in events if e["event"] == "bias_point"]
+@@ -180,7 +180,7 @@ def test_body_bias_options(tmp_path):
+     logs = tmp_path / "logs"
+     assert cli.main(["idvg", "--L", "100nm", "--vgs", "0.5,1.0", "--vds", "0.05", "--vbs", "-1", "--no-plot",
+                      "--out", str(tmp_path / "g"), "--log-dir", str(logs)]) == 0
+-    log = next((logs / "pmmd-sim").glob("idvg_*.log")).read_text(encoding="utf-8")
++    log = next((logs / "pmmd").glob("idvg_*.log")).read_text(encoding="utf-8")
+     assert "V_BS = -1 V" in log and "vbs=-1 " in log
+     assert cli.main(["sweep", "--param", "vbs", "--values", "0,-1", "--L", "100nm", "--vg-step", "0.25", "--no-plot",
+                      "--out", str(tmp_path / "s"), "--log-dir", str(logs)]) == 0
+diff --git a/tests/test_compact_ac.py b/tests/test_compact_ac.py
+index b87584b..83997ce 100644
+--- a/tests/test_compact_ac.py
++++ b/tests/test_compact_ac.py
+@@ -181,7 +181,7 @@ def test_cli_rsd_vsfit_ac(tmp_path, capsys):
+                      "--out", str(tmp_path / "r"), *logs]) == 0
+     rows = dict(ln.split(",")[:2] for ln in (tmp_path / "r" / "rsd_fit.csv").read_text().splitlines()[1:])
+     assert 0 < float(rows["R_SD"]) < 30 and float(rows["linearity_r2_min"]) > 0.999
+-    assert "pmmd-sim vsfit --rs" in capsys.readouterr().out
++    assert "pmmd vsfit --rs" in capsys.readouterr().out
+     assert cli.main(["ac", "--vgs", "0.6,1.0", "--ppd", "3", "--out", str(tmp_path / "a"), *logs]) == 0
+     cv = np.genfromtxt(tmp_path / "a" / "cv.csv", delimiter=",", names=True)
+     assert len(cv) == 2 and cv["Cgg_fF_per_um"][1] > cv["Cgg_fF_per_um"][0] and 100 < cv["fT_GHz"][1] < 200
+diff --git a/tests/test_doping_lib.py b/tests/test_doping_lib.py
+index d9d7512..d5fd489 100644
+--- a/tests/test_doping_lib.py
++++ b/tests/test_doping_lib.py
+@@ -1,4 +1,4 @@
+-"""Doping-type library (decks/doping_types.yaml), --doping-type and pmmd-sim compare."""
++"""Doping-type library (decks/doping_types.yaml), --doping-type and pmmd compare."""
+ from __future__ import annotations
+ 
+ import csv
+@@ -125,7 +125,7 @@ def test_compare_sweep_overlay(tmp_path, capsys):
+     rc = cli.main(["compare", "--doping-lib", str(LIB), "--types", "baseline,vt_implant",
+                    "--sweep", "L", "--values", "200nm,100nm", "--set", "grid=fast", "-j", "2",
+                    "--out", str(out), "--check"])
+-    assert rc == 0 and "pmmd-sim sweep over 2 variant(s)" in capsys.readouterr().out
++    assert rc == 0 and "pmmd sweep over 2 variant(s)" in capsys.readouterr().out
+ 
+ 
+ def test_list(capsys):
+diff --git a/tests/test_show.py b/tests/test_show.py
+index 89f1afa..b489b1e 100644
+--- a/tests/test_show.py
++++ b/tests/test_show.py
+@@ -56,7 +56,7 @@ def test_cli_show_opens_the_run_figures(tmp_path, monkeypatch, capsys):
+                    "--out", str(tmp_path / "r"), "--log-dir", str(tmp_path / "logs")])
+     assert rc == 0 and shown == [2]                                            # idvd.png + doping.png
+     assert "close the windows to finish" in capsys.readouterr().out
+-    log = next((tmp_path / "logs" / "pmmd-sim").glob("idvd_*.log")).read_text(encoding="utf-8")
++    log = next((tmp_path / "logs" / "pmmd").glob("idvd_*.log")).read_text(encoding="utf-8")
+     assert "display  backend=Agg" in log
+ 
+ 
+-- 
+2.43.0
+

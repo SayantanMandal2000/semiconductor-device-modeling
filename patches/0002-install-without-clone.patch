@@ -1,0 +1,792 @@
+From dda4a0dd2d7c65b4bb89f7a64c5daeda37f240df Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Thu, 17 Dec 2026 16:32:46 +0000
+Subject: [PATCH] Ship example decks in the package, add pmmd decks, pyyaml
+ runtime dep, release workflow (wheel to GitHub Release, PyPI)
+
+---
+ .github/workflows/release.yml                 | 169 ++++++++++++++++++
+ CHANGELOG.md                                  |  16 ++
+ README.md                                     |  21 ++-
+ SIMULATOR_GUIDE.md                            |  72 +++++++-
+ pyproject.toml                                |   5 +-
+ src/pmmd/batch.py                             |   7 +-
+ src/pmmd/cli.py                               |  41 ++++-
+ {decks => src/pmmd/decks}/doping_types.yaml   |   0
+ .../pmmd/decks}/doping_variants.yaml          |   0
+ {decks => src/pmmd/decks}/grid_check.yaml     |   0
+ .../decks}/profiles/sims_boron_punch_stop.csv |   0
+ src/pmmd/doping_lib.py                        |  32 +++-
+ tb/README.md                                  |   2 +-
+ tb/cases.yaml                                 |  19 ++
+ tests/test_batch.py                           |   4 +-
+ tests/test_doping_lib.py                      |   2 +-
+ tests/test_doping_plots.py                    |   2 +-
+ tests/test_shipped_decks.py                   |  86 +++++++++
+ 18 files changed, 452 insertions(+), 26 deletions(-)
+ create mode 100644 .github/workflows/release.yml
+ rename {decks => src/pmmd/decks}/doping_types.yaml (100%)
+ rename {decks => src/pmmd/decks}/doping_variants.yaml (100%)
+ rename {decks => src/pmmd/decks}/grid_check.yaml (100%)
+ rename {decks => src/pmmd/decks}/profiles/sims_boron_punch_stop.csv (100%)
+ create mode 100644 tests/test_shipped_decks.py
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+new file mode 100644
+index 0000000..540e169
+--- /dev/null
++++ b/.github/workflows/release.yml
+@@ -0,0 +1,169 @@
++# Package the simulator for people who do not clone the repository.
++#
++#   push a tag mosfet-vX.Y.Z  ->  build wheel + sdist, install them on Linux / Windows / macOS
++#                                 from an empty folder and run pmmd, attach them to the GitHub
++#                                 Release of that tag, and (if switched on) publish to PyPI
++#   Actions > release > Run workflow  ->  build and test only, publish nothing (dry run)
++#
++# The tag must match the package version (pmmd/__init__.py __version__): tag mosfet-v0.3.0
++# needs __version__ = "0.3.0", or the build stops before anything is published.
++#
++# PyPI is off until you switch it on (see SIMULATOR_GUIDE.md, "Install without cloning"):
++#   1. on pypi.org add a trusted publisher: this repository, workflow release.yml, environment pypi
++#   2. GitHub: Settings > Environments > New environment "pypi"
++#   3. GitHub: Settings > Secrets and variables > Actions > Variables: PUBLISH_PYPI = true
++name: release
++
++on:
++  push:
++    tags: ["mosfet-v*"]
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: release-${{ github.ref }}
++  cancel-in-progress: false
++
++jobs:
++  build:
++    name: build wheel and sdist
++    runs-on: ubuntu-latest
++    outputs:
++      version: ${{ steps.ver.outputs.version }}
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
++        with:
++          python-version: "3.12"
++      - run: python -m pip install --upgrade build twine
++      - run: python -m build
++      - run: twine check --strict dist/*
++      - name: Package version (and tag match)
++        id: ver
++        run: |
++          whl=$(ls dist/*.whl)
++          ver=$(basename "$whl" | cut -d- -f2)
++          echo "version=$ver" >> "$GITHUB_OUTPUT"
++          echo "built $whl (version $ver)"
++          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
++            tag="${GITHUB_REF_NAME#mosfet-v}"
++            if [ "$tag" != "$ver" ]; then
++              echo "::error::tag $GITHUB_REF_NAME but the package version is $ver: set __version__ = \"$tag\" in src/pmmd/__init__.py, then tag again"
++              exit 1
++            fi
++          fi
++      - name: Wheel holds the decks and declares its dependencies
++        run: |
++          python - <<'EOF'
++          import glob, zipfile
++          z = zipfile.ZipFile(glob.glob("dist/*.whl")[0]); names = set(z.namelist())
++          need = ["pmmd/decks/doping_types.yaml", "pmmd/decks/doping_variants.yaml",
++                  "pmmd/decks/profiles/sims_boron_punch_stop.csv", "pmmd/plotting/ieee.mplstyle"]
++          miss = [n for n in need if n not in names]
++          meta = z.read(next(n for n in names if n.endswith("METADATA"))).decode()
++          assert not miss, f"missing from the wheel: {miss}"
++          assert "Requires-Dist: pyyaml" in meta, "pyyaml is not a dependency"
++          print("wheel OK:", len(names), "files")
++          EOF
++      - uses: actions/upload-artifact@v4
++        with:
++          name: dist
++          path: dist/
++          if-no-files-found: error
++
++  install-check:
++    name: install and run (${{ matrix.os }}, Python ${{ matrix.python }})
++    needs: build
++    strategy:
++      fail-fast: false
++      matrix:
++        os: [ubuntu-latest, windows-latest, macos-latest]
++        python: ["3.12"]
++        include:
++          - os: ubuntu-latest
++            python: "3.10"
++          - os: ubuntu-latest
++            python: "3.13"
++    runs-on: ${{ matrix.os }}
++    env:
++      PMMD_SHOW: "0"
++      MPLBACKEND: Agg
++    defaults:
++      run:
++        shell: bash
++    steps:
++      # no checkout: the run must work with the installed package alone
++      - uses: actions/download-artifact@v4
++        with:
++          name: dist
++          path: dist
++      - uses: actions/setup-python@v5
++        with:
++          python-version: ${{ matrix.python }}
++      - name: Install the wheel
++        run: python -m pip install dist/*.whl
++      - name: Run pmmd from an empty folder
++        run: |
++          mkdir empty && cd empty
++          pmmd --version
++          pmmd-sim --version
++          pmmd decks
++          pmmd compare --list
++          pmmd doping --doping-type sims_punch_stop --out r_doping
++          pmmd batch decks/doping_variants.yaml --check
++          pmmd idvg --L 1um --grid fast --vgs 0,1 --vds 0.05 --out r_idvg
++          pmmd decks --copy decks && test -f decks/profiles/sims_boron_punch_stop.csv
++          ls r_doping r_idvg
++
++  github-release:
++    name: attach to the GitHub Release
++    needs: [build, install-check]
++    if: startsWith(github.ref, 'refs/tags/')
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/download-artifact@v4
++        with:
++          name: dist
++          path: dist
++      - name: Create the release, or add the files to the one you made
++        env:
++          GH_TOKEN: ${{ github.token }}
++          REPO: ${{ github.repository }}
++          VERSION: ${{ needs.build.outputs.version }}
++        run: |
++          if gh release view "$GITHUB_REF_NAME" -R "$REPO" >/dev/null 2>&1; then
++            gh release upload "$GITHUB_REF_NAME" dist/* --clobber -R "$REPO"
++          else
++            whl=$(cd dist && ls *.whl)
++            cat > notes.md <<EOF
++          Simulator release $GITHUB_REF_NAME (package version $VERSION). See CHANGELOG.md for the changes.
++
++          Install without cloning:
++
++              pipx install https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/$whl
++              pmmd --version
++          EOF
++            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag -R "$REPO" \
++              --title "$GITHUB_REF_NAME" --notes-file notes.md
++          fi
++
++  pypi:
++    name: publish to PyPI
++    needs: [build, install-check]
++    if: startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_PYPI == 'true'
++    runs-on: ubuntu-latest
++    environment:
++      name: pypi
++      url: https://pypi.org/project/pmmd/
++    permissions:
++      id-token: write          # trusted publishing: no API token stored in the repository
++    steps:
++      - uses: actions/download-artifact@v4
++        with:
++          name: dist
++          path: dist
++      - uses: pypa/gh-action-pypi-publish@release/v1
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d2fd6e3..6bb69c0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,22 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
+ analysis, an ADE-style analog session, a faster and more robust solver, production-style
+ run logs, plot windows, workflow testbench cases and a premerge check.
+ 
++### Added: install and use without cloning the repository
++- The example decks (`doping_types.yaml`, `doping_variants.yaml`, `grid_check.yaml`,
++  `profiles/`) moved from `decks/` to `src/pmmd/decks/` and are shipped in the package. They are
++  found from any folder: `--doping-type NAME`, `compare --types`, and `pmmd batch
++  decks/doping_variants.yaml` work after `pip install` alone. A `./decks/` folder still wins.
++- `pmmd decks` lists the shipped decks; `pmmd decks --copy DIR [--force]` copies them to edit.
++- `pyyaml` is a runtime dependency (was only in `dev`, so `compare`, `batch` and `ade` failed
++  after a plain install).
++- Release workflow `.github/workflows/release.yml`: on a tag `mosfet-vX.Y.Z` it builds the
++  wheel and sdist, installs the wheel on Linux, Windows and macOS (Python 3.10-3.13) and runs
++  `pmmd` from an empty folder, attaches both to the GitHub Release, and publishes to PyPI once
++  switched on (`PUBLISH_PYPI`, trusted publishing). The tag must match `__version__`. Run it by
++  hand for a dry run.
++- Guide section 1 and the README: `pipx` / `uv tool` (no venv to manage), the release wheel,
++  `pip --user`, PyPI.
++
+ ### Changed: the simulator command is `pmmd`
+ - The command is now `pmmd` (`pmmd idvg ...`, `pmmd extract ...`); same commands, options and
+   results. `pmmd-sim` still runs, prints a notice, and will be removed in a later release.
+diff --git a/README.md b/README.md
+index fed310e..b327048 100644
+--- a/README.md
++++ b/README.md
+@@ -59,8 +59,9 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
+ | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |
+ | `doping` | 2D net doping map and cuts; `--dope uniform:TYPE:CONC[:REGION]` on every command |
+ | `ade` | design variables, op / dc / ac / param analyses, calculator outputs with pass/fail specs |
+-| `compare` | compare the doping types of [`decks/doping_types.yaml`](decks/doping_types.yaml) (`--doping-type NAME` on any command): every figure of merit, single runs or sweeps |
+-| `batch` | one command over the variants of a YAML deck (e.g. [`decks/doping_variants.yaml`](decks/doping_variants.yaml)), with comparison table and plots |
++| `compare` | compare the doping types of [`decks/doping_types.yaml`](src/pmmd/decks/doping_types.yaml) (`--doping-type NAME` on any command): every figure of merit, single runs or sweeps |
++| `batch` | one command over the variants of a YAML deck (e.g. [`decks/doping_variants.yaml`](src/pmmd/decks/doping_variants.yaml)), with comparison table and plots |
++| `decks` | list the example decks shipped with the package; `--copy DIR` to edit your own |
+ 
+ Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
+ with velocity saturation; temperature; gate work function; body bias.
+@@ -82,7 +83,18 @@ command with real output and plots, workflows and troubleshooting.
+ 
+ Every new model is validated against the 2D simulator.
+ 
+-## Quick start
++## Install without cloning
++
++```bash
++pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
++pmmd --version
++pmmd extract --L 60nm
++```
++
++No venv to manage: `pipx` keeps its own. Fixed releases (wheel on the GitHub Release), `uv`,
++plain `pip --user` and PyPI: [guide, section 1](SIMULATOR_GUIDE.md#1-install).
++
++## Quick start (development)
+ 
+ ```bash
+ git clone -b mosfet https://github.com/SayantanMandal2000/semiconductor-device-modeling.git
+@@ -111,10 +123,11 @@ d.drain_current() * 100                            # 670.9 uA/um
+ ```
+ ├── src/pmmd/             analytical models (mos, mosfet, scaling, ...), doping, extraction, compact
+ │                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
++├── src/pmmd/decks/       example decks shipped in the package: doping_types.yaml (library),
++│                         doping_variants.yaml (batch deck), profiles/ (pmmd decks lists them)
+ ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
+ ├── tests/                physical limits, solver convergence, reference values
+ ├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
+-├── decks/                doping_types.yaml (doping-type library), doping_variants.yaml (batch deck)
+ ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
+ ├── scripts/              premerge.sh, run_notebooks.py
+ ├── figures/              IEEE-style figures used by the derivation pages
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 9ab857b..9cd3775 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -25,6 +25,49 @@ All sample output on this page was produced by the commands shown (default devic
+ 
+ ## 1. Install
+ 
++### Without cloning the repository
++
++`pmmd` is a normal Python package with a command. The example decks (doping-type library,
++batch decks, the SIMS-like profile) are inside the package, so everything below works from any
++folder. Python 3.10 or newer is needed.
++
++**No venv to manage (recommended): `pipx`** installs the command in its own hidden environment
++and puts `pmmd` on your PATH.
++```bash
++sudo apt install pipx && pipx ensurepath          # Ubuntu / WSL (once); Windows: py -m pip install --user pipx
++pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
++pmmd --version
++pipx upgrade pmmd                                 # later: get the newest mosfet
++pipx uninstall pmmd
++```
++
++`uv` works the same way: `uv tool install "git+https://github.com/...git@mosfet"`.
++
++**A fixed release** (wheel attached to the GitHub Release of each tag, no git needed):
++```bash
++pipx install https://github.com/SayantanMandal2000/semiconductor-device-modeling/releases/download/mosfet-vX.Y.Z/pmmd-X.Y.Z-py3-none-any.whl
++```
++
++**From PyPI**, once it is published there: `pipx install pmmd` (or `pip install pmmd`).
++
++**Plain pip, no venv:** `pip install --user "git+https://...git@mosfet"` works on Windows and
++macOS. On Ubuntu 23.04+ / Debian 12+ pip refuses with *externally-managed-environment* (the
++system Python is protected): use `pipx` instead, not `--break-system-packages`.
++
++**In a venv** (when you also want the Python API, `from pmmd.solvers import DD2D`):
++```bash
++python -m venv venv && source venv/bin/activate
++pip install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
++```
++
++**Example decks.** `pmmd decks` lists the shipped decks; they are used by name from any
++folder (`pmmd batch decks/doping_variants.yaml`, `--doping-type punch_stop`). To edit them:
++```bash
++pmmd decks --copy decks          # ./decks/doping_types.yaml now wins over the shipped library
++```
++
++### From the repository (development)
++
+ ```bash
+ # WSL / Linux
+ cd "/mnt/d/BITS HYD Microelectronics Classes/DeviceModeling/semiconductor-device-modeling"
+@@ -40,6 +83,20 @@ pmmd --help                 # list of commands
+ pmmd idvg --help            # options of one command
+ ```
+ 
++The example decks live in `src/pmmd/decks/` in the repository.
++
++### Releases
++
++Pushing a tag `mosfet-vX.Y.Z` runs `.github/workflows/release.yml`: it builds the wheel and
++sdist, installs the wheel on Linux, Windows and macOS and runs `pmmd` from an empty folder,
++then attaches both files to the GitHub Release of the tag (creating the release if you have not
++made it yet). The tag must equal `__version__` in `src/pmmd/__init__.py`, or nothing is
++published. *Actions > release > Run workflow* builds and tests without publishing.
++
++PyPI publishing is off until switched on: check that the name is free on pypi.org, add a
++trusted publisher there (this repository, workflow `release.yml`, environment `pypi`), create
++the GitHub environment `pypi`, and set the Actions variable `PUBLISH_PYPI = true`.
++
+ ---
+ 
+ ## 2. How the simulator works
+@@ -106,8 +163,8 @@ Every command accepts the same device and model options:
+ | `--Na`, `--body-doping` | 1e18 | body doping, cm⁻³ |
+ | `--body-type` | p | body dopant type (p = n-MOSFET) |
+ | `--dope SPEC` | none | extra doping profile, repeatable (see [Doping](#4-doping)) |
+-| `--doping-type NAME` | none | named doping type from `decks/doping_types.yaml` (see [Doping types](#doping-types-library-and-comparison)) |
+-| `--doping-lib FILE` | decks/doping_types.yaml | another doping-type library |
++| `--doping-type NAME` | none | named doping type from the library (`pmmd compare --list`) (see [Doping types](#doping-types-library-and-comparison)) |
++| `--doping-lib FILE` | ./decks/doping_types.yaml, else the shipped one | another doping-type library |
+ | `--depth` | 120nm | simulated silicon depth |
+ | `--xj` | 20nm | source/drain junction depth |
+ | `--Nsd` | 1e20 | source/drain doping |
+@@ -532,7 +589,7 @@ pmmd doping --dope file:p:sims.csv:shift=-5nm:anneal=1000C/10s    # strip 5 nm,
+ 
+ Between the points the concentration is interpolated on a log scale; below the last point it
+ is 0. A relative path in the library is taken from the library's folder.
+-`decks/profiles/sims_boron_punch_stop.csv` is a synthetic SIMS-like example (library type
++`profiles/sims_boron_punch_stop.csv` (shipped next to the library; `pmmd decks`) is a synthetic SIMS-like example (library type
+ `sims_punch_stop`); it is not a measurement.
+ 
+ **Combined types**: the best single fixes of the 60 nm study together:
+@@ -697,7 +754,9 @@ at 1–2 µm, with I_D within 0.04 % of the uniform grid.
+ 
+ ### Doping types: library and comparison
+ 
+-Named doping recipes live in **`decks/doping_types.yaml`**. Each type has a description,
++Named doping recipes live in **`doping_types.yaml`**, shipped with the package
++(`src/pmmd/decks/` in the repository; `pmmd decks --copy decks` gives you an editable
++`./decks/doping_types.yaml`, which then wins). Each type has a description,
+ its profiles (`dope`) and device options (`options`); later doping stages add new types
+ there.
+ 
+@@ -726,7 +785,7 @@ pmmd idvg --doping-type halo_box --dope uniform:p:5e17:surface:15nm   # type + c
+ 
+ ```mermaid
+ flowchart LR
+-    LIB["decks/doping_types.yaml<br/>named types"] --> T["--doping-type NAME"]
++    LIB["doping_types.yaml<br/>named types"] --> T["--doping-type NAME"]
+     CLI["command-line options<br/>(--Na, --xj, ...)"] --> M
+     T --> M["device = defaults<br/>← type options<br/>← command-line options"]
+     T --> P["profiles = type dope<br/>+ --dope (custom)"]
+@@ -883,6 +942,7 @@ there the design variables are explicit options and so win over the type's optio
+ | `ade` | ADE-style session (see [section 6](#6-ade-style-session)) | op/dc/ac csv, waveforms.png | 1 min |
+ | `compare` | compare doping types from the library, single runs or sweeps (see [Doping types](#doping-types-library-and-comparison)) | `summary.csv`, `fom_compare.png`, `sweep_compare.*` | types × command |
+ | `batch` | one command over the variants of a YAML deck (see [5.11](#511-batch-compare-doping-variants-from-a-yaml-deck)) | `summary.csv`, `*_compare.png` | variants × command |
++| `decks` | list the example decks shipped with the package, or `--copy DIR` them to edit | files in DIR | none |
+ 
+ \* default options, `--grid fast`, 2 cores.
+ 
+@@ -1298,7 +1358,7 @@ pmmd compare --types baseline,punch_stop --sweep L --values 200nm,100nm,60nm -j
+ 
+ **Doping study in one go**
+ ```bash
+-cp decks/doping_variants.yaml my_deck.yaml     # edit the variants
++pmmd decks --copy decks && cp decks/doping_variants.yaml my_deck.yaml   # edit the variants
+ pmmd batch my_deck.yaml -j 2 --show
+ ```
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index 0c1c6f1..841f15b 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -10,14 +10,14 @@ readme = "README.md"
+ requires-python = ">=3.10"
+ license = { text = "MIT" }
+ authors = [{ name = "Class of Physics and Modeling of Microelectronic Devices (MEL G631)" }]
+-dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
++dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8", "pyyaml>=6"]
+ 
+ [project.scripts]
+ pmmd = "pmmd.cli:main"
+ pmmd-sim = "pmmd.cli:legacy_main"     # old name: prints a notice, removed in a later release
+ 
+ [project.optional-dependencies]
+-dev = ["pytest>=7", "pyyaml", "nbstripout", "pre-commit", "ruff"]
++dev = ["pytest>=7", "nbstripout", "pre-commit", "ruff"]
+ notebooks = ["jupyterlab", "nbconvert", "nbclient", "ipykernel"]
+ docs = ["jupyter-book>=1.0,<2"]
+ 
+@@ -26,6 +26,7 @@ where = ["src"]
+ 
+ [tool.setuptools.package-data]
+ "pmmd.plotting" = ["*.mplstyle"]
++"pmmd" = ["decks/*.yaml", "decks/profiles/*"]      # example decks: work after pip install, no repository
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+diff --git a/src/pmmd/batch.py b/src/pmmd/batch.py
+index 2186688..89f8a71 100644
+--- a/src/pmmd/batch.py
++++ b/src/pmmd/batch.py
+@@ -72,9 +72,12 @@ BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on
+ 
+ def load(path) -> dict:
+     import yaml
++
++    from .doping_lib import deck_path
++    path = deck_path(path)            # decks/doping_variants.yaml also works outside the repository
+     if not pathlib.Path(path).is_file():
+-        raise ValueError(f"deck {path} not found (write the YAML file first; see decks/doping_variants.yaml "
+-                         "for an example)")
++        raise ValueError(f"deck {path} not found (write the YAML file first; see the example decks: "
++                         "pmmd decks, or pmmd decks --copy DIR)")
+     with open(path, encoding="utf-8") as f:
+         # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
+         # base-60 number 60.5 and some exponents as text; pmmd parses the values itself
+diff --git a/src/pmmd/cli.py b/src/pmmd/cli.py
+index c1ab58b..668a72f 100644
+--- a/src/pmmd/cli.py
++++ b/src/pmmd/cli.py
+@@ -175,7 +175,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+                    help="named doping type from the library (decks/doping_types.yaml): its profiles and "
+                         "options; command-line options win, --dope adds to it")
+     g.add_argument("--doping-lib", default=None, metavar="FILE",
+-                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
++                   help="doping-type library (default: $PMMD_DOPING_LIB, ./decks/doping_types.yaml, else shipped)")
+     g.add_argument("--depth", type=length, default=length("120nm"),
+                    help="simulated silicon depth (default 120nm); deepen it for light body doping")
+     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
+@@ -1701,6 +1701,38 @@ def cmd_maps(a) -> int:
+     return 0
+ 
+ 
++def cmd_decks(a) -> int:
++    """List the example decks shipped with the package, or copy them to a folder to edit."""
++    import shutil
++
++    from . import doping_lib
++    root = doping_lib.PACKAGE_DECKS
++    files = doping_lib.shipped_decks()
++    if not a.copy:
++        print(f"example decks shipped with pmmd {__version__} ({root}):")
++        for f in files:
++            print(f"  {f.relative_to(root).as_posix()}")
++        print("use one directly:  pmmd batch decks/doping_variants.yaml   "
++              "(a ./decks/ copy wins over the shipped one)")
++        print("edit your own:     pmmd decks --copy decks")
++        return 0
++    dest = pathlib.Path(a.copy)
++    clash = [f for f in files if (dest / f.relative_to(root)).exists()]
++    if clash and not a.force:
++        raise ValueError(f"{len(clash)} file(s) already in {dest} (e.g. {clash[0].relative_to(root).as_posix()}); "
++                         "use --force to overwrite")
++    for f in files:
++        out = dest / f.relative_to(root)
++        out.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copy2(f, out)
++    print(f"copied {len(files)} file(s) to {dest}/")
++    if dest.resolve() == pathlib.Path("decks").resolve():
++        print("./decks/doping_types.yaml is now the library pmmd uses from this folder")
++    else:
++        print(f"use it with --doping-lib {dest / doping_lib.FILE.name} or $PMMD_DOPING_LIB")
++    return 0
++
++
+ # ------------------------------------------------------------------ parser
+ def build_parser() -> argparse.ArgumentParser:
+     p = argparse.ArgumentParser(
+@@ -1816,7 +1848,7 @@ def build_parser() -> argparse.ArgumentParser:
+     s.add_argument("--types", default=None,
+                    help="comma-separated doping types, or 'all' (default all); see --list")
+     s.add_argument("--doping-lib", default=None, metavar="FILE",
+-                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
++                   help="doping-type library (default: $PMMD_DOPING_LIB, ./decks/doping_types.yaml, else shipped)")
+     s.add_argument("--list", action="store_true", help="list the doping types of the library and exit")
+     s.add_argument("--command", dest="run_command", default="extract",
+                    choices=("doping", "idvg", "idvd", "extract", "design", "profile", "maps", "mueff", "ac"),
+@@ -1858,6 +1890,11 @@ def build_parser() -> argparse.ArgumentParser:
+     add_doping_view_args(s, groups=False)
+     s.set_defaults(func=cmd_batch, command_name="batch")
+ 
++    s = sub.add_parser("decks", help="list the example decks shipped with pmmd, or copy them to edit")
++    s.add_argument("--copy", metavar="DIR", help="copy every example deck (and profile file) to DIR")
++    s.add_argument("--force", action="store_true", help="overwrite files that already exist in DIR")
++    s.set_defaults(func=cmd_decks)
++
+     s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")
+     s.add_argument("action", choices=("init", "set", "show", "run"), help="init | set NAME=VALUE ... | show | run")
+     s.add_argument("assignments", nargs="*", help="for set: design variables as NAME=VALUE (e.g. L=60nm vds=0.8)")
+diff --git a/decks/doping_types.yaml b/src/pmmd/decks/doping_types.yaml
+similarity index 100%
+rename from decks/doping_types.yaml
+rename to src/pmmd/decks/doping_types.yaml
+diff --git a/decks/doping_variants.yaml b/src/pmmd/decks/doping_variants.yaml
+similarity index 100%
+rename from decks/doping_variants.yaml
+rename to src/pmmd/decks/doping_variants.yaml
+diff --git a/decks/grid_check.yaml b/src/pmmd/decks/grid_check.yaml
+similarity index 100%
+rename from decks/grid_check.yaml
+rename to src/pmmd/decks/grid_check.yaml
+diff --git a/decks/profiles/sims_boron_punch_stop.csv b/src/pmmd/decks/profiles/sims_boron_punch_stop.csv
+similarity index 100%
+rename from decks/profiles/sims_boron_punch_stop.csv
+rename to src/pmmd/decks/profiles/sims_boron_punch_stop.csv
+diff --git a/src/pmmd/doping_lib.py b/src/pmmd/doping_lib.py
+index a6ff669..845d359 100644
+--- a/src/pmmd/doping_lib.py
++++ b/src/pmmd/doping_lib.py
+@@ -1,4 +1,5 @@
+-"""Library of named doping types, read from a YAML file (default ``decks/doping_types.yaml``).
++"""Library of named doping types, read from a YAML file (default ``decks/doping_types.yaml``,
++shipped inside the package).
+ 
+ A doping type is a reusable device recipe: extra doping profiles plus device options. Any
+ device command takes one with ``--doping-type NAME``::
+@@ -21,8 +22,9 @@ Precedence: options given on the command line win over the type's options, which
+ the defaults. The type's profiles come first and ``--dope`` profiles are added to them.
+ 
+ The library is found in this order: ``--doping-lib FILE``, ``$PMMD_DOPING_LIB``,
+-``./decks/doping_types.yaml``, then ``decks/doping_types.yaml`` of the repository this
+-package was installed from (editable install).
++``./decks/doping_types.yaml`` (your own copy: ``pmmd decks --copy decks``), then the library
++shipped inside the package (``pmmd/decks/``), so it works after ``pip install`` without the
++repository.
+ """
+ from __future__ import annotations
+ 
+@@ -30,12 +32,32 @@ import os
+ import pathlib
+ 
+ FILE = pathlib.Path("decks") / "doping_types.yaml"
++PACKAGE_DECKS = pathlib.Path(__file__).resolve().parent / "decks"   # example decks shipped in the wheel
++
++
++def deck_path(path) -> pathlib.Path:
++    """A deck or library file: the path as given if it exists, else the deck of that name shipped
++    in the package (``decks/doping_variants.yaml`` and ``doping_variants.yaml`` both find it), else
++    the path as given (the caller reports it missing)."""
++    p = pathlib.Path(path)
++    if p.is_file() or p.is_absolute():
++        return p
++    rel = pathlib.Path(*p.parts[1:]) if p.parts and p.parts[0] == "decks" else p
++    for cand in (PACKAGE_DECKS / rel, PACKAGE_DECKS / p.name):
++        if cand.is_file():
++            return cand
++    return p
++
++
++def shipped_decks() -> list[pathlib.Path]:
++    """Every file shipped in the package's ``decks/`` folder (YAML decks and profile files)."""
++    return sorted(f for f in PACKAGE_DECKS.rglob("*") if f.is_file() and f.name != "__init__.py"
++                  and "__pycache__" not in f.parts)
+ 
+ 
+ def find(path=None) -> pathlib.Path:
+     tried = []
+-    for p in (path, os.environ.get("PMMD_DOPING_LIB"), FILE,
+-              pathlib.Path(__file__).resolve().parents[2] / FILE):
++    for p in (path, os.environ.get("PMMD_DOPING_LIB"), FILE, PACKAGE_DECKS / FILE.name):
+         if p:
+             p = pathlib.Path(p)
+             tried.append(str(p))
+diff --git a/tb/README.md b/tb/README.md
+index 75a2579..de430ab 100644
+--- a/tb/README.md
++++ b/tb/README.md
+@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
+ ```
+ `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
+ 
+-## Cases (135 cases, 655 checks)
++## Cases (137 cases, 660 checks)
+ 
+ | Category tag | Cases | What they cover |
+ |---|---|---|
+diff --git a/tb/cases.yaml b/tb/cases.yaml
+index 943225a..41b3472 100644
+--- a/tb/cases.yaml
++++ b/tb/cases.yaml
+@@ -3785,3 +3785,22 @@ cases:
+   - csv_value: {file: fair.csv, column: 'I_on raw (%)', row: 1, expected: -45.9, abs: 1.0}
+   - csv_value: {file: fair.csv, column: 'equal V_t,sat (%)', row: 1, expected: 1.2, abs: 1.0}
+   - csv_value: {file: fair.csv, column: 'equal I_off (%)', row: 1, expected: 1.1, abs: 1.0}
++- id: decks_shipped
++  tags:
++  - smoke
++  - cli
++  description: the example decks are shipped in the package; pmmd decks lists them and --copy writes an editable set
++  args: [decks, --copy, decks]
++  checks:
++  - exit_code: 0
++  - stdout_contains: copied 4 file(s)
++  - files: [decks/doping_types.yaml, decks/doping_variants.yaml, decks/grid_check.yaml, decks/profiles/sims_boron_punch_stop.csv]
++- id: batch_shipped_deck
++  tags:
++  - smoke
++  - cli
++  description: a shipped batch deck is found by its decks/ path from any folder (the case folder has no decks/)
++  args: [batch, decks/doping_variants.yaml, --check]
++  checks:
++  - exit_code: 0
++  - stdout_contains: deck OK
+diff --git a/tests/test_batch.py b/tests/test_batch.py
+index 2fed3d4..86662f5 100644
+--- a/tests/test_batch.py
++++ b/tests/test_batch.py
+@@ -110,7 +110,7 @@ def test_batch_idvg_compare_and_failure(tmp_path):
+ 
+ def test_example_deck_is_valid():
+     root = pathlib.Path(__file__).resolve().parents[1]
+-    argvs = batch.check(batch.load(root / "decks" / "doping_variants.yaml"))
++    argvs = batch.check(batch.load(root / "src" / "pmmd" / "decks" / "doping_variants.yaml"))
+     assert len(argvs) == 8 and "baseline" in argvs and "--doping-type=halo_box" in argvs["halo_plus_implant"]
+ 
+ 
+@@ -190,5 +190,5 @@ def test_missing_deck_is_a_clean_error(tmp_path, capsys):
+ 
+ def test_grid_check_deck_is_valid():
+     root = pathlib.Path(__file__).resolve().parents[1]
+-    argvs = batch.check(batch.load(root / "decks" / "grid_check.yaml"))
++    argvs = batch.check(batch.load(root / "src" / "pmmd" / "decks" / "grid_check.yaml"))
+     assert "--no-refine" in argvs["thin_layer_old"] and "--no-refine" not in argvs["thin_layer_new"]
+diff --git a/tests/test_doping_lib.py b/tests/test_doping_lib.py
+index d5fd489..e28e90c 100644
+--- a/tests/test_doping_lib.py
++++ b/tests/test_doping_lib.py
+@@ -12,7 +12,7 @@ from pmmd.solvers.poisson2d_bulk import MOS2D
+ 
+ NM = 1e-7
+ ROOT = pathlib.Path(__file__).resolve().parents[1]
+-LIB = ROOT / "decks" / "doping_types.yaml"
++LIB = ROOT / "src" / "pmmd" / "decks" / "doping_types.yaml"
+ 
+ 
+ def _args(*argv):
+diff --git a/tests/test_doping_plots.py b/tests/test_doping_plots.py
+index f070f0f..90a87e1 100644
+--- a/tests/test_doping_plots.py
++++ b/tests/test_doping_plots.py
+@@ -10,7 +10,7 @@ import pytest
+ from pmmd import cli, doping_lib, doping_plots as dp
+ 
+ ROOT = pathlib.Path(__file__).resolve().parents[1]
+-LIB = ROOT / "decks" / "doping_types.yaml"
++LIB = ROOT / "src" / "pmmd" / "decks" / "doping_types.yaml"
+ 
+ 
+ def _variant(name, na=1e18, lmet=80.0, extra=0.0):
+diff --git a/tests/test_shipped_decks.py b/tests/test_shipped_decks.py
+new file mode 100644
+index 0000000..00b8e3f
+--- /dev/null
++++ b/tests/test_shipped_decks.py
+@@ -0,0 +1,86 @@
++"""Example decks shipped inside the package: found from any folder, listed and copied by
++``pmmd decks``, and present in the built wheel (so pip install works without the repository)."""
++import pathlib
++import subprocess
++import sys
++import zipfile
++
++import pytest
++
++from pmmd import batch, cli, doping_lib
++
++ROOT = pathlib.Path(__file__).resolve().parents[1]
++NAMES = {"doping_types.yaml", "doping_variants.yaml", "grid_check.yaml",
++         "profiles/sims_boron_punch_stop.csv"}
++
++
++def test_package_ships_every_example_deck():
++    got = {f.relative_to(doping_lib.PACKAGE_DECKS).as_posix() for f in doping_lib.shipped_decks()}
++    assert NAMES <= got
++
++
++def test_library_found_outside_the_repository(tmp_path, monkeypatch):
++    monkeypatch.chdir(tmp_path)
++    monkeypatch.delenv("PMMD_DOPING_LIB", raising=False)
++    assert doping_lib.find() == doping_lib.PACKAGE_DECKS / "doping_types.yaml"
++    lib = doping_lib.load()
++    assert "baseline" in lib and "sims_punch_stop" in lib
++    # the file: profile of the shipped library resolves next to the library, from any folder
++    spec = lib["sims_punch_stop"]["dope"][0]
++    assert pathlib.Path(spec.split(":")[2]).is_file()
++
++
++def test_local_decks_folder_wins(tmp_path, monkeypatch):
++    monkeypatch.chdir(tmp_path)
++    monkeypatch.delenv("PMMD_DOPING_LIB", raising=False)
++    (tmp_path / "decks").mkdir()
++    own = tmp_path / "decks" / "doping_types.yaml"
++    own.write_text("doping_types:\n  mine:\n    description: my type\n    options: {Na: 1e17}\n")
++    assert doping_lib.find().resolve() == own.resolve()
++    assert list(doping_lib.load()) == ["mine"]
++
++
++@pytest.mark.parametrize("name", ["decks/doping_variants.yaml", "doping_variants.yaml"])
++def test_batch_deck_found_outside_the_repository(tmp_path, monkeypatch, name):
++    monkeypatch.chdir(tmp_path)
++    assert batch.check(batch.load(name))
++
++
++def test_missing_deck_is_a_clear_error(tmp_path, monkeypatch):
++    monkeypatch.chdir(tmp_path)
++    with pytest.raises(ValueError, match="pmmd decks"):
++        batch.load("decks/nope.yaml")
++
++
++def test_decks_lists_and_copies(tmp_path, monkeypatch, capsys):
++    monkeypatch.chdir(tmp_path)
++    assert cli.main(["decks"]) == 0
++    out = capsys.readouterr().out
++    assert "doping_types.yaml" in out and "profiles/sims_boron_punch_stop.csv" in out
++    assert cli.main(["decks", "--copy", "decks"]) == 0
++    for n in NAMES:
++        assert (tmp_path / "decks" / n).is_file()
++    assert doping_lib.find().resolve() == (tmp_path / "decks" / "doping_types.yaml").resolve()
++    assert cli.main(["decks", "--copy", "decks"]) == 2          # no silent overwrite
++    assert "--force" in capsys.readouterr().err
++    assert cli.main(["decks", "--copy", "decks", "--force"]) == 0
++
++
++@pytest.mark.slow
++def test_wheel_contains_decks_and_yaml_dependency(tmp_path):
++    """Build the wheel as the release workflow does and look inside it."""
++    r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
++                        "-w", str(tmp_path), str(ROOT)], capture_output=True, text=True)
++    if r.returncode:
++        pytest.skip("cannot build a wheel here: " + r.stderr.strip().splitlines()[-1])
++    whl = next(tmp_path.glob("pmmd-*.whl"))
++    with zipfile.ZipFile(whl) as z:
++        names = set(z.namelist())
++        meta = z.read(next(n for n in names if n.endswith("METADATA"))).decode()
++        entry = z.read(next(n for n in names if n.endswith("entry_points.txt"))).decode()
++    for n in NAMES:
++        assert f"pmmd/decks/{n}" in names
++    assert "pmmd/plotting/ieee.mplstyle" in names
++    assert "Requires-Dist: pyyaml" in meta
++    assert "pmmd = pmmd.cli:main" in entry and "pmmd-sim = pmmd.cli:legacy_main" in entry
++    assert not any(n.startswith(("tests/", "tb/", "notebooks/")) for n in names)
+-- 
+2.43.0
+

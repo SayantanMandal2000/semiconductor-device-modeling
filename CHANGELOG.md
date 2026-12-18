@@ -10,6 +10,26 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: install and use without cloning the repository
+- The example decks (`doping_types.yaml`, `doping_variants.yaml`, `grid_check.yaml`,
+  `profiles/`) moved from `decks/` to `src/pmmd/decks/` and are shipped in the package. They are
+  found from any folder: `--doping-type NAME`, `compare --types`, and `pmmd batch
+  decks/doping_variants.yaml` work after `pip install` alone. A `./decks/` folder still wins.
+- `pmmd decks` lists the shipped decks; `pmmd decks --copy DIR [--force]` copies them to edit.
+- `pyyaml` is a runtime dependency (was only in `dev`, so `compare`, `batch` and `ade` failed
+  after a plain install).
+- Release workflow `.github/workflows/release.yml`: on a tag `mosfet-vX.Y.Z` it builds the
+  wheel and sdist, installs the wheel on Linux, Windows and macOS (Python 3.10-3.13) and runs
+  `pmmd` from an empty folder, attaches both to the GitHub Release, and publishes to PyPI once
+  switched on (`PUBLISH_PYPI`, trusted publishing). The tag must match `__version__`. Run it by
+  hand for a dry run.
+- Guide section 1 and the README: `pipx` / `uv tool` (no venv to manage), the release wheel,
+  `pip --user`, PyPI.
+- `docs/INSTALL_AND_RELEASE.md`: installing without cloning (pipx, uv, release wheel, PyPI,
+  pip --user, venv), the shipped decks and their lookup order, upgrading, the release steps,
+  switching on PyPI, troubleshooting, the old `pmmd-sim` name.
+- `patches/`: the `git format-patch` files of the rename and packaging changes, with an index.
+
 ### Changed: the simulator command is `pmmd`
 - The command is now `pmmd` (`pmmd idvg ...`, `pmmd extract ...`); same commands, options and
   results. `pmmd-sim` still runs, prints a notice, and will be removed in a later release.

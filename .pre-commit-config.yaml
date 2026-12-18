@@ -1,3 +1,6 @@
+# patches/ holds git format-patch files: their whitespace is part of the patch, never fix it
+exclude: ^patches/
+
 repos:
   - repo: https://github.com/kynan/nbstripout
     rev: 0.7.1
