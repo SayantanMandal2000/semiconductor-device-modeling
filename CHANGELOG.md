@@ -22,11 +22,12 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 - `maps --cut x=POS|y=DEPTH` (repeatable): every field along the line in `cut_*.csv`, chosen
   fields plotted in `cuts.png`, the lines marked on the maps.
 - `--animate` (`bands`, `maps`): a GIF stepping through a V_GS list or range, fixed axes / colour
-  scale; `--fps`.
+  scale; `--fps`. With `--show` the animation plays in a loop in its own window; without a
+  window the GIF opens in the system viewer.
 - `pmmd plot RUN...`: redraw or overlay saved runs from their CSV files without simulating:
   any results CSV (panels per quantity, colour = run, style = bias, automatic log axis),
   `design` (8 panels) and `fom` (bars); `--what`, `--list`, `--labels`, `--log`, `--title`.
-- `--format png,pdf,svg,eps` and `--dpi` on every command that draws (PNG always written; vector
+- `--format png,pdf,svg,eps,tiff` and `--dpi` on every command that draws (PNG always written;
   copies next to it); `$PMMD_FORMAT`, `$PMMD_DPI` for all runs, inherited by batch/compare runs.
 - DD2D `current_density()` (node J_x, J_y from the Scharfetter-Gummel edge currents; integrates to
   the drain current) and `hole_density()`.

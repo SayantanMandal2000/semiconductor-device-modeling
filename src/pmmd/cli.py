@@ -182,7 +182,7 @@ def figure_format(text: str) -> str:
 def add_figure_args(o) -> None:
     """--format / --dpi on an output argument group (every command that draws)."""
     o.add_argument("--format", type=figure_format, default=None, metavar="FMT",
-                   help="also save every figure as pdf, svg and/or eps next to the PNG, e.g. --format pdf,svg "
+                   help="also save every figure as pdf, svg, eps and/or tiff next to the PNG, e.g. --format pdf,svg "
                         "(default: $PMMD_FORMAT, else PNG only)")
     o.add_argument("--dpi", type=positive, default=None,
                    help="resolution of the PNG figures (default: $PMMD_DPI, else the style's)")
@@ -1961,11 +1961,17 @@ def bias_label(vg, vd, vgs, vds) -> str:
     return ", ".join(parts) or f"$V_{{GS}}$={vg:g}, $V_{{DS}}$={vd:g}"
 
 
+ANIMATIONS: list = []        # animations kept alive so that --show plays them in their window
+
+
 def save_gif(fig, draw, n, path, fps) -> pathlib.Path:
-    """Animate draw(k) over n frames into a GIF (Pillow)."""
+    """Animate draw(k) over n frames into a GIF (Pillow). With --show in a window the same
+    animation also plays (in a loop) in its figure window."""
     from matplotlib.animation import FuncAnimation, PillowWriter
-    anim = FuncAnimation(fig, draw, frames=n, blit=False)
+    anim = FuncAnimation(fig, draw, frames=n, interval=1000.0 / fps, blit=False, repeat=True)
     anim.save(path, writer=PillowWriter(fps=fps))
+    if SHOW.get("backend"):
+        ANIMATIONS.append(anim)
     return pathlib.Path(path)
 
 
@@ -2487,7 +2493,9 @@ def main(argv: list[str] | None = None) -> int:
     if SHOW and rc == 0 and RUN.get("out"):
         if not SHOW["backend"]:
             say(f"plots:   {SHOW['reason']}")
-        display.show(sorted(pathlib.Path(RUN["out"]).glob("*.png")), SHOW["backend"], say)
+        out = pathlib.Path(RUN["out"])
+        display.show(sorted(out.glob("*.png")) + sorted(out.glob("*.gif")), SHOW["backend"], say)
+        ANIMATIONS.clear()
     return rc
 
 

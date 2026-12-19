@@ -1,4 +1,4 @@
-"""Save a figure as PNG and, on request, also as PDF / SVG / EPS next to it.
+"""Save a figure as PNG and, on request, also as PDF / SVG / EPS / TIFF next to it.
 
     pmmd idvg --format pdf,svg            # idvg.png + idvg.pdf + idvg.svg
     pmmd design --dpi 600                 # sharper PNG
@@ -6,7 +6,8 @@
     export PMMD_DPI=300
 
 The PNG is always written (the run summary, ``--show`` and the testbench use it); the other
-formats are vector copies of the same figure for papers, slides and the thesis. The settings
+formats are copies of the same figure: PDF / SVG / EPS vector (papers, slides, the thesis),
+TIFF raster at the same dpi (journals that ask for it). The settings
 live in the environment (``PMMD_FORMAT``, ``PMMD_DPI``) so that runs started by ``batch`` and
 ``compare`` inherit them; ``--format`` / ``--dpi`` set them for the run.
 """
@@ -15,13 +16,15 @@ from __future__ import annotations
 import os
 import pathlib
 
-FORMATS = ("png", "pdf", "svg", "eps")
+FORMATS = ("png", "pdf", "svg", "eps", "tiff")
+ALIASES = {"tif": "tiff"}
 
 
 def parse_formats(text: str) -> tuple[str, ...]:
     """'png,pdf,svg' -> ('pdf', 'svg'): the formats written besides the PNG; checked."""
     out = []
     for f in [u.strip().lower().lstrip(".") for u in str(text).split(",") if u.strip()]:
+        f = ALIASES.get(f, f)
         if f not in FORMATS:
             raise ValueError(f"unknown figure format {f!r}: use {', '.join(FORMATS)}")
         if f != "png" and f not in out:

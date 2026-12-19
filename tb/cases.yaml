@@ -3847,7 +3847,7 @@ cases:
   - smoke
   - cli
   description: an unknown figure format is rejected before running
-  args: [doping, --format, tiff]
+  args: [doping, --format, bmp]
   checks:
   - exit_code: 2
   - stderr_contains: unknown figure format

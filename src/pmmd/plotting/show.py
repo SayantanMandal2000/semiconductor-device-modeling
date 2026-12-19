@@ -93,7 +93,8 @@ def show(files, backend: str | None, say=print) -> str:
         n = len(plt.get_fignums())
         if n:
             pl = "s" if n > 1 else ""
-            say(f"showing {n} figure{pl} ({backend}); close the window{pl} to finish")
+            gif = " (animations play in their window)" if any(f.suffix == ".gif" for f in files) else ""
+            say(f"showing {n} figure{pl} ({backend}){gif}; close the window{pl} to finish")
             try:
                 plt.show()
                 return "window"

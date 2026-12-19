@@ -39,7 +39,28 @@ def test_parse_formats():
     assert figsave.parse_formats("PDF, .svg,pdf") == ("pdf", "svg")
     assert figsave.parse_formats("") == ()
     with pytest.raises(ValueError, match="unknown figure format"):
-        figsave.parse_formats("tiff")
+        figsave.parse_formats("bmp")
+
+
+def test_tiff_and_alias():
+    assert figsave.parse_formats("tif,TIFF,pdf") == ("tiff", "pdf")
+
+
+def test_gif_kept_alive_for_show(tmp_path):
+    """With --show in a window the animation object is kept, so the window plays it."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots()
+    (ln,) = ax.plot([0, 1], [0, 0])
+    try:
+        cli.SHOW["backend"] = "agg"
+        out = cli.save_gif(fig, lambda k: ln.set_ydata([k, k]), 3, tmp_path / "a.gif", 5)
+        assert out.exists() and len(cli.ANIMATIONS) == 1
+    finally:
+        cli.SHOW.clear(); cli.ANIMATIONS.clear(); plt.close(fig)
+    cli.save_gif(*plt.subplots()[:1], lambda k: None, 2, tmp_path / "b.gif", 5)
+    assert cli.ANIMATIONS == []                                            # no window: nothing kept
 
 
 def test_save_writes_every_format(tmp_path):
@@ -47,9 +68,9 @@ def test_save_writes_every_format(tmp_path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(); ax.plot([0, 1])
-    figsave.configure("pdf,svg,eps", 120)
+    figsave.configure("pdf,svg,eps,tiff", 120)
     files = figsave.save(fig, tmp_path / "a.png")
-    assert [f.name for f in files] == ["a.png", "a.pdf", "a.svg", "a.eps"]
+    assert [f.name for f in files] == ["a.png", "a.pdf", "a.svg", "a.eps", "a.tiff"]
     assert all(f.stat().st_size > 0 for f in files)
     with pytest.raises(ValueError, match="> 0"):
         figsave.configure(None, 0)
@@ -60,7 +81,7 @@ def test_cli_format_is_for_that_run_only(tmp_path, capsys):
     assert (tmp_path / "doping.pdf").exists() and (tmp_path / "doping.png").exists()
     assert "PMMD_FORMAT" not in os.environ and "PMMD_DPI" not in os.environ
     with pytest.raises(SystemExit):
-        cli.main(["doping", "--format", "tiff"])
+        cli.main(["doping", "--format", "bmp"])
     assert "unknown figure format" in capsys.readouterr().err
 
 

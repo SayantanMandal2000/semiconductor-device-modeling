@@ -1520,8 +1520,15 @@ pmmd bands --format pdf --dpi 600
 export PMMD_FORMAT=pdf                  # default for every run, batch and compare sub-runs included
 export PMMD_DPI=300
 ```
-Formats: `png`, `pdf`, `svg`, `eps`. `--format` holds for that run (and the runs `batch` or
-`compare` start); the environment variables for all runs.
+Formats: `png`, `pdf`, `svg`, `eps`, `tiff` (or `tif`; raster at the PNG's dpi, for journals
+that ask for it). `--format` holds for that run (and the runs `batch` or `compare` start); the
+environment variables for all runs.
+
+**Animations with `--show`.** `bands --animate --show` and `maps --animate --show` open the
+animation in its own window and play it in a loop, next to the still figure; close the windows
+to finish. Without a display window, the GIF opens in the system viewer with the PNGs.
+On WSL, to open a saved GIF in Windows: `explorer.exe "$(wslpath -w sim-results/<run>/bands.gif)"`
+(Photos, or right-click → Open with a browser, which always animates).
 
 ### Redraw or overlay saved runs: `pmmd plot`
 
