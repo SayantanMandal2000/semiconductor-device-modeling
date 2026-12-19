@@ -1024,7 +1024,9 @@ there the design variables are explicit options and so win over the type's optio
 | `extract` | V_t, SS, DIBL, I_on, I_off, g_m, C_gg, f_T | figures_of_merit.csv, extract.png | 55 s |
 | `design` | every design curve + figures of merit incl. g_ds, gain (see [5.3b](#53b-design-every-design-curve-in-one-run)) | design.png, idvg/idvd/gds/small_signal.csv | 3–4 min |
 | `sweep` | figures of merit versus one parameter | sweep.csv/png | 1 min/value |
-| `maps` | 2D potential, electron density, surface potential | maps.png, fields.npz | 15 s |
+| `maps` | 2D maps (potential, n, p, field, current with flow lines, φ_n, E_c, doping); cutlines; GIF | maps.png, fields.npz, cut_*.csv, cuts.png | 15 s |
+| `bands` | band diagrams through the gate stack and along the channel, several biases; GIF | bands.png, bands_*.csv | 5 s |
+| `plot` | redraw or overlay saved runs from their CSV files (no simulation) | plot_*.png | 2 s |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
 | `mueff` | effective mobility versus effective field | mueff.csv/png | 30 s |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T | ac.csv/png | 40 s |
@@ -1164,6 +1166,82 @@ barrier height psi_min (V)  0.4529
   Gummel iterations (last)      53
 ```
 ![maps](docs/simulator/img/maps.png)
+
+**More fields.** `--fields` picks the maps, from `psi` (potential), `n`, `p` (holes, in
+equilibrium with the body), `E` (|electric field|), `J` (electron current density with flow
+lines of the conventional current; no lines where |J| is below 10⁻⁴ of its peak), `phin`
+(electron quasi-Fermi potential), `Ec` (conduction-band edge) and `doping` (net doping, signed
+log). Every map shows the dielectric layers, the Si surface and the metallurgical junctions
+(dashed). `fields.npz` holds all of them as arrays (ψ, n, p, E_x, E_y, J_x, J_y, φ_n, net doping).
+
+**Cutlines.** `--cut x=30nm` is a vertical line at 30 nm from the source junction (values along
+the depth, through the dielectric), `--cut y=1nm` a horizontal line 1 nm below the Si surface
+(negative = in the dielectric); repeat for more. Each writes `cut_<axis>_<pos>.csv` with every
+field in plain units, and `cuts.png` plots the chosen fields along each line (cyan dotted on
+the maps).
+
+```bash
+pmmd maps --L 60nm --gate TiN --vgs 1 --vds 0.5 --fields psi,n,E,J,phin,Ec --cut x=30nm --cut y=1nm
+```
+```
+  cutline x = 30 nm from the source junction: cut_x_30nm.csv (73 points, 8 fields)
+  cutline y = 1 nm depth: cut_y_1nm.csv (71 points, 8 fields)
+```
+![maps of every field](docs/simulator/img/maps_fields.png)
+![cutlines](docs/simulator/img/maps_cuts.png)
+
+Things to see: the current flows from drain to source along the surface (flow lines) and
+spreads into the source/drain; φ_n stays at the source value along most of the channel and
+drops to V_DS at the drain end, where the field peaks; along `y = 1 nm` the hole density
+falls from the body value to nothing in the inverted channel.
+
+**Animation.** `--animate` with a list or range of `--vgs` writes `maps.gif`, one frame per
+gate voltage with the same colour scale in every frame (`--fps`, default 4):
+
+```bash
+pmmd maps --L 60nm --vgs 0:1:0.1 --vds 0.5 --fields n,J --animate
+```
+
+### 5.5b `bands`: band diagrams
+
+```bash
+pmmd bands --L 60nm --gate-stack SiO2:0.5nm,HfO2:2nm --gate TiN --vgs 0,0.5,1 --vds 0.05
+```
+```
+V_GS (V)  V_DS (V)  I_D (uA/um)  E_c - E_Fn at surface (eV)  barrier top E_c (eV)  E_ox per layer, gate side first (MV/cm)
+--------------------------------------------------------------------------------------------------------------------------
+       0      0.05     1.38e-09                       0.658                 0.645                           0.0935 / 0.533
+     0.5      0.05      0.05438                       0.204                 0.190                             0.186 / 1.05
+       1      0.05        238.2                      -0.047                -0.056                             0.682 / 3.85
+  vertical cut at x = 30 nm from the source junction; lateral at depth 0 nm; energies from the source Fermi level
+  E_ox: k_i E_i is the same in every layer (displacement continuity): the high-k layer has the low field
+```
+![bands](docs/simulator/img/bands.png)
+
+Three panels: (a) the gate stack zoomed (gate Fermi level, each dielectric with its own bands,
+the Si surface), (b) the vertical cut into the body, (c) the bands along the channel at
+`--cut-depth` (default the surface). Energies are from the source Fermi level:
+E_c = E_g/2 − qψ, E_v = E_c − E_g, E_Fn = −qφ_n (dashed), E_Fp = −qV_B (dotted; holes in
+equilibrium with the body), gate E_F = −qV_G (thick). In a dielectric the bands follow the same
+potential, offset by its conduction-band offset to Si (typical values, J. Robertson, J. Vac.
+Sci. Technol. B 18, 1785 (2000)):
+
+| | SiO2 | Si3N4 | Al2O3 | HfSiO | Y2O3 | HfO2 | ZrO2 | La2O3 | TiO2 |
+|---|---|---|---|---|---|---|---|---|---|
+| E_g (eV) | 9.0 | 5.3 | 8.8 | 6.5 | 6.0 | 5.8 | 5.8 | 6.0 | 3.05 |
+| CB offset (eV) | 3.2 | 2.4 | 2.8 | 1.8 | 2.3 | 1.5 | 1.4 | 2.3 | 0.0 |
+
+A dielectric given only as `k22` has no band data: it is shaded but its bands are not drawn.
+
+What the run shows: E_c − E_Fn at the surface goes negative (strong inversion) above V_t; the
+barrier top along the channel drops with V_G; the field in the SiO₂ interlayer is
+22/3.9 = 5.6 times that in HfO₂ (displacement continuity), so the thin interlayer carries much
+of the voltage and is where reliability limits bite. `bands_vertical.csv` and
+`bands_lateral.csv` hold every curve.
+
+Options: `--vgs`, `--vds` (lists; at most 8 bias points overlaid), `--x` (vertical cut, from
+the source junction; default the channel centre), `--cut-depth`, `--ymax` (depth shown,
+default 40 nm), `--animate` / `--fps` (a GIF over all the bias points, e.g. `--vgs 0:1:0.05`).
 
 ### 5.6 `profile`: along the channel
 
@@ -1430,6 +1508,41 @@ pmmd idvg --no-show               # turn it off for one run
 The windows support zoom, pan and save. Close them to end the command. If no window can
 open (WSL without a display), the PNGs open in the system image viewer instead.
 `--show` cannot be combined with `--no-plot`.
+
+### Figure formats
+
+Every figure is saved as PNG; `--format` adds vector copies next to it, for papers, slides and
+the thesis. `--dpi` sets the PNG resolution.
+
+```bash
+pmmd design --format pdf,svg            # design.png + design.pdf + design.svg (also doping.*)
+pmmd bands --format pdf --dpi 600
+export PMMD_FORMAT=pdf                  # default for every run, batch and compare sub-runs included
+export PMMD_DPI=300
+```
+Formats: `png`, `pdf`, `svg`, `eps`. `--format` holds for that run (and the runs `batch` or
+`compare` start); the environment variables for all runs.
+
+### Redraw or overlay saved runs: `pmmd plot`
+
+`pmmd plot` reads the CSV files of earlier runs and draws them again, alone or overlaid, without
+simulating:
+
+```bash
+pmmd plot sim-results/idvd_A sim-results/idvd_B --list            # what can be plotted
+pmmd plot runA runB --labels "t_ox 1nm,t_ox 2nm"                  # every plot both runs have
+pmmd plot runA runB runC --what idvg,design,fom --format pdf
+pmmd plot runA --what bands_vertical --log none                   # one run, redrawn
+```
+![overlay](docs/simulator/img/plot_overlay_idvd.png)
+
+A plot name is the stem of a CSV in the run folders (`idvg`, `idvd`, `gds`, `small_signal`,
+`sweep`, `profile`, `mueff`, `cv`, `bands_vertical`, `cut_x_30nm`, `ion_ioff`, ...), or `design`
+(the 8 design panels) or `fom` (figures of merit as bars). The first column is the x axis; the
+other columns are grouped into one panel per quantity (`ID_uA_per_um_VDS_0.05V` is `ID` at
+`VDS 0.05V`): colour = run, line style = bias. A panel is logarithmic when its data are positive
+and span more than three decades (`--log y` or `--log none` to force). Output:
+`plot_<name>.png` (+ `--format`) in `sim-results/plot_<time>/` or `--out`.
 
 ---
 

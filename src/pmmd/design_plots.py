@@ -78,7 +78,8 @@ def design_figure(_out, entries, title: str = ""):
         a.set_ylabel(labels[k][1], fontsize=5)
         a.tick_params(labelsize=4.5)
     if many:
-        ax[3].legend(fontsize=4)
+        if ax[3].get_legend_handles_labels()[0]:          # no g_m data (no small_signal.csv): no legend
+            ax[3].legend(fontsize=4)
         ax[0].text(0.02, 0.97, "solid: lin V_DS, dashed: sat V_DS", transform=ax[0].transAxes,
                    fontsize=4, va="top")
         ax[2].text(0.02, 0.97, "line style: V_GS (solid lowest)", transform=ax[2].transAxes, fontsize=4,

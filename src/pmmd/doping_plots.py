@@ -24,6 +24,7 @@ import pathlib
 from dataclasses import dataclass, field
 
 import numpy as np
+from .plotting.save import save as save_fig
 
 FLOOR = 14.0                 # lowest floor: log10 of the smallest |net| shown (cm^-3)
 MAX_MAPS = 8
@@ -226,7 +227,7 @@ def draw(variants: list[Variant], out: pathlib.Path, view: View, keep_open: bool
     files = []
 
     def save(fig, name):
-        fig.savefig(out / name, bbox_inches="tight")
+        save_fig(fig, out / name, bbox_inches="tight")
         files.append(out / name)
         if not keep_open:
             plt.close(fig)

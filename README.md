@@ -53,7 +53,9 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `idvg`, `idvd` | transfer and output characteristics, small-signal per bias point |
 | `design` | every design curve in one run: I_D–V_GS (lin/log), I_D–V_DS family, g_m, g_m/I_D, g_ds, C_gg, f_T, with gain and r_o |
 | `extract`, `sweep` | figures of merit, alone or versus L, t_ox, x_j, N_a, depth, μ0, v_sat, T, φ_m, V_BS |
-| `maps`, `profile` | 2D potential and electron density; band edge, charge, velocity and field along the channel |
+| `maps`, `profile` | 2D maps (ψ, n, p, field, current with flow lines, φ_n, E_c, doping) and cutlines; band edge, charge, velocity and field along the channel |
+| `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
+| `plot` | redraw or overlay saved runs from their CSV files, no simulation |
 | `mueff` | effective mobility versus effective field |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |
@@ -66,6 +68,8 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
 with velocity saturation; temperature; gate work function, oxide charge, interface traps and
 high-k gate stacks (`--gate-stack SiO2:0.5nm,HfO2:2nm`, `--eot`); body bias.
+Figures as PNG plus PDF/SVG/EPS (`--format pdf,svg`, `--dpi`), and GIF animations over a gate
+sweep (`bands` and `maps --animate`).
 
 **[Read the simulator guide →](SIMULATOR_GUIDE.md)**: how it works, every option, every
 command with real output and plots, workflows and troubleshooting.

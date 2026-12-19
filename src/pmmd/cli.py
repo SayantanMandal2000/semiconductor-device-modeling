@@ -36,6 +36,7 @@ import time
 import numpy as np
 
 from . import __version__
+from .plotting.save import save as save_fig
 
 UA_PER_UM = 1e2           # A/cm -> uA/um
 Q_E = 1.602176634e-19     # C
@@ -169,6 +170,30 @@ def add_doping_view_args(p: argparse.ArgumentParser, groups: bool) -> None:
                             "reference types (baseline) appear in every group")
 
 
+def figure_format(text: str) -> str:
+    from .plotting.save import parse_formats
+    try:
+        parse_formats(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return text
+
+
+def add_figure_args(o) -> None:
+    """--format / --dpi on an output argument group (every command that draws)."""
+    o.add_argument("--format", type=figure_format, default=None, metavar="FMT",
+                   help="also save every figure as pdf, svg and/or eps next to the PNG, e.g. --format pdf,svg "
+                        "(default: $PMMD_FORMAT, else PNG only)")
+    o.add_argument("--dpi", type=positive, default=None,
+                   help="resolution of the PNG figures (default: $PMMD_DPI, else the style's)")
+
+
+def add_animate_args(s) -> None:
+    s.add_argument("--animate", action="store_true",
+                   help="also write a GIF stepping through the bias points (one frame each; use --vgs 0:1:0.05)")
+    s.add_argument("--fps", type=positive, default=4.0, help="frames per second of the GIF (default 4)")
+
+
 def add_device_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("device")
     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
@@ -234,6 +259,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the plots in matplotlib windows after the run (zoom, pan, save); falls back "
                         "to the system image viewer (default: $PMMD_SHOW, else off)")
+    add_figure_args(o)
     o.add_argument("--log-dir", default=None,
                    help="folder for run logs (default: $PMMD_LOG_DIR or ./logs; not tracked by git)")
     o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO",
@@ -511,7 +537,7 @@ def write_doping(d: pathlib.Path, a) -> None:
     ax[2].legend(fontsize=5)
     ax[2].set_title(f"(d) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
                     f"$L_{{met}}$ = {lmet * 1e7:.1f} nm", fontsize=6)
-    fig.tight_layout(); fig.savefig(d / "doping.png")
+    fig.tight_layout(); save_fig(fig, d / "doping.png")
     if not SHOW.get("backend"):      # with --show the figure stays open and gets its own window
         plt.close(fig)
 
@@ -695,7 +721,7 @@ def cmd_idvg(a) -> int:
         ox = (f"$t_{{ox}}$ = {lay[0][2] * 1e7:g} nm" if len(lay) == 1 and lay[0][0] == "SiO2"
               else f"EOT = {eot_of(lay) * 1e7:.3g} nm")
         fig.suptitle(f"L = {a.L * 1e7:g} nm, {ox}", fontsize=8)
-        fig.tight_layout(); fig.savefig(d / "idvg.png")
+        fig.tight_layout(); save_fig(fig, d / "idvg.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -724,7 +750,7 @@ def cmd_idvd(a) -> int:
             ax.plot(a.vds, curves[vg], label=f"{vg:g} V")
         ax.set_xlabel("$V_{DS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend(title="$V_{GS}$")
         ax.set_title(f"L = {a.L * 1e7:g} nm", fontsize=8)
-        fig.tight_layout(); fig.savefig(d / "idvd.png")
+        fig.tight_layout(); save_fig(fig, d / "idvd.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -976,7 +1002,7 @@ def cmd_extract(a) -> int:
         note = gate_note(a, res.get("phi_m"))
         ax.set_title(f"L = {a.L * 1e7:g} nm: SS = {res['ss_lin'] * 1e3:.0f} mV/dec, "
                      f"DIBL = {res['dibl'] * 1e3:.0f} mV/V" + (f"\n{note}" if note else ""), fontsize=7)
-        fig.tight_layout(); fig.savefig(d / "extract.png")
+        fig.tight_layout(); save_fig(fig, d / "extract.png")
     say(f"results: {d}")
     return _fom_status(res)
 
@@ -1014,7 +1040,7 @@ def cmd_design(a) -> int:
     if not a.no_plot:
         from .design_plots import design_figure
         fig = design_figure(d, [(d, "", "C0")], f"design curves  |  {describe(a).split(', mu0')[0]}")
-        fig.savefig(d / "design.png")
+        save_fig(fig, d / "design.png")
         if not SHOW.get("backend"):
             figure()[0].close(fig)
     say(f"results: {d}")
@@ -1089,7 +1115,7 @@ def cmd_profile(a) -> int:
             k.set_xlabel("x (nm)")
         ax[0, 0].legend(title="$V_{DS}$", fontsize=6)
         fig.suptitle(f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {a.vgs:g} V", fontsize=8)
-        fig.tight_layout(); fig.savefig(d / "profile.png")
+        fig.tight_layout(); save_fig(fig, d / "profile.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -1120,7 +1146,7 @@ def cmd_mueff(a) -> int:
         ax[1].semilogy([r[0] for r in rows], [r[2] for r in rows], "o-")
         ax[1].set_xlabel("$V_{GS}$ (V)"); ax[1].set_ylabel("$N_{inv}$ (cm$^{-2}$)")
         ax[1].set_title("(b) inversion charge (mid-channel)", fontsize=7)
-        fig.tight_layout(); fig.savefig(d / "mueff.png")
+        fig.tight_layout(); save_fig(fig, d / "mueff.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -1235,7 +1261,7 @@ def cmd_ade(a) -> int:
             ax.axhline(1, color="0.5", lw=0.6, ls="--")
             ax.set_xlabel("$f$ (Hz)"); ax.set_ylabel(r"$|h_{21}|$")
             ax.set_title(f"pmmd ADE: AC at V_GS = {dv.get('vgs')} V, V_DS = {dv.get('vds')} V", fontsize=7)
-            fig.tight_layout(); fig.savefig(d / "ac.png")
+            fig.tight_layout(); save_fig(fig, d / "ac.png")
         say(); say(" Results"); say(_ade_results(rows))
         write_csv(d / "outputs.csv", ["name", "expression", "value", "unit", "spec", "status"],
                   [[r["name"], r["expr"], r["value"], r["unit"], r["spec"], r["status"]] for r in rows])
@@ -1273,7 +1299,7 @@ def cmd_ade(a) -> int:
         if dc_list[0][0]:
             ax[0].legend(fontsize=6)
         ax[0].set_title("pmmd ADE: DC waveforms", fontsize=8)
-        fig.tight_layout(); fig.savefig(d / "waveforms.png")
+        fig.tight_layout(); save_fig(fig, d / "waveforms.png")
     say(); say(f"results: {d}")
     say(f"specs:   {'all pass' if n_fail == 0 else f'{n_fail} fail'}"
         + (f" ({n_na} not evaluated: enable the analysis they need)" if n_na else ""))
@@ -1330,7 +1356,7 @@ def cmd_rsd(a) -> int:
         ax.set_xlabel("$L$ (nm)"); ax.set_ylabel(r"$R_{tot} = V_{DS}/I_D$ ($\Omega\mu$m)")
         ax.set_xlim(left=Lp[0]); ax.set_ylim(bottom=0); ax.legend(fontsize=6)
         ax.set_title("L-array series resistance", fontsize=8)
-        fig.tight_layout(); fig.savefig(d / "rsd.png")
+        fig.tight_layout(); save_fig(fig, d / "rsd.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -1408,7 +1434,7 @@ def cmd_vsfit(a) -> int:
             ax[k].set_xlabel(xl); ax[k].set_title(t, fontsize=7)
         ax[0].set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax[1].legend(fontsize=5); ax[2].legend(fontsize=5)
         fig.suptitle("symbols: drift-diffusion, lines: MVS model", fontsize=7)
-        fig.tight_layout(); fig.savefig(d / "vsfit.png")
+        fig.tight_layout(); save_fig(fig, d / "vsfit.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -1463,7 +1489,7 @@ def cmd_ac(a) -> int:
         ax[1].axhline(1, color="0.5", lw=0.6, ls="--")
         ax[1].set_xlabel("$f$ (Hz)"); ax[1].set_ylabel(r"$|h_{21}|$"); ax[1].legend(title="$V_{GS}$", fontsize=5)
         ax[1].set_title("(b) current gain", fontsize=7)
-        fig.tight_layout(); fig.savefig(d / "ac.png")
+        fig.tight_layout(); save_fig(fig, d / "ac.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -1488,7 +1514,7 @@ def sweep_tradeoff_plot(d, x, ion, ioff, xlabel: str, target=None) -> None:
         ax.axvline(target, color="0.5", lw=0.6, ls=":")
     ax.set_xlabel(r"$I_{off}$ ($\mu$A/$\mu$m)"); ax.set_ylabel(r"$I_{on}$ ($\mu$A/$\mu$m)")
     ax.set_title(f"I$_{{on}}$-I$_{{off}}$ along the sweep (labels: {xlabel})", fontsize=7)
-    fig.tight_layout(); fig.savefig(d / "ion_ioff.png")
+    fig.tight_layout(); save_fig(fig, d / "ion_ioff.png")
     if not SHOW.get("backend"):
         plt.close(fig)
 
@@ -1588,7 +1614,7 @@ def cmd_sweep(a) -> int:
             k.set_xlabel(f"{a.param}{unit}")
             if (a.param in ("L", "Na") or (a.param == "dope" and dope_unit == "")) and min(x) > 0:
                 k.set_xscale("log")
-        fig.tight_layout(); fig.savefig(d / "sweep.png")
+        fig.tight_layout(); save_fig(fig, d / "sweep.png")
     say(); say(f"results: {d}")
     if no_off:
         bad = ", ".join(f"{rows[k][0]:g}" for k in no_off)
@@ -1618,7 +1644,7 @@ def _sweep_doping_plot(a, d, raw, filled) -> None:
     ax[1].set_title("(b) |net doping| along the surface", fontsize=7)
     fig.tight_layout()
     if not a.no_plot:
-        fig.savefig(d / "sweep_doping.png")
+        save_fig(fig, d / "sweep_doping.png")
     plt.close(fig)
 
 
@@ -1767,39 +1793,348 @@ def _run_deck(deck: dict, a, title: str) -> int:
     return 1 if failed else 0
 
 
+def parse_cut(text: str) -> tuple[str, float]:
+    """'x=20nm' (vertical line, from the source junction) or 'y=1nm' (horizontal line, depth below
+    the Si surface; negative = in the dielectric) -> (axis, length cm)."""
+    axis, sep, val = str(text).partition("=")
+    axis = axis.strip().lower()
+    if not sep or axis not in ("x", "y"):
+        raise argparse.ArgumentTypeError(f"cutline {text!r}: use x=POSITION (from the source junction) "
+                                         "or y=DEPTH (below the Si surface), e.g. x=20nm or y=1nm")
+    return axis, length(val)
+
+
 def cmd_maps(a) -> int:
+    from . import fields
+    names = list(a.fields) if a.fields else []
+    for nm in names:
+        if nm not in fields.FIELDS:
+            raise ValueError(f"unknown field {nm!r} in --fields: use {', '.join(fields.FIELDS)}")
+    vgs = list(a.vgs)
+    if len(vgs) > 1 and not a.animate:
+        raise ValueError("maps takes one --vgs value; give a list or range (e.g. 0:1:0.1) with --animate")
+    vg = vgs[-1]
     d = out_dir(a, "maps"); start_log(d, "maps", a)
-    say(f"device maps at V_GS = {a.vgs:g} V, V_DS = {a.vds:g} V  |  {describe(a)}")
+    say(f"device maps at V_GS = {', '.join(f'{v:g}' for v in vgs)} V, V_DS = {a.vds:g} V  |  {describe(a)}")
     dev = make_device(a)
-    steps = voltages(f"0:{a.vds}:{max(a.vds / 10, 0.05)}") if a.vds > 0 else np.array([0.0])
-    for v in steps:                                  # ramp the drain for robust convergence
-        solve_point(dev, a.vgs, float(v))
-    if steps[-1] != a.vds:
-        solve_point(dev, a.vgs, a.vds)
+    frames = ([s for *_, s in solve_biases(dev, vgs, [a.vds], lambda m, g, v: fields.Snapshot(m))]
+              if a.animate else None)
+    if not a.animate:
+        steps = voltages(f"0:{a.vds}:{max(a.vds / 10, 0.05)}") if a.vds > 0 else np.array([0.0])
+        for v in steps:                                  # ramp the drain for robust convergence
+            solve_point(dev, vg, float(v))
+        if steps[-1] != a.vds:
+            solve_point(dev, vg, a.vds)
     i = dev.drain_current() * UA_PER_UM
     x, ps = dev.surface()
     xb, pmin, _ = dev.barrier()
     write_csv(d / "surface_potential.csv", ["x_nm", "psi_s_V"], zip(x * 1e7, ps, strict=True))
-    np.savez_compressed(d / "fields.npz", x_cm=dev.x, y_cm=dev.y, psi_V=dev.psi, n_cm3=dev.n, phin_V=dev.phin)
+    ex, ey = fields.electric_field(dev)
+    jx, jy = dev.current_density()
+    np.savez_compressed(d / "fields.npz", x_cm=dev.x, y_cm=dev.y, psi_V=dev.psi, n_cm3=dev.n, phin_V=dev.phin,
+                        p_cm3=dev.hole_density(), Ex_V_cm=ex, Ey_V_cm=ey, Jx_A_cm2=jx, Jy_A_cm2=jy,
+                        net_doping_cm3=dev.net)
     say(); say(table(["quantity", "value"], [("I_D (uA/um)", f"{i:.4g}"),
                                              ("barrier height psi_min (V)", f"{pmin:.4f}"),
                                              ("barrier position (nm)", f"{xb * 1e7:.1f}"),
                                              ("Gummel iterations (last)", f"{dev.history[-1]}")], ["{}", "{}"]))
+    cuts = []
+    for axis, at in a.cut or []:
+        pos = dev.xs + at if axis == "x" else at
+        lim = (dev.x[0], dev.x[-1]) if axis == "x" else (dev.y[0], dev.y[-1])
+        if not lim[0] <= pos <= lim[1]:
+            raise ValueError(f"--cut {axis}={at * 1e7:g}nm is outside the device")
+        coord, vals = fields.cutline(dev, axis, pos, list(fields.FIELDS))
+        tag = f"{axis}_{at * 1e7:g}nm"
+        cname = "y_nm" if axis == "x" else "x_nm"
+        write_csv(d / f"cut_{tag}.csv", [cname] + [f"{k}_{fields.RAW_UNITS[k].replace('/', '_per_')}" for k in vals],
+                  zip(coord * 1e7, *vals.values(), strict=True))
+        cuts.append((axis, at, pos, coord, vals, tag))
+        say(f"  cutline {axis} = {at * 1e7:g} nm{' from the source junction' if axis == 'x' else ' depth'}: "
+            f"cut_{tag}.csv ({len(coord)} points, {len(vals)} fields)")
     if not a.no_plot:
         plt, ieee = figure()
-        fig, ax = plt.subplots(1, 3, figsize=(10, 3.0), layout="constrained")
-        X, Y = dev.X * 1e7, dev.Y * 1e7
-        c0 = ax[0].contourf(X, Y, dev.psi, 40, cmap="viridis"); fig.colorbar(c0, ax=ax[0], label=r"$\psi$ (V)")
-        j = dev.j0
-        c1 = ax[1].contourf(X[:, j:], Y[:, j:], np.log10(np.maximum(dev.n, 1))[:, j:], 40, cmap="magma")
-        fig.colorbar(c1, ax=ax[1], label=r"log$_{10}$ n (cm$^{-3}$)")
-        for k, t in zip(ax[:2], ["potential", "electron density"], strict=True):
-            k.set_ylim(min(60, dev.y.max() * 1e7), -dev.tox * 1e7)
-            k.set_xlabel("x (nm)"); k.set_ylabel("y (nm)"); k.set_title(t, fontsize=8)
-        ax[2].plot(x * 1e7, ps); ax[2].axvline(xb * 1e7, color="0.5", ls=":")
-        ax[2].set_xlabel("x (nm)"); ax[2].set_ylabel(r"$\psi_s$ (V)"); ax[2].set_title("surface potential", fontsize=8)
-        fig.suptitle(f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {a.vgs:g} V, $V_{{DS}}$ = {a.vds:g} V", fontsize=9)
-        fig.savefig(d / "maps.png", dpi=200)
+        ymax = min(a.ymax * 1e7, dev.y.max() * 1e7)
+        title = f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {vg:g} V, $V_{{DS}}$ = {a.vds:g} V"
+        if not names:                                  # the classic three panels
+            fig, ax = plt.subplots(1, 3, figsize=(10, 3.0), layout="constrained")
+            X, Y = dev.X * 1e7, dev.Y * 1e7
+            c0 = ax[0].contourf(X, Y, dev.psi, 40, cmap="viridis"); fig.colorbar(c0, ax=ax[0], label=r"$\psi$ (V)")
+            j = dev.j0
+            c1 = ax[1].contourf(X[:, j:], Y[:, j:], np.log10(np.maximum(dev.n, 1))[:, j:], 40, cmap="magma")
+            fig.colorbar(c1, ax=ax[1], label=r"log$_{10}$ n (cm$^{-3}$)")
+            for k, tt in zip(ax[:2], ["potential", "electron density"], strict=True):
+                k.set_ylim(ymax, -dev.tox * 1e7)
+                k.set_xlabel("x (nm)"); k.set_ylabel("y (nm)"); k.set_title(tt, fontsize=8)
+            ax[2].plot(x * 1e7, ps); ax[2].axvline(xb * 1e7, color="0.5", ls=":")
+            ax[2].set_xlabel("x (nm)"); ax[2].set_ylabel(r"$\psi_s$ (V)")
+            ax[2].set_title("surface potential", fontsize=8)
+            map_axes = list(ax[:2])
+        else:
+            nc = min(3, len(names)); nr = -(-len(names) // nc)
+            fig, ax = plt.subplots(nr, nc, figsize=(3.5 * nc, 2.7 * nr), layout="constrained", squeeze=False)
+            for k, nm in enumerate(names):
+                fields.draw_map(fig, ax.flat[k], dev, nm, ymax)
+            for k in range(len(names), nr * nc):
+                ax.flat[k].set_visible(False)
+            map_axes = list(ax.flat[:len(names)])
+        for k in map_axes:                             # where the cutlines are
+            for axis, _, pos, *_ in cuts:
+                (k.axvline if axis == "x" else k.axhline)(pos * 1e7, color="c", lw=0.7, ls=":")
+        fig.suptitle(title, fontsize=9)
+        save_fig(fig, d / "maps.png", dpi=200)
+        if cuts:
+            show = names or ["psi", "n", "E", "J"]
+            nc = min(4, len(show)); per = -(-len(show) // nc)            # rows of panels per cutline
+            fig, ax = plt.subplots(len(cuts) * per, nc, figsize=(2.7 * nc, 2.1 * len(cuts) * per),
+                                   layout="constrained", squeeze=False)
+            for r, (axis, at, _, coord, vals, _) in enumerate(cuts):
+                for m in range(len(show), per * nc):
+                    ax[r * per + m // nc, m % nc].set_visible(False)
+                for c, nm in enumerate(show):
+                    k, val = ax[r * per + c // nc, c % nc], vals[nm]
+                    if nm == "E":
+                        val = val / 1e6
+                    if nm in ("n", "p", "J"):
+                        k.semilogy(coord * 1e7, np.where(val > 0, val, np.nan), ls="-")
+                    elif nm == "doping":
+                        k.semilogy(coord * 1e7, np.abs(np.where(val != 0, val, np.nan)), ls="-")
+                    else:
+                        k.plot(coord * 1e7, val, ls="-")
+                    if axis == "x":
+                        k.axvline(0, color="0.5", lw=0.5)
+                        for _, _, ytop in fields.layer_bounds(dev):
+                            k.axvline(ytop * 1e7, color="0.8", lw=0.5)
+                        k.set_xlim(-dev.tox * 1e7 * 1.1, ymax)
+                    else:
+                        for xj in (dev.xs * 1e7, dev.xd * 1e7):
+                            k.axvline(xj, color="0.7", lw=0.5, ls=":")
+                    k.set_xlabel("y (nm)" if axis == "x" else "x (nm)")
+                    k.set_ylabel(f"{nm} ({'MV/cm' if nm == 'E' else fields.RAW_UNITS[nm]})", fontsize=6)
+                    where = f"x = {at * 1e7:g} nm" if axis == "x" else f"depth {at * 1e7:g} nm"
+                    k.set_title(f"{fields.FIELDS[nm][0]}, {where}", fontsize=6)
+            fig.suptitle(title, fontsize=8)
+            save_fig(fig, d / "cuts.png")
+        if a.animate:
+            show = names or ["psi", "n"]
+            q = {nm: np.array([fields.quantity(s, nm) for s in frames]) for nm in show}
+            vlim = {nm: (float(np.nanmin(v)), float(np.nanmax(v))) for nm, v in q.items()}
+            nc = min(3, len(show)); nr = -(-len(show) // nc)
+            fig = plt.figure(figsize=(3.5 * nc, 2.7 * nr), layout="constrained")
+
+            def draw(k):
+                fig.clf()
+                axs = fig.subplots(nr, nc, squeeze=False)
+                for m, nm in enumerate(show):
+                    fields.draw_map(fig, axs.flat[m], frames[k], nm, ymax, vlim=vlim[nm])
+                for m in range(len(show), nr * nc):
+                    axs.flat[m].set_visible(False)
+                fig.suptitle(f"L = {a.L * 1e7:g} nm, $V_{{GS}}$ = {frames[k].VG:.2f} V, "
+                             f"$V_{{DS}}$ = {a.vds:g} V", fontsize=9)
+            gif = save_gif(fig, draw, len(frames), d / "maps.gif", a.fps)
+            say(f"  animation: {gif.name} ({len(frames)} frames, {a.fps:g} frames/s; "
+                "same colour scale in every frame)")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def solve_biases(dev, vgs, vds, grab):
+    """Solve every (V_GS, V_DS) pair with continuation (drain ramped, gate stepped upwards) and
+    call grab(dev, vg, vd) at each; returns [(vg, vd, grab result), ...] in the order solved."""
+    out, vd_now = [], 0.0
+    vgs = sorted(float(v) for v in vgs)
+    for vd in sorted(float(v) for v in vds):
+        if vd != vd_now:                              # ramp the drain at the first gate voltage
+            step = max(abs(vd - vd_now) / 10, 0.05)
+            for v in np.arange(vd_now, vd, step if vd > vd_now else -step)[1:]:
+                solve_point(dev, vgs[0], float(v))
+            vd_now = vd
+        for vg in vgs:
+            solve_point(dev, vg, vd)
+            out.append((vg, vd, grab(dev, vg, vd)))
+    return out
+
+
+def bias_label(vg, vd, vgs, vds) -> str:
+    parts = (([f"$V_{{GS}}$={vg:g}"] if len(set(vgs)) > 1 else [])
+             + ([f"$V_{{DS}}$={vd:g}"] if len(set(vds)) > 1 else []))
+    return ", ".join(parts) or f"$V_{{GS}}$={vg:g}, $V_{{DS}}$={vd:g}"
+
+
+def save_gif(fig, draw, n, path, fps) -> pathlib.Path:
+    """Animate draw(k) over n frames into a GIF (Pillow)."""
+    from matplotlib.animation import FuncAnimation, PillowWriter
+    anim = FuncAnimation(fig, draw, frames=n, blit=False)
+    anim.save(path, writer=PillowWriter(fps=fps))
+    return pathlib.Path(path)
+
+
+def cut_position(a, dev):
+    """--x (nm from the source junction, default the channel centre) as a device x (cm)."""
+    return dev.xs + (a.x if a.x is not None else 0.5 * (dev.xd - dev.xs))
+
+
+def cmd_bands(a) -> int:
+    """Band diagrams: vertical through the gate stack at one x, lateral along the channel at one depth."""
+    from . import fields
+    vgs, vds = list(a.vgs), list(a.vds)
+    n = len(vgs) * len(vds)
+    if n > 8 and not a.animate:
+        raise ValueError(f"{n} bias points: overlaying more than 8 is unreadable; "
+                         "use fewer, or --animate for a GIF")
+    d = out_dir(a, "bands"); start_log(d, "bands", a)
+    layers = gate_layers(a)
+    names = [nm for nm, _, _ in layers]
+    say(f"band diagrams at V_GS = {', '.join(f'{v:g}' for v in vgs)} V, V_DS = {', '.join(f'{v:g}' for v in vds)} V"
+        f"  |  {describe(a)}")
+    dev = make_device(a)
+    xcut = cut_position(a, dev)
+    if not dev.x[0] <= xcut <= dev.x[-1]:
+        raise ValueError(f"--x {a.x * 1e7:g} nm is outside the device "
+                         f"(source junction at 0, drain at {a.L * 1e7:g} nm)")
+    def grab(m, vg, vd):
+        """Vertical and lateral bands, the field in each dielectric layer (V/cm), I_D."""
+        col = m.psi[int(np.argmin(np.abs(m.x - xcut)))]
+        at = lambda yy: col[int(np.argmin(np.abs(m.y - yy)))]
+        eox = [float(-(at(ybot) - at(ytop)) / (ybot - ytop))             # E_y = -d psi / dy, + into Si
+               for _, ybot, ytop in fields.layer_bounds(m)]
+        return (fields.bands_vertical(m, xcut, names), fields.bands_lateral(m, a.cut_depth), eox,
+                m.drain_current() * UA_PER_UM)
+
+    res = solve_biases(dev, vgs, vds, grab)
+    y = dev.y * 1e7
+    hdr, cols = ["y_nm"], [y]
+    for vg, vd, (v, _, _, _) in res:
+        for key in ("Ec", "Ev", "EFn", "Ec_ox", "Ev_ox"):
+            hdr.append(f"{key}_eV_VGS_{vg:g}_VDS_{vd:g}"); cols.append(v[key])
+    write_csv(d / "bands_vertical.csv", hdr, zip(*cols, strict=True))
+    hdr, cols = ["x_nm"], [dev.x * 1e7]
+    for vg, vd, (_, lat, _, _) in res:
+        for key in ("Ec", "Ev", "EFn"):
+            hdr.append(f"{key}_eV_VGS_{vg:g}_VDS_{vd:g}"); cols.append(lat[key])
+    write_csv(d / "bands_lateral.csv", hdr, zip(*cols, strict=True))
+    ch = (dev.x >= dev.xs) & (dev.x <= dev.xd)
+    rows = []
+    for vg, vd, (v, lat, eox, i_d) in res:
+        k0 = int(np.argmin(np.abs(dev.y)))
+        rows.append([vg, vd, i_d, float(v["Ec"][k0] - v["EFn"][k0]), float(np.max(lat["Ec"][ch])),
+                     " / ".join(f"{e / 1e6:.3g}" for e in eox[::-1])])
+    say(); say(table(["V_GS (V)", "V_DS (V)", "I_D (uA/um)", "E_c - E_Fn at surface (eV)", "barrier top E_c (eV)",
+                      "E_ox per layer, gate side first (MV/cm)"], rows,
+                     ["{:g}", "{:g}", "{:.4g}", "{:.3f}", "{:.3f}", "{}"]))
+    say(f"  vertical cut at x = {(xcut - dev.xs) * 1e7:g} nm from the source junction; lateral at depth "
+        f"{res[0][2][1]['depth'] * 1e7:g} nm; energies from the source Fermi level")
+    if len(layers) > 1:
+        say("  E_ox: k_i E_i is the same in every layer (displacement continuity): "
+            "the high-k layer has the low field")
+    if not a.no_plot:
+        plt, ieee = figure()
+        ymax = min(a.ymax * 1e7, y[-1])
+
+        tox_nm = dev.tox * 1e7
+
+        def frame(sel, axz, axv, axl):
+            for ax_ in (axz, axv, axl):
+                ax_.clear()
+            rs = [(bias_label(vg, vd, vgs, vds), r[0], r[1]) for vg, vd, r in sel]
+            for ax_, xl in ((axz, (-1.6 * tox_nm - 0.4, max(3.0, 0.6 * tox_nm))), (axv, (-1.6 * tox_nm - 0.4, ymax))):
+                fields.shade_layers(ax_, dev, names)
+                fields.draw_vertical(ax_, rs)
+                ax_.set_xlim(*xl); ax_.set_xlabel("y (nm)"); ax_.set_ylabel("E (eV)")
+            fields.draw_lateral(axl, rs)
+            axz.set_title("(a) gate stack (zoom): gate | dielectric | Si", fontsize=7)
+            axv.set_title(f"(b) vertical, x = {(xcut - dev.xs) * 1e7:g} nm from the source", fontsize=7)
+            xm = dev.x * 1e7
+            axl.set_xlim(xm[0], xm[-1])
+            for xj in (dev.xs * 1e7, dev.xd * 1e7):
+                axl.axvline(xj, color="0.7", lw=0.5, ls=":")
+            axl.set_xlabel("x (nm)"); axl.set_ylabel("E (eV)")
+            axl.set_title(f"(c) along the channel, depth {res[0][2][1]['depth'] * 1e7:g} nm", fontsize=7)
+            axv.legend(fontsize=5, loc="best")
+            if lims:
+                axz.set_ylim(*lims[0]); axv.set_ylim(*lims[1]); axl.set_ylim(*lims[1])
+
+        size = ieee.figsize(2, 0.36)
+        fig, (axz, axv, axl) = plt.subplots(1, 3, figsize=size, gridspec_kw=dict(width_ratios=[0.8, 1, 1.2]))
+        show = res if len(res) <= 8 else [res[0], res[len(res) // 2], res[-1]]
+        lims = None
+        frame(show, axz, axv, axl)
+        fig.suptitle(f"L = {a.L * 1e7:g} nm, {stack_text(layers)}   solid: $E_c$, $E_v$ (thin: dielectric); "
+                     "dashed: $E_{Fn}$; thick: gate $E_F$; dotted: $E_{Fp}$", fontsize=6)
+        fig.tight_layout(); save_fig(fig, d / "bands.png")
+        if a.animate:
+            allz = np.concatenate([np.r_[r[0]["Ec"], r[0]["Ev"], r[0]["Ec_ox"], r[0]["Ev_ox"], r[0]["EFgate"]]
+                                   for _, _, r in res])
+            alll = np.concatenate([np.r_[r[0]["Ec"], r[0]["Ev"], r[1]["Ec"], r[1]["Ev"], r[0]["EFgate"]]
+                                   for _, _, r in res])
+            pad = lambda z: (np.nanmin(z) - 0.2, np.nanmax(z) + 0.2)
+            lims = (pad(allz), pad(alll))
+            fig2, axs = plt.subplots(1, 3, figsize=size, gridspec_kw=dict(width_ratios=[0.8, 1, 1.2]))
+
+            def draw(k):
+                frame([res[k]], *axs)
+                fig2.suptitle(f"L = {a.L * 1e7:g} nm   $V_{{GS}}$ = {res[k][0]:.2f} V, "
+                              f"$V_{{DS}}$ = {res[k][1]:.2f} V", fontsize=7)
+                fig2.tight_layout()
+            gif = save_gif(fig2, draw, len(res), d / "bands.gif", a.fps)
+            say(f"  animation: {gif.name} ({len(res)} frames, {a.fps:g} frames/s)")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def cmd_plot(a) -> int:
+    """Redraw or overlay saved runs from their CSV files (no simulation)."""
+    from . import replot
+    runs = [pathlib.Path(r) for r in a.runs]
+    for r in runs:
+        if not r.is_dir():
+            raise ValueError(f"run folder not found: {r}")
+    labels = [u.strip() for u in a.labels.split(",")] if a.labels else [r.name for r in runs]
+    if len(labels) != len(runs):
+        raise ValueError(f"--labels has {len(labels)} names for {len(runs)} runs")
+    avail = replot.available(runs)
+    common = [n for n, rs in avail.items() if len(rs) == len(runs)]
+    if a.list:
+        say(f"plots for {len(runs)} run(s) (* = in every run; pmmd plot RUN... --what NAME):")
+        for n, rs in avail.items():
+            say(f"  {'*' if len(rs) == len(runs) else ' '} {n:24s} {', '.join(r.name for r in rs)}")
+        return 0
+    want = [u.strip() for u in a.what.split(",")] if a.what else common
+    if not want:
+        raise ValueError("no plot is common to all these runs: see --list, and pick with --what")
+    for n in want:
+        if n not in avail:
+            raise ValueError(f"no {n}.csv (or {n} data) in the runs: see pmmd plot {' '.join(a.runs)} --list")
+        missing = [r.name for r in runs if r not in avail[n]]
+        if missing:
+            raise ValueError(f"{n}: missing in {', '.join(missing)}")
+    d = out_dir(a, "plot")
+    say(f"plotting {', '.join(want)} from {len(runs)} run(s): {', '.join(labels)}")
+    plt, _ = figure()
+    files = []
+    for n in want:
+        if n == "design":
+            from .design_plots import design_figure
+            colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+            fig = design_figure(d, [(r, lab, colors[k % len(colors)]) for k, (r, lab) in
+                                    enumerate(zip(runs, labels, strict=True))], a.title or "")
+        elif n == "fom":
+            fig, qs = replot.fom_figure(runs, labels, a.title or "")
+            if not qs:
+                say("  fom: no figure of merit is in every run; skipped")
+                continue
+        else:
+            fig = replot.curves_figure(n, runs, labels, a.log, a.title or n)
+        files += save_fig(fig, d / f"plot_{n}.png")
+        if not SHOW.get("backend"):
+            plt.close(fig)
+        say(f"  plot_{n}.png")
+    pngs = [f for f in files if f.suffix == ".png"]
+    if SHOW and pngs:
+        from .plotting import show as display
+        if not SHOW["backend"]:
+            say(f"plots:   {SHOW['reason']}")
+        display.show(pngs, SHOW["backend"], say)
     say(); say(f"results: {d}")
     return 0
 
@@ -1909,11 +2244,34 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--values", required=True, help="comma-separated values, e.g. 400nm,200nm,100nm")
     s.set_defaults(func=cmd_sweep)
 
-    s = sub.add_parser("maps", help="2D potential and electron density, surface potential at one bias")
+    s = sub.add_parser("maps", help="2D maps (potential, densities, field, current, ...) at one bias; cutlines")
     add_device_args(s)
-    s.add_argument("--vgs", type=float, default=0.0, help="V_GS (default 0)")
+    s.add_argument("--vgs", type=voltages, default=voltages("0"),
+                   help="V_GS (default 0); with --animate a list or range, e.g. 0:1:0.1")
     s.add_argument("--vds", type=float, default=1.0, help="V_DS (default 1.0)")
+    s.add_argument("--fields", type=lambda v: [u.strip() for u in v.split(",") if u.strip()], default=None,
+                   metavar="LIST", help="maps to draw, from psi, n, p, E (|field|), J (current density with flow "
+                                        "lines), phin, Ec, doping (default: psi, n and the surface potential)")
+    s.add_argument("--cut", type=parse_cut, action="append", metavar="x=POS|y=DEPTH",
+                   help="cutline, repeatable: x=20nm (vertical, from the source junction) or y=1nm (horizontal, "
+                        "depth below the Si surface): every field along it in cut_*.csv, plotted in cuts.png")
+    s.add_argument("--ymax", type=length, default=length("60nm"), help="depth shown in the maps (default 60nm)")
+    add_animate_args(s)
     s.set_defaults(func=cmd_maps)
+
+    s = sub.add_parser("bands", help="band diagrams: vertically through the gate stack and along the channel, "
+                                     "at several biases (--animate: GIF)")
+    add_device_args(s)
+    s.add_argument("--vgs", type=voltages, default=voltages("0,0.5,1.0"),
+                   help="gate voltages, e.g. 0,0.5,1 or 0:1:0.1 (default 0,0.5,1.0)")
+    s.add_argument("--vds", type=voltages, default=voltages("0.05"), help="drain voltages (default 0.05)")
+    s.add_argument("--x", type=length, default=None,
+                   help="position of the vertical cut, from the source junction (default: channel centre)")
+    s.add_argument("--cut-depth", type=length, default=0.0,
+                   help="depth of the lateral cut below the Si surface (default 0 = surface)")
+    s.add_argument("--ymax", type=length, default=length("40nm"), help="depth shown in the vertical cut (default 40nm)")
+    add_animate_args(s)
+    s.set_defaults(func=cmd_bands)
 
     s = sub.add_parser("ac", help="AC small-signal: capacitance matrix (C-V), Y-parameters, |h21| and f_T")
     add_device_args(s)
@@ -1970,6 +2328,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--no-plot", action="store_true", help="skip all plots")
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
+    add_figure_args(o)
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each type")
     o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     s.add_argument("--fair", action="store_true",
@@ -1988,10 +2347,28 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--no-plot", action="store_true", help="skip all plots")
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the comparison plots in matplotlib windows (default: $PMMD_SHOW, else off)")
+    add_figure_args(o)
     o.add_argument("--log-dir", default=None, help="folder for the run logs of each variant")
     o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     add_doping_view_args(s, groups=False)
     s.set_defaults(func=cmd_batch, command_name="batch")
+
+    s = sub.add_parser("plot", help="redraw or overlay saved runs from their CSV files (no simulation)")
+    s.add_argument("runs", nargs="+", help="result folders of earlier runs (sim-results/...)")
+    s.add_argument("--what", default=None, metavar="LIST",
+                   help="plots to draw: CSV names (idvg, idvd, sweep, profile, bands_vertical, cut_x_30nm, ...), "
+                        "design, fom (default: every plot all runs have; see --list)")
+    s.add_argument("--list", action="store_true", help="list what can be plotted from these runs and exit")
+    s.add_argument("--labels", default=None, help="legend names of the runs, comma-separated (default: folder names)")
+    s.add_argument("--log", choices=("auto", "y", "none"), default="auto",
+                   help="log y axis: auto (positive data spanning > 3 decades), y (always), none")
+    s.add_argument("--title", default=None, help="figure title")
+    o = s.add_argument_group("output")
+    o.add_argument("--out", type=pathlib.Path, default=None, help="output folder (default sim-results/plot_<time>)")
+    o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
+                   help="open the plots in matplotlib windows (default: $PMMD_SHOW, else off)")
+    add_figure_args(o)
+    s.set_defaults(func=cmd_plot, no_plot=False)
 
     s = sub.add_parser("decks", help="list the example decks shipped with pmmd, or copy them to edit")
     s.add_argument("--copy", metavar="DIR", help="copy every example deck (and profile file) to DIR")
@@ -2008,6 +2385,7 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--no-plot", action="store_true", help="skip the waveform plot")
     o.add_argument("--show", action=argparse.BooleanOptionalAction, default=None,
                    help="open the waveform plot in a window after the run (default: $PMMD_SHOW, else off)")
+    add_figure_args(o)
     o.add_argument("--log-dir", default=None, help="folder for run logs (default: $PMMD_LOG_DIR or ./logs)")
     o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO")
     s.set_defaults(func=cmd_ade)
@@ -2059,6 +2437,10 @@ def main(argv: list[str] | None = None) -> int:
     RUN.clear()
     SHOW.clear()
     ARGV[:] = argv
+    import os
+    env_before = {k: os.environ.get(k) for k in ("PMMD_FORMAT", "PMMD_DPI")}
+    from .plotting import save as figsave
+    figsave.configure(getattr(args, "format", None), getattr(args, "dpi", None))
     from .plotting import show as display
     if getattr(args, "no_plot", True) is False and display.wanted(args.show):
         SHOW["backend"], SHOW["reason"] = display.pick_backend()
@@ -2090,6 +2472,11 @@ def main(argv: list[str] | None = None) -> int:
         status, rc = f"crash: {type(exc).__name__}", 1
         raise
     finally:
+        for k, v in env_before.items():          # --format / --dpi hold for this run only
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         if RUN:
             if SHOW:
                 logs.event(LOG, logging.INFO, "display", backend=SHOW["backend"] or "none",

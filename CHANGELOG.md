@@ -10,6 +10,29 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: plotting
+- `pmmd bands`: band diagrams at several biases: (a) the gate stack zoomed, each dielectric with
+  its own bands from its band gap and conduction-band offset (Robertson 2000), gate Fermi
+  level; (b) the vertical cut into the body; (c) along the channel at `--cut-depth`. E_c, E_v,
+  E_Fn, E_Fp from the source Fermi level. Prints E_c - E_Fn at the surface, the barrier top and
+  the field in each dielectric layer; `bands_vertical.csv`, `bands_lateral.csv`.
+- `maps --fields psi,n,p,E,J,phin,Ec,doping`: any of 8 maps, with dielectric layers, Si surface
+  and junction outlines; `J` with flow lines of the conventional current. Without `--fields` the
+  figure is as before. `fields.npz` also holds p, E_x, E_y, J_x, J_y and the net doping.
+- `maps --cut x=POS|y=DEPTH` (repeatable): every field along the line in `cut_*.csv`, chosen
+  fields plotted in `cuts.png`, the lines marked on the maps.
+- `--animate` (`bands`, `maps`): a GIF stepping through a V_GS list or range, fixed axes / colour
+  scale; `--fps`.
+- `pmmd plot RUN...`: redraw or overlay saved runs from their CSV files without simulating:
+  any results CSV (panels per quantity, colour = run, style = bias, automatic log axis),
+  `design` (8 panels) and `fom` (bars); `--what`, `--list`, `--labels`, `--log`, `--title`.
+- `--format png,pdf,svg,eps` and `--dpi` on every command that draws (PNG always written; vector
+  copies next to it); `$PMMD_FORMAT`, `$PMMD_DPI` for all runs, inherited by batch/compare runs.
+- DD2D `current_density()` (node J_x, J_y from the Scharfetter-Gummel edge currents; integrates to
+  the drain current) and `hole_density()`.
+- `tests/test_plotting.py` (28), testbench cases `bands_stack`, `maps_fields_cut`,
+  `figure_format_bad`; guide sections 5.5, 5.5b, "Figure formats", "pmmd plot".
+
 ### Added: high-k gate stacks and EOT
 - `--gate-stack LAYERS`: layered gate dielectric from the silicon up, `MATERIAL:THICKNESS,...`
   (e.g. `SiO2:0.5nm,HfO2:2nm`). Materials SiO2, Si3N4, Al2O3, HfSiO, Y2O3, HfO2, ZrO2, La2O3,
@@ -30,6 +53,7 @@ run logs, plot windows, workflow testbench cases and a premerge check.
 ### Fixed
 - `sweep` of a length (`L`, `tox`, `eot`, `xj`, ...): a bare number takes the unit of the last
   value, as in `--L` lists (`--values 0.7,1.0,1.4nm`); before, `0.7` was read as 0.7 cm.
+- `design` overlay: no empty-legend warning when the runs have no g_m data.
 
 ### Added: premerge stops on a split branch
 - Locally, premerge first fetches `origin/<branch>`. If the branch has split from it (commits on

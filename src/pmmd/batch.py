@@ -53,6 +53,7 @@ import re
 import subprocess
 import sys
 import time
+from .plotting.save import save as save_fig
 
 COMMANDS = ("doping", "idvg", "idvd", "extract", "design", "sweep", "profile", "maps", "mueff", "ac")
 RESERVED = {"out", "show", "no_plot", "log_dir"}           # set by batch itself
@@ -324,7 +325,7 @@ def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> l
     ax.legend(fontsize=5, ncol=1 if len(curves) <= 12 else 2, loc="upper left", bbox_to_anchor=(1.01, 1.0),
               frameon=False)
     fig.tight_layout()
-    fig.savefig(out / "ion_ioff.png", bbox_inches="tight")
+    save_fig(fig, out / "ion_ioff.png", bbox_inches="tight")
     if not keep_open:
         plt.close(fig)
     return [out / "ion_ioff.png"]
@@ -383,7 +384,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
         ax.legend(fontsize=4)
         fig.tight_layout()
         name = f.replace(".csv", "_compare.png")
-        fig.savefig(out / name); files.append(out / name)
+        save_fig(fig, out / name); files.append(out / name)
         if not keep_open:
             plt.close(fig)
     have = [n for n in ok if (out / n / "idvd.csv").exists() and (out / n / "small_signal.csv").exists()]
@@ -391,7 +392,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
         from .design_plots import design_figure
         fig = design_figure(out, [(out / n, n, color(k)) for k, n in enumerate(have)],
                             "design curves of all variants")
-        fig.savefig(out / "design_compare.png"); files.append(out / "design_compare.png")
+        save_fig(fig, out / "design_compare.png"); files.append(out / "design_compare.png")
         if not keep_open:
             plt.close(fig)
     files += _fom_bars(plt, ieee, ok, out, color, keep_open)
@@ -427,7 +428,7 @@ def _fom_bars(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
     for ax in axs.ravel()[len(panels):]:
         ax.axis("off")
     fig.tight_layout()
-    fig.savefig(out / "fom_compare.png")
+    save_fig(fig, out / "fom_compare.png")
     if not keep_open:
         plt.close(fig)
     return [out / "fom_compare.png"]
@@ -471,7 +472,7 @@ def _sweep_overlay(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
         ax.axis("off")
     axs.ravel()[0].legend(fontsize=4)
     fig.tight_layout(h_pad=1.2)                          # keep the x labels clear of the next row
-    fig.savefig(out / "sweep_compare.png")
+    save_fig(fig, out / "sweep_compare.png")
     if not keep_open:
         plt.close(fig)
     return [out / "sweep_compare.csv", out / "sweep_compare.png"]

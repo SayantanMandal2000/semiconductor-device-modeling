@@ -376,6 +376,30 @@ class DD2D(MOS2D):
         return dict(y=y, current=J, y_mean=y_mean, y_peak=float(y[int(np.argmax(J))]),
                     x=float(0.5 * (s.x[i] + s.x[i + 1])))
 
+    def current_density(self) -> tuple[np.ndarray, np.ndarray]:
+        """Electron current density at the nodes, (J_x, J_y) in A/cm^2 (conventional current; zero
+        in the oxide): the Scharfetter-Gummel current of each edge, averaged over the edges on
+        either side of a node. Positive J_x flows towards +x (drain to source current is
+        negative in an n-MOSFET in the on state)."""
+        s = self
+        ns = s.ny - s.j0
+        je = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)
+        jx_e = je[: s._n_xedges].reshape(s.nx - 1, ns)
+        jy_e = je[s._n_xedges:].reshape(s.nx, ns - 1)
+        jx = np.zeros((s.nx, s.ny)); jy = np.zeros((s.nx, s.ny))
+        jx[0, s.j0:], jx[-1, s.j0:] = jx_e[0], jx_e[-1]
+        jx[1:-1, s.j0:] = 0.5 * (jx_e[:-1] + jx_e[1:])
+        jy[:, s.j0], jy[:, -1] = jy_e[:, 0], jy_e[:, -1]
+        jy[:, s.j0 + 1:-1] = 0.5 * (jy_e[:, :-1] + jy_e[:, 1:])
+        return jx, jy
+
+    def hole_density(self) -> np.ndarray:
+        """Hole density (cm^-3) in the silicon, holes in equilibrium with the body contact
+        (phi_p = V_B): p = n_i exp((V_B - psi) / V_t); zero in the oxide."""
+        s = self
+        vb = s.VB if s.VB is not None else s.vb
+        return np.where(s.si, s.ni * np.exp(np.clip((vb - s.psi) / s.vt, -700, 700)), 0.0)
+
     def continuity_error(self) -> float:
         """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).
 

@@ -3822,3 +3822,32 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: --tox sets a plain SiO2
+- id: bands_stack
+  tags:
+  - smoke
+  - cli
+  description: band diagrams of a SiO2 + HfO2 stack at two gate voltages; field ratio printed
+  args: [bands, --L, 100nm, --gate-stack, 'SiO2:0.5nm,HfO2:2nm', --gate, TiN, --vgs, '0,1', --vds, '0.05']
+  checks:
+  - exit_code: 0
+  - files: [bands.png, bands_vertical.csv, bands_lateral.csv]
+  - stdout_contains: displacement continuity
+- id: maps_fields_cut
+  tags:
+  - smoke
+  - cli
+  description: maps of current density and field with a vertical cutline, also as SVG
+  args: [maps, --L, 100nm, --vgs, '1', --vds, '0.3', --fields, 'E,J', --cut, x=50nm, --format, svg]
+  checks:
+  - exit_code: 0
+  - files: [maps.png, maps.svg, cuts.png, cut_x_50nm.csv, fields.npz]
+  - stdout_contains: cut_x_50nm.csv
+- id: figure_format_bad
+  tags:
+  - smoke
+  - cli
+  description: an unknown figure format is rejected before running
+  args: [doping, --format, tiff]
+  checks:
+  - exit_code: 2
+  - stderr_contains: unknown figure format
