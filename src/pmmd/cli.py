@@ -64,6 +64,14 @@ def lengths(text: str) -> np.ndarray:
     return np.array(sorted(out))
 
 
+def sweep_lengths(items: list[str]) -> list[float]:
+    """Sweep values of a length, in the order given: '200nm,100nm,60nm', or '0.7,1.0,1.4nm' where a
+    bare number takes the unit of the last item (as in --L lists); with no unit anywhere, cm."""
+    m = re.search(r"(nm|um|cm|m)\s*$", items[-1]) if items else None
+    unit = m.group(1) if m else ""
+    return [length(v if re.search(r"[a-z]\s*$", v) else v + unit) for v in items]
+
+
 def voltages(text: str) -> np.ndarray:
     """'0.05,1.0' -> [0.05, 1.0];  '-0.2:1.2:0.05' -> start:stop:step (stop included)."""
     text = str(text).strip()
@@ -164,7 +172,14 @@ def add_doping_view_args(p: argparse.ArgumentParser, groups: bool) -> None:
 def add_device_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("device")
     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
-    g.add_argument("--tox", type=length, default=length("2nm"), help="oxide thickness (default 2nm)")
+    g.add_argument("--tox", type=length, default=None, help="SiO2 gate oxide thickness (default 2nm)")
+    g.add_argument("--gate-stack", type=gate_stack_spec, default=None, metavar="LAYERS",
+                   help="layered gate dielectric from the silicon up, MATERIAL:THICKNESS,...  e.g. "
+                        "SiO2:0.5nm,HfO2:2nm. Materials: " + ", ".join(f"{k} (k {v:g})" for k, v in DIELECTRICS.items())
+                        + ", or k22 for any k")
+    g.add_argument("--eot", type=length, default=None,
+                   help="equivalent oxide thickness: alone = SiO2 of that thickness; with --gate-stack the "
+                        "top layer is sized to reach it")
     g.add_argument("--Na", "--body-doping", dest="Na", type=float, default=1e18,
                    help="body doping, cm^-3 (default 1e18)")
     g.add_argument("--body-type", choices=("p", "n"), default="p", help="body dopant type (default p: n-MOSFET)")
@@ -175,7 +190,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="named doping type from the library (decks/doping_types.yaml): its profiles and "
                         "options; command-line options win, --dope adds to it")
     g.add_argument("--doping-lib", default=None, metavar="FILE",
-                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
+                   help="doping-type library (default: $PMMD_DOPING_LIB, ./decks/doping_types.yaml, else shipped)")
     g.add_argument("--depth", type=length, default=length("120nm"),
                    help="simulated silicon depth (default 120nm); deepen it for light body doping")
     g.add_argument("--xj", type=length, default=length("20nm"), help="junction depth (default 20nm)")
@@ -268,6 +283,83 @@ def gate_material(text: str) -> float:
                                          "function like 4.6eV") from None
 
 
+# gate dielectrics: relative permittivity k, typical values (they depend on the deposition, phase and
+# anneal; amorphous HfO2 is about 18-25). EOT is measured against SiO2.
+DIELECTRICS = {"SiO2": 3.9, "Si3N4": 7.5, "Al2O3": 9.0, "HfSiO": 11.0, "Y2O3": 15.0, "HfO2": 22.0,
+               "ZrO2": 25.0, "La2O3": 27.0, "TiO2": 80.0}
+K_SIO2 = 3.9
+
+
+def dielectric_k(text: str) -> tuple[str, float]:
+    """(name, k) of a dielectric name (case-insensitive) or a number such as 22 or k22."""
+    key = {k.lower(): k for k in DIELECTRICS}.get(text.strip().lower())
+    if key:
+        return key, DIELECTRICS[key]
+    s = text.strip().lower().removeprefix("k").removeprefix("=")
+    try:
+        k = float(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"unknown dielectric {text!r}: use one of {', '.join(DIELECTRICS)} "
+                                         "or a dielectric constant like k22") from None
+    if not k >= 1:
+        raise argparse.ArgumentTypeError(f"dielectric constant must be >= 1, got {text}")
+    return f"k{k:g}", k
+
+
+def gate_stack_spec(text: str) -> list[tuple[str, float, float]]:
+    """'SiO2:0.5nm,HfO2:2nm' (from the silicon up) -> [(name, k, thickness cm), ...]."""
+    layers = []
+    for item in [u.strip() for u in str(text).split(",") if u.strip()]:
+        name, sep, th = item.partition(":")
+        if not sep:
+            raise argparse.ArgumentTypeError(f"gate-stack layer {item!r}: use MATERIAL:THICKNESS, e.g. HfO2:2nm")
+        nm, k = dielectric_k(name)
+        thick = length(th)
+        if not thick > 0:
+            raise argparse.ArgumentTypeError(f"gate-stack layer {item!r}: thickness must be > 0")
+        layers.append((nm, k, thick))
+    if not layers:
+        raise argparse.ArgumentTypeError("empty gate stack: e.g. --gate-stack SiO2:0.5nm,HfO2:2nm")
+    return layers
+
+
+def gate_layers(a) -> list[tuple[str, float, float]]:
+    """The gate dielectric of the run, [(name, k, thickness cm), ...] from the silicon up.
+
+    --tox T          one SiO2 layer of thickness T (the default, 2 nm)
+    --gate-stack S   the layers of S
+    --eot E          alone: SiO2 of thickness E; with --gate-stack: the top (gate-side) layer is
+                     made as thick as needed for EOT = E, the layers under it kept
+    """
+    spec, eot, tox = getattr(a, "gate_stack", None), getattr(a, "eot", None), getattr(a, "tox", None)
+    if tox is not None and (spec or eot is not None):
+        raise ValueError("--tox sets a plain SiO2 oxide: with --gate-stack give each layer's thickness, "
+                         "and use --eot (not --tox) for the equivalent thickness")
+    if not spec:
+        return [("SiO2", K_SIO2, eot if eot is not None else (tox if tox is not None else 2e-7))]
+    layers = [tuple(u) for u in spec]
+    if eot is not None:
+        below = sum(th * K_SIO2 / k for _, k, th in layers[:-1])
+        if not eot > below * (1 + 1e-9):
+            raise ValueError(f"--eot {eot * 1e7:g} nm is not above the EOT of the layers under the top one "
+                             f"({below * 1e7:.3g} nm): thin them or raise --eot")
+        nm, k, _ = layers[-1]
+        layers[-1] = (nm, k, (eot - below) * k / K_SIO2)
+    return layers
+
+
+def eot_of(layers) -> float:
+    return sum(th * K_SIO2 / k for _, k, th in layers)
+
+
+def stack_text(layers) -> str:
+    """'HfO2 2 nm / SiO2 0.5 nm (EOT 0.855 nm)' (gate side first) or 't_ox = 2 nm' for plain SiO2."""
+    if len(layers) == 1 and layers[0][0] == "SiO2":
+        return f"t_ox = {layers[0][2] * 1e7:g} nm"
+    return ("gate stack " + " / ".join(f"{nm} {th * 1e7:.3g} nm" for nm, _, th in layers[::-1])
+            + f" (EOT {eot_of(layers) * 1e7:.3g} nm)")
+
+
 def nonneg(text: str) -> float:
     v = float(text)
     if v < 0:
@@ -286,7 +378,9 @@ def gate_phi_m(a):
 def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
     _no_templates(a)
-    return dict(L=a.L, tox=a.tox, Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T, phi_m=gate_phi_m(a),
+    layers = gate_layers(a)
+    return dict(L=a.L, stack=[(k, th) for _, k, th in layers], Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T,
+                phi_m=gate_phi_m(a),
                 qf=getattr(a, "qf", 0.0), dit=getattr(a, "dit", 0.0),
                 body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
                 refine=not getattr(a, "no_refine", False),
@@ -336,7 +430,7 @@ def describe(a) -> str:
              + (f", doping type = {a.doping_type}" if getattr(a, "doping_type", None) else "")
              + "".join(f", + {_dope_text(p)}" for p in (getattr(a, "dope", None) or [])))
     body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
-    return (f"L = {a.L * 1e7:g} nm, t_ox = {a.tox * 1e7:g} nm, {body} = {a.Na:.2g} cm^-3, "
+    return (f"L = {a.L * 1e7:g} nm, {stack_text(gate_layers(a))}, {body} = {a.Na:.2g} cm^-3, "
             f"x_j = {a.xj * 1e7:g} nm{extra}, "
             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
@@ -597,7 +691,10 @@ def cmd_idvg(a) -> int:
             ax[1].plot(a.vgs, curves[vd], label=f"$V_{{DS}}$ = {vd:g} V")
         for x in ax:
             x.set_xlabel("$V_{GS}$ (V)"); x.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); x.legend()
-        fig.suptitle(f"L = {a.L * 1e7:g} nm, $t_{{ox}}$ = {a.tox * 1e7:g} nm", fontsize=8)
+        lay = gate_layers(a)
+        ox = (f"$t_{{ox}}$ = {lay[0][2] * 1e7:g} nm" if len(lay) == 1 and lay[0][0] == "SiO2"
+              else f"EOT = {eot_of(lay) * 1e7:.3g} nm")
+        fig.suptitle(f"L = {a.L * 1e7:g} nm, {ox}", fontsize=8)
         fig.tight_layout(); fig.savefig(d / "idvg.png")
     say(); say(f"results: {d}")
     return 0
@@ -715,6 +812,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     for k in ("qf", "dit"):
         if getattr(a, k, 0.0):
             res[k] = float(getattr(a, k))
+    lay = gate_layers(a)
+    if not (len(lay) == 1 and lay[0][0] == "SiO2"):
+        res["eot"] = eot_of(lay) * 1e7                                 # nm, high-k or --eot runs
     if (np.isfinite(res["vt_lin"]) and res["vt_lin"] > VT_MAX_FRACTION * a.von
             and getattr(a, "tuned_from", None) is None):
         want = res["phi_m"] - (res["vt_lin"] - 0.3)
@@ -839,6 +939,7 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("i_on_iso", "I_on at the I_off target", "uA/um", "{:.4g}", 1),
             ("dv_iso", "V_GS where I_D,sat = target (V_t shift = -this)", "V", "{:+.3f}", 1),
             ("phi_m", "gate work function", "eV", "{:.3f}", 1),
+            ("eot", "equivalent oxide thickness EOT", "nm", "{:.4g}", 1),
             ("qf", "fixed oxide charge Q_f", "cm^-2", "{:.3g}", 1),
             ("dit", "interface-trap density D_it", "cm^-2 eV^-1", "{:.3g}", 1),
             ("y_leak", "leakage depth (off state, mid-channel)", "nm", "{:.2f}", 1),
@@ -1367,10 +1468,10 @@ def cmd_ac(a) -> int:
     return 0
 
 
-SWEEPABLE = {"L": length, "tox": length, "xj": length, "Na": float, "depth": length, "lsd": length, "ov": length,
-             "sd_sigma": length, "dope": str, "mu0": float, "vsat": vsat_arg, "ecrit": float, "T": positive,
-             "phi_m": float, "vbs": float, "qf": float, "dit": float}
-NM_PARAMS = ("L", "tox", "xj", "depth", "lsd", "ov", "sd_sigma")
+SWEEPABLE = {"L": length, "tox": length, "eot": length, "xj": length, "Na": float, "depth": length,
+             "lsd": length, "ov": length, "sd_sigma": length, "dope": str, "mu0": float, "vsat": vsat_arg,
+             "ecrit": float, "T": positive, "phi_m": float, "vbs": float, "qf": float, "dit": float}
+NM_PARAMS = ("L", "tox", "eot", "xj", "depth", "lsd", "ov", "sd_sigma")
 
 
 SWEEP_EXTRA = [("y_leak", "y_leak (nm)"), ("lmet_leak", "L_met,leak (nm)")]
@@ -1398,12 +1499,12 @@ def body_effect(a, vbs, vt) -> dict:
     Returns gamma (V^1/2), V_t0 and the long-channel theory gamma = sqrt(2 q eps_Si N_a) / C_ox
     with 2 phi_F = 2 V_T ln(N_a / n_i); short channels give a smaller gamma (charge sharing).
     """
-    from .constants import EPS0, EPS_SI, Q
+    from .constants import EPS_SI, Q
     dev = make_device(a)
     two_phif = 2 * dev.vt * np.log(a.Na / dev.ni)
     x = np.sqrt(two_phif - np.asarray(vbs, dtype=float))         # V_SB = -V_BS
     gamma, intercept = np.polyfit(x, np.asarray(vt, dtype=float), 1)
-    theory = np.sqrt(2 * Q * EPS_SI * a.Na) / (dev.kd * EPS0 / a.tox)
+    theory = np.sqrt(2 * Q * EPS_SI * a.Na) / dev.cox
     return dict(gamma=float(gamma), vt0=float(intercept + gamma * np.sqrt(two_phif)), gamma_theory=float(theory),
                 two_phi_f=float(two_phif))
 
@@ -1422,6 +1523,8 @@ def cmd_sweep(a) -> int:
             raise ValueError(f"--dope with {{v}}: {exc}") from None
         values = raw
         a.dope = filled[0]                               # the doping picture of the first value
+    elif conv is length:
+        values = sweep_lengths(raw)                        # '0.7,1,1.4nm': bare numbers take the last unit
     else:
         values = [conv(v) for v in raw]
     d = out_dir(a, f"sweep_{a.param}"); start_log(d, f"sweep {a.param}", a)
@@ -1701,6 +1804,38 @@ def cmd_maps(a) -> int:
     return 0
 
 
+def cmd_decks(a) -> int:
+    """List the example decks shipped with the package, or copy them to a folder to edit."""
+    import shutil
+
+    from . import doping_lib
+    root = doping_lib.PACKAGE_DECKS
+    files = doping_lib.shipped_decks()
+    if not a.copy:
+        print(f"example decks shipped with pmmd {__version__} ({root}):")
+        for f in files:
+            print(f"  {f.relative_to(root).as_posix()}")
+        print("use one directly:  pmmd batch decks/doping_variants.yaml   "
+              "(a ./decks/ copy wins over the shipped one)")
+        print("edit your own:     pmmd decks --copy decks")
+        return 0
+    dest = pathlib.Path(a.copy)
+    clash = [f for f in files if (dest / f.relative_to(root)).exists()]
+    if clash and not a.force:
+        raise ValueError(f"{len(clash)} file(s) already in {dest} (e.g. {clash[0].relative_to(root).as_posix()}); "
+                         "use --force to overwrite")
+    for f in files:
+        out = dest / f.relative_to(root)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out)
+    print(f"copied {len(files)} file(s) to {dest}/")
+    if dest.resolve() == pathlib.Path("decks").resolve():
+        print("./decks/doping_types.yaml is now the library pmmd uses from this folder")
+    else:
+        print(f"use it with --doping-lib {dest / doping_lib.FILE.name} or $PMMD_DOPING_LIB")
+    return 0
+
+
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -1816,7 +1951,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--types", default=None,
                    help="comma-separated doping types, or 'all' (default all); see --list")
     s.add_argument("--doping-lib", default=None, metavar="FILE",
-                   help="doping-type library (default: $PMMD_DOPING_LIB or decks/doping_types.yaml)")
+                   help="doping-type library (default: $PMMD_DOPING_LIB, ./decks/doping_types.yaml, else shipped)")
     s.add_argument("--list", action="store_true", help="list the doping types of the library and exit")
     s.add_argument("--command", dest="run_command", default="extract",
                    choices=("doping", "idvg", "idvd", "extract", "design", "profile", "maps", "mueff", "ac"),
@@ -1857,6 +1992,11 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     add_doping_view_args(s, groups=False)
     s.set_defaults(func=cmd_batch, command_name="batch")
+
+    s = sub.add_parser("decks", help="list the example decks shipped with pmmd, or copy them to edit")
+    s.add_argument("--copy", metavar="DIR", help="copy every example deck (and profile file) to DIR")
+    s.add_argument("--force", action="store_true", help="overwrite files that already exist in DIR")
+    s.set_defaults(func=cmd_decks)
 
     s = sub.add_parser("ade", help="ADE-style analog session: design variables, analyses, outputs with specs")
     s.add_argument("action", choices=("init", "set", "show", "run"), help="init | set NAME=VALUE ... | show | run")

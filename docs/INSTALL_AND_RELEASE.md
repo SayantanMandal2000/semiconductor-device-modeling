@@ -284,8 +284,25 @@ Off by default. When you want `pip install pmmd` to work:
 | `ModuleNotFoundError: yaml` | install from before pyyaml became a dependency | upgrade (`pipx upgrade pmmd`) |
 | `pmmd-sim: this command is now called 'pmmd'` | the old name | use `pmmd` |
 | plots open windows on a server | `--show` or `PMMD_SHOW=1` | `--no-show`, or `export PMMD_SHOW=0` |
+| push *rejected (non-fast-forward)*, or premerge: *your branch has split from origin/mosfet* | a commit that was already pushed was amended or rebased, so both sides have commits the other lacks (force pushes are blocked on `mosfet`) | `git sync` (alias below), or `git fetch origin && git rebase origin/mosfet`; if it conflicts: `git rebase --abort`, `git reset --soft origin/mosfet`, commit once, push |
 | release job: *tag ... but the package version is ...* | tag and `__version__` differ | section 6, step 1; re-tag |
 | git install asks for a password | typo in the URL, or the repository is private | check the URL; a private repository needs your GitHub login or a token |
+
+---
+
+### Git settings that prevent the split (once per machine)
+
+```bash
+git config --global pull.rebase true          # pull puts your commits on top, no merge commits
+git config --global rebase.autoStash true
+git config --global fetch.prune true
+git config --global rerere.enabled true       # remember conflict fixes
+git config --global alias.sync '!git fetch origin && git rebase origin/$(git branch --show-current)'
+git config --global alias.amend '!f() { if git merge-base --is-ancestor HEAD @{u} 2>/dev/null; then echo "amend refused: this commit is already pushed. Make a new commit instead."; exit 1; fi; git commit --amend "$@"; }; f'
+```
+
+Routine: `git sync` before work; apply, premerge, commit, push at once; fix an unpushed commit
+with `git amend`, a pushed one with a new commit.
 
 ---
 

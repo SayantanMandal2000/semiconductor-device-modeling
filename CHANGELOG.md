@@ -10,6 +10,34 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: high-k gate stacks and EOT
+- `--gate-stack LAYERS`: layered gate dielectric from the silicon up, `MATERIAL:THICKNESS,...`
+  (e.g. `SiO2:0.5nm,HfO2:2nm`). Materials SiO2, Si3N4, Al2O3, HfSiO, Y2O3, HfO2, ZrO2, La2O3,
+  TiO2, or `k22` for any k. `--eot`: alone = SiO2 of that thickness; with a stack the top layer is
+  sized to reach it. `--tox` (plain SiO2) cannot be combined with either.
+- MOS2D/DD2D `stack=[(k, t), ...]`: each layer meshed with its own permittivity (at least two
+  cells per layer, nodes on every boundary, height-weighted permittivity on boundary rows);
+  attributes `layers`, `eot`, `cox`. One SiO2 layer is meshed exactly as before: no result changes.
+- C_ox from the series stack everywhere it is used: body-effect theory (gamma), Q_f and D_it
+  shifts; Gauss's law in `mueff` uses the k of the layer on the silicon.
+- `eot` row in `figures_of_merit.csv` for stack / `--eot` runs, `EOT (nm)` batch column, `eot`
+  sweepable, ADE design variables `gate_stack` and `eot` (they replace `tox`); runs print the stack.
+- Checked: same EOT gives the same V_t and SS at L = 1 um (0.096 V, 66.2 mV/dec for 1 nm SiO2 and
+  0.5 nm SiO2 + 2.82 nm HfO2); at L = 50 nm the thicker high-k adds 0.7 mV/V of DIBL (fringing).
+  `tests/test_high_k.py`, testbench cases `high_k_stack`, `high_k_tox_conflict`.
+- Guide: "High-k gate stack and EOT" (physics, dielectric table, rules, checks, limits).
+
+### Fixed
+- `sweep` of a length (`L`, `tox`, `eot`, `xj`, ...): a bare number takes the unit of the last
+  value, as in `--L` lists (`--values 0.7,1.0,1.4nm`); before, `0.7` was read as 0.7 cm.
+
+### Added: premerge stops on a split branch
+- Locally, premerge first fetches `origin/<branch>`. If the branch has split from it (commits on
+  both sides, e.g. after amending a pushed commit) it fails the repository check in about a
+  second with the fix (`git sync`), instead of after the 20-minute test run and a rejected push.
+  `--no-fetch` skips the fetch; a failed fetch is only a warning. Being only behind stays a warning.
+- `docs/INSTALL_AND_RELEASE.md`: the split in troubleshooting, and the git settings that prevent it.
+
 ### Added: install and use without cloning the repository
 - The example decks (`doping_types.yaml`, `doping_variants.yaml`, `grid_check.yaml`,
   `profiles/`) moved from `decks/` to `src/pmmd/decks/` and are shipped in the package. They are

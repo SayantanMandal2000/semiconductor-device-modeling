@@ -39,7 +39,8 @@ I_CRIT = 0.1                                  # uA/um, constant-current threshol
 DV = 0.01                                     # V, step for the small-signal derivatives
 
 DEVICE_VARS = {                               # design variable -> pmmd option
-    "L": "--L", "tox": "--tox", "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
+    "L": "--L", "tox": "--tox", "gate_stack": "--gate-stack", "eot": "--eot",
+    "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
     "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
     "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
     "ecrit": "--ecrit", "grid": "--grid", "body_type": "--body-type", "depth": "--depth",
@@ -129,7 +130,10 @@ def namespace(dv: dict):
     """argparse namespace of pmmd (device, model and output options) from the design variables."""
     from .cli import build_parser
     argv = ["idvg"]
+    stacked = any(str(dv.get(k, "")) not in ("None", "") for k in ("gate_stack", "eot"))
     for k, opt in DEVICE_VARS.items():
+        if k == "tox" and stacked:
+            continue                  # gate_stack / eot define the dielectric; tox is the plain-SiO2 option
         if k in dv and str(dv[k]) not in ("None", ""):
             vals = [v.strip() for v in str(dv[k]).split(";")] if k == "dope" else [dv[k]]
             argv += [f"{opt}={v}" for v in vals if v]

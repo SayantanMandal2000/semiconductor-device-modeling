@@ -10,14 +10,14 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Class of Physics and Modeling of Microelectronic Devices (MEL G631)" }]
-dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8", "pyyaml>=6"]
 
 [project.scripts]
 pmmd = "pmmd.cli:main"
 pmmd-sim = "pmmd.cli:legacy_main"     # old name: prints a notice, removed in a later release
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pyyaml", "nbstripout", "pre-commit", "ruff"]
+dev = ["pytest>=7", "nbstripout", "pre-commit", "ruff"]
 notebooks = ["jupyterlab", "nbconvert", "nbclient", "ipykernel"]
 docs = ["jupyter-book>=1.0,<2"]
 
@@ -26,6 +26,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "pmmd.plotting" = ["*.mplstyle"]
+"pmmd" = ["decks/*.yaml", "decks/profiles/*"]      # example decks: work after pip install, no repository
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

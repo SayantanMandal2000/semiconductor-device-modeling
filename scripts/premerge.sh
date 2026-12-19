@@ -9,7 +9,12 @@
 #
 # Options: --keep-going (run every step even after a failure), --verbose (stream each step's
 # output), -j N (testbench cases in parallel; default: CPU count, at most TB_JOBS_MAX),
-# --config FILE (default ci/common.cfg, or $PREMERGE_CONFIG).
+# --config FILE (default ci/common.cfg, or $PREMERGE_CONFIG), --no-fetch (do not ask GitHub
+# for the latest branch first; offline).
+#
+# Locally it first fetches origin/<branch>: if your branch has split from it (commits on both
+# sides, e.g. after amending a pushed commit), the push would be rejected, so it stops before the
+# tests and tells you to run 'git sync' (git fetch origin && git rebase origin/<branch>).
 #
 # Settings shared with the CI workflows (testbench tags per level, lint paths, Python versions,
 # branch rules, generated folders) live in ci/common.cfg; this script only orchestrates.
@@ -33,7 +38,8 @@ while [ $# -gt 0 ]; do
     -j) JOBS="$2"; shift ;;
     --config) CONFIG="$2"; shift ;;
     --install-hook) INSTALL_HOOK=1 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --no-fetch) NO_FETCH=1 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "premerge: unknown option $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -150,6 +156,13 @@ esac
 $PY -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "  ${R}Python 3.10 or newer is needed${N}"; bad=1; }
 BASE="${PREMERGE_BASE:-}"
 [ -z "$BASE" ] && [ $CI = 0 ] && BASE="origin/$BRANCH"
+# locally: the latest state of the branch on GitHub, so a split is found before the 20 min of tests
+if [ $CI = 0 ] && [ "${NO_FETCH:-0}" = 0 ] && git remote get-url origin >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then FETCH=(timeout 60 git fetch -q origin "$BRANCH")
+  else FETCH=(git fetch -q origin "$BRANCH"); fi
+  "${FETCH[@]}" > "$OUT/fetch.log" 2>&1 \
+    || warn "could not fetch origin/$BRANCH (offline, or not on GitHub yet): the branch check uses the last fetched state"
+fi
 if [ -n "$BASE" ] && git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
   changed=$(git diff --name-only "$BASE"...HEAD; git diff --name-only HEAD)
   if echo "$changed" | grep -q '^src/' && ! echo "$changed" | grep -qx "$CHANGELOG_FILE"; then
@@ -157,7 +170,16 @@ if [ -n "$BASE" ] && git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
   fi
   if [ $CI = 0 ]; then
     behind=$(git rev-list --count "HEAD..$BASE" 2>/dev/null || echo 0)
-    [ "$behind" -gt 0 ] && warn "$BASE has $behind commit(s) you do not have: run 'git pull --rebase' first"
+    ahead=$(git rev-list --count "$BASE..HEAD" 2>/dev/null || echo 0)
+    if [ "$behind" -gt 0 ] && [ "$ahead" -gt 0 ]; then
+      echo "  ${R}your branch has split from $BASE${N}: $ahead commit(s) only here, $behind only on GitHub"
+      echo "    (often after amending or rebasing a commit that was already pushed). A push would be rejected."
+      echo "    Fix:  git sync        (or: git fetch origin && git rebase $BASE), then run premerge again."
+      echo "    See:  git log --oneline --graph -8 HEAD $BASE"
+      bad=1
+    elif [ "$behind" -gt 0 ]; then
+      warn "$BASE has $behind commit(s) you do not have: run 'git sync' (or git pull --rebase) first"
+    fi
   fi
 fi
 dt=$((SECONDS - t0))

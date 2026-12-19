@@ -63,7 +63,7 @@ FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm"
                ("cgg_on", "C_gg (fF/um)"), ("ft_on", "f_T (GHz)"), ("gds_sat", "g_ds (uS/um)"),
                ("ro", "r_o (V um/uA)"), ("intrinsic_gain", "gain g_m/g_ds (V/V)"), ("cgd_sat", "C_gd (fF/um)"),
                ("i_on_iso", "I_on,iso (uA/um)"), ("dv_iso", "dV_iso (V)"), ("phi_m", "phi_m (eV)"),
-               ("qf", "Q_f (cm^-2)"), ("dit", "D_it (cm^-2/eV)"), ("y_leak", "y_leak (nm)"),
+               ("eot", "EOT (nm)"), ("qf", "Q_f (cm^-2)"), ("dit", "D_it (cm^-2/eV)"), ("y_leak", "y_leak (nm)"),
                ("lmet_leak", "L_met,leak (nm)")]
 BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on (uA/um)", "I_off (uA/um)",
               "g_m,max (uS/um)", "f_T (GHz)", "g_m/I_D max (1/V)", "C_gg (fF/um)", "g_ds (uS/um)",
@@ -72,9 +72,12 @@ BAR_PANELS = ["V_t,lin (V)", "V_t,sat (V)", "SS (mV/dec)", "DIBL (mV/V)", "I_on 
 
 def load(path) -> dict:
     import yaml
+
+    from .doping_lib import deck_path
+    path = deck_path(path)            # decks/doping_variants.yaml also works outside the repository
     if not pathlib.Path(path).is_file():
-        raise ValueError(f"deck {path} not found (write the YAML file first; see decks/doping_variants.yaml "
-                         "for an example)")
+        raise ValueError(f"deck {path} not found (write the YAML file first; see the example decks: "
+                         "pmmd decks, or pmmd decks --copy DIR)")
     with open(path, encoding="utf-8") as f:
         # every scalar stays text, exactly as written: YAML 1.1 would read 0:1:0.5 as the
         # base-60 number 60.5 and some exponents as text; pmmd parses the values itself

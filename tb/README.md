@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (135 cases, 655 checks)
+## Cases (139 cases, 664 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -117,7 +117,10 @@ bash scripts/premerge.sh --install-hook   # run --quick automatically before eve
 ```
 
 Repository checks: generated files (`logs/`, `sim-results/`, `tb-results/`, `test-results/`) must not
-be tracked, no merge-conflict markers, `pmmd` installed from this checkout, Python 3.10 or newer;
+be tracked, no merge-conflict markers, `pmmd` installed from this checkout, Python 3.10 or newer,
+and your branch must not have split from GitHub's (locally premerge first fetches `origin/<branch>`;
+commits on both sides, e.g. after amending a pushed commit, would make the push be rejected, so it
+stops in about a second with `run git sync`; `--no-fetch` skips the fetch when offline);
 warnings for whitespace errors, uncommitted changes, being on `main`, being behind `origin`, and
 `src/` changes without a CHANGELOG entry. Everything is saved in `test-results/premerge_<time>/`
 (`report.md` with the step table, testbench report and the CSV tables of the workflow, compact and ac

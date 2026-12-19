@@ -10,7 +10,7 @@ import pytest
 from pmmd import cli, doping_lib, doping_plots as dp
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LIB = ROOT / "decks" / "doping_types.yaml"
+LIB = ROOT / "src" / "pmmd" / "decks" / "doping_types.yaml"
 
 
 def _variant(name, na=1e18, lmet=80.0, extra=0.0):

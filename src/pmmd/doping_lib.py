@@ -1,4 +1,5 @@
-"""Library of named doping types, read from a YAML file (default ``decks/doping_types.yaml``).
+"""Library of named doping types, read from a YAML file (default ``decks/doping_types.yaml``,
+shipped inside the package).
 
 A doping type is a reusable device recipe: extra doping profiles plus device options. Any
 device command takes one with ``--doping-type NAME``::
@@ -21,8 +22,9 @@ Precedence: options given on the command line win over the type's options, which
 the defaults. The type's profiles come first and ``--dope`` profiles are added to them.
 
 The library is found in this order: ``--doping-lib FILE``, ``$PMMD_DOPING_LIB``,
-``./decks/doping_types.yaml``, then ``decks/doping_types.yaml`` of the repository this
-package was installed from (editable install).
+``./decks/doping_types.yaml`` (your own copy: ``pmmd decks --copy decks``), then the library
+shipped inside the package (``pmmd/decks/``), so it works after ``pip install`` without the
+repository.
 """
 from __future__ import annotations
 
@@ -30,12 +32,32 @@ import os
 import pathlib
 
 FILE = pathlib.Path("decks") / "doping_types.yaml"
+PACKAGE_DECKS = pathlib.Path(__file__).resolve().parent / "decks"   # example decks shipped in the wheel
+
+
+def deck_path(path) -> pathlib.Path:
+    """A deck or library file: the path as given if it exists, else the deck of that name shipped
+    in the package (``decks/doping_variants.yaml`` and ``doping_variants.yaml`` both find it), else
+    the path as given (the caller reports it missing)."""
+    p = pathlib.Path(path)
+    if p.is_file() or p.is_absolute():
+        return p
+    rel = pathlib.Path(*p.parts[1:]) if p.parts and p.parts[0] == "decks" else p
+    for cand in (PACKAGE_DECKS / rel, PACKAGE_DECKS / p.name):
+        if cand.is_file():
+            return cand
+    return p
+
+
+def shipped_decks() -> list[pathlib.Path]:
+    """Every file shipped in the package's ``decks/`` folder (YAML decks and profile files)."""
+    return sorted(f for f in PACKAGE_DECKS.rglob("*") if f.is_file() and f.name != "__init__.py"
+                  and "__pycache__" not in f.parts)
 
 
 def find(path=None) -> pathlib.Path:
     tried = []
-    for p in (path, os.environ.get("PMMD_DOPING_LIB"), FILE,
-              pathlib.Path(__file__).resolve().parents[2] / FILE):
+    for p in (path, os.environ.get("PMMD_DOPING_LIB"), FILE, PACKAGE_DECKS / FILE.name):
         if p:
             p = pathlib.Path(p)
             tried.append(str(p))

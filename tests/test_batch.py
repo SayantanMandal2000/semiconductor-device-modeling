@@ -110,7 +110,7 @@ def test_batch_idvg_compare_and_failure(tmp_path):
 
 def test_example_deck_is_valid():
     root = pathlib.Path(__file__).resolve().parents[1]
-    argvs = batch.check(batch.load(root / "decks" / "doping_variants.yaml"))
+    argvs = batch.check(batch.load(root / "src" / "pmmd" / "decks" / "doping_variants.yaml"))
     assert len(argvs) == 8 and "baseline" in argvs and "--doping-type=halo_box" in argvs["halo_plus_implant"]
 
 
@@ -190,5 +190,5 @@ def test_missing_deck_is_a_clean_error(tmp_path, capsys):
 
 def test_grid_check_deck_is_valid():
     root = pathlib.Path(__file__).resolve().parents[1]
-    argvs = batch.check(batch.load(root / "decks" / "grid_check.yaml"))
+    argvs = batch.check(batch.load(root / "src" / "pmmd" / "decks" / "grid_check.yaml"))
     assert "--no-refine" in argvs["thin_layer_old"] and "--no-refine" not in argvs["thin_layer_new"]

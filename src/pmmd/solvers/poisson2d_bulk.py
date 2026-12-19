@@ -208,6 +208,39 @@ def _sharp_edges(prof) -> tuple[list[float], list[float], bool, bool]:
     return [], [], False, False
 
 
+K_SIO2 = 3.9                       # SiO2 relative permittivity: the reference of EOT
+
+
+def _gate_layers(stack, tox, kdiel) -> list[tuple[float, float]]:
+    """The gate dielectric as [(k, thickness cm), ...] from the silicon up; checked."""
+    layers = [(float(kdiel), float(tox))] if stack is None else [(float(k), float(th)) for k, th in stack]
+    if not layers:
+        raise ValueError("the gate stack needs at least one layer")
+    for k, th in layers:
+        if not k >= 1:
+            raise ValueError(f"gate dielectric constant must be >= 1, got {k:g}")
+        if not th > 0:
+            raise ValueError(f"gate dielectric thickness must be > 0, got {th * 1e7:g} nm")
+    return layers
+
+
+def _oxide_mesh(layers, ny_ox) -> tuple[np.ndarray, np.ndarray]:
+    """Oxide node positions (from the gate at y = -t_total down to the interface y = 0) and the k
+    of each cell. One layer: ny_ox evenly spaced nodes (as before stacks existed). Several: cells
+    shared out by thickness, at least two per layer, a node on every layer boundary."""
+    if len(layers) == 1:
+        k, th = layers[0]
+        return np.linspace(-th, 0, ny_ox), np.full(ny_ox - 1, k)
+    total = sum(th for _, th in layers)
+    ys, ks, top = [0.0], [], 0.0
+    for k, th in layers:                                   # silicon up
+        n = max(2, int(round((ny_ox - 1) * th / total)))
+        ys += list(-(top + th * np.arange(1, n + 1) / n))
+        ks += [k] * n
+        top += th
+    return np.array(ys[::-1]), np.array(ks[::-1], dtype=float)
+
+
 class MOS2D:
     """Planar n-MOSFET: gate length L, oxide tox (relative permittivity kdiel), body Na,
     Gaussian-edged n+ source/drain of depth xj and doping Nsd. Potentials are referenced
@@ -224,11 +257,17 @@ class MOS2D:
            Q_it = -q dit (E_F - E_i) = -q dit (psi - phi_n) at each interface node (traps in
            equilibrium with the electrons). Raises SS by q dit / C_ox and V_t by about
            q dit phi_F / C_ox (n-channel).
+    stack  layered gate dielectric, a list of (k, thickness in cm) from the silicon up, e.g.
+           [(3.9, 0.5e-7), (22, 2e-7)] = 0.5 nm SiO2 interlayer under 2 nm HfO2. Replaces tox and
+           kdiel (tox becomes the total physical thickness). Each layer is meshed with its own
+           permittivity (at least two cells per layer, nodes on every layer boundary), so
+           C_ox = eps_0 / sum(t_i / k_i) = 3.9 eps_0 / EOT, EOT = sum(t_i 3.9 / k_i).
+           Attributes: layers, eot, cox, kd (k of the layer on the silicon).
     """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
-                 body_type="p", doping=None, refine=True, qf=0.0, dit=0.0):
+                 body_type="p", doping=None, refine=True, qf=0.0, dit=0.0, stack=None):
         s = self
         if not sig > 0:
             raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
@@ -243,7 +282,11 @@ class MOS2D:
             raise ValueError(f"interface-trap density dit must be >= 0, got {dit}")
         s.qf, s.dit = float(qf), float(dit)
         s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
-        s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, kdiel, xj
+        s.layers = _gate_layers(stack, tox, kdiel)
+        tox = sum(th for _, th in s.layers)                 # total physical thickness
+        s.eot = sum(th * K_SIO2 / k for k, th in s.layers)  # equivalent SiO2 thickness
+        s.cox = K_SIO2 * EPS0 / s.eot                       # F/cm^2
+        s.L, s.tox, s.Na, s.kd, s.xj = L, tox, Na, s.layers[0][0], xj
         s.xs, s.xd = lsd, lsd + L
         if hc is None:
             hc = 0.5e-7 if L < 100e-7 else 1e-7
@@ -266,7 +309,9 @@ class MOS2D:
         s.grid_added, s.grid_unresolved = 0, []
         if extra and refine:
             s.x, ys = s._refine_grid(s.x, ys, extra)
-        s.y = np.concatenate([np.linspace(-tox, 0, ny_ox), ys[1:]])
+        yo, ko = _oxide_mesh(s.layers, ny_ox)
+        s.y = np.concatenate([yo, ys[1:]])
+        s.cell_k = np.concatenate([ko, np.zeros(len(ys) - 1)])     # k of each oxide cell (0 = silicon)
         s.X, s.Y = np.meshgrid(s.x, s.y, indexing="ij")
         s.si = s.Y > -1e-12
         s.nd, s.na = sum_species(base, s.X, s.Y)
@@ -276,8 +321,6 @@ class MOS2D:
             s.nd, s.na = s.nd + nd, s.na + na
         s.net = s.nd - s.na
         s.dtot = s.net + 2 * s.na                     # N_D + N_A (doping-dependent mobility)
-        ed = kdiel * EPS0
-        s.eps = np.where(s.Y > 1e-12, EPS_SI, np.where(s.Y < -1e-12, ed, 0.5 * (EPS_SI + ed)))
         s.ov = ov
         s.nx, s.ny = len(s.x), len(s.y)
         s._build()
@@ -330,16 +373,18 @@ class MOS2D:
         hx, hy = np.diff(x), np.diff(y)
         wx = np.zeros(nx); wx[:-1] += hx / 2; wx[1:] += hx / 2
         wy = np.zeros(ny); wy[:-1] += hy / 2; wy[1:] += hy / 2
-        # permittivity of each edge = the material it lies in: a vertical edge is all oxide or all
-        # silicon; a horizontal edge on the interface row has half a cell of each above and below,
+        # permittivity of each edge = the material it lies in: a vertical edge lies in one cell (one
+        # oxide layer, or silicon); a horizontal edge on a row where two materials meet (Si/oxide
+        # interface, or a boundary between oxide layers) has half a cell of each above and below,
         # weighted by their heights (a node average would put eps of ~(ox+si)/2 into the last
         # oxide cell and make C_ox several % too large)
-        ed, ymid = s.kd * EPS0, 0.5 * (y[:-1] + y[1:])
-        ey = np.broadcast_to(np.where(ymid < 0, ed, EPS_SI)[None, :], (nx, ny - 1))
-        j_if = int(np.argmin(np.abs(y)))
-        er = np.where(y > 1e-12, EPS_SI, ed).astype(float)
-        if 0 < j_if < ny - 1:
-            er[j_if] = (ed * hy[j_if - 1] + EPS_SI * hy[j_if]) / (hy[j_if - 1] + hy[j_if])
+        ec = np.where(s.cell_k > 0, s.cell_k * EPS0, EPS_SI)        # each cell row
+        ey = np.broadcast_to(ec[None, :], (nx, ny - 1))
+        er = np.empty(ny)
+        er[0], er[-1] = ec[0], ec[-1]
+        a_, b_ = ec[:-1], ec[1:]
+        er[1:-1] = np.where(a_ == b_, a_, (a_ * hy[:-1] + b_ * hy[1:]) / (hy[:-1] + hy[1:]))
+        s.eps = np.broadcast_to(er[None, :], (nx, ny))             # permittivity at the nodes (F/cm)
         ex = np.broadcast_to(er[None, :], (nx - 1, ny))
         I, J = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
         rows, cols, vals = [], [], []

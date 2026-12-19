@@ -12,7 +12,7 @@ from pmmd.solvers.poisson2d_bulk import MOS2D
 
 NM = 1e-7
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LIB = ROOT / "decks" / "doping_types.yaml"
+LIB = ROOT / "src" / "pmmd" / "decks" / "doping_types.yaml"
 
 
 def _args(*argv):

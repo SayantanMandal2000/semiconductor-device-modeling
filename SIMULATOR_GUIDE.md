@@ -147,7 +147,7 @@ flowchart TB
     subgraph dev["Planar bulk n-MOSFET (cross-section)"]
       direction TB
       G["Gate (work function --phi-m)"]
-      OX["Oxide, thickness --tox"]
+      OX["Gate dielectric: --tox (SiO2)<br/>or --gate-stack / --eot (high-k)"]
       subgraph si["Silicon, depth --depth"]
         direction LR
         SRC["n+ source<br/>--Nsd, --xj"] --- CH["channel, length --L<br/>body --Na / --body-type<br/>+ --dope profiles"] --- DRN["n+ drain<br/>--Nsd, --xj"]
@@ -162,7 +162,9 @@ Every command accepts the same device and model options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--L` | 100nm | gate length |
-| `--tox` | 2nm | oxide thickness |
+| `--tox` | 2nm | SiO₂ gate oxide thickness |
+| `--gate-stack LAYERS` | none | layered gate dielectric from the silicon up, e.g. `SiO2:0.5nm,HfO2:2nm` (see [High-k](#high-k-gate-stack-and-eot)) |
+| `--eot` | none | equivalent oxide thickness: alone = SiO₂ of that thickness; with `--gate-stack` the top layer is sized to reach it |
 | `--Na`, `--body-doping` | 1e18 | body doping, cm⁻³ |
 | `--body-type` | p | body dopant type (p = n-MOSFET) |
 | `--dope SPEC` | none | extra doping profile, repeatable (see [Doping](#4-doping)) |
@@ -244,15 +246,101 @@ then uses the nearest listed material and prints the V_t it gives:
 ```
   --vt-target 0.3 V (V_t,sat): it was -0.0490 V with phi_m = 4.050 eV; phi_m = 4.399 eV gives the target (nearest gate: TaN (4.40 eV))
   --snap-gate: using TaN (4.40 eV): expected V_t,sat = 0.301 V
-``` When V_t,lin is above half of V_on (designs keep it near
+```
+
+When V_t,lin is above half of V_on (designs keep it near
 0.2–0.35 V_DD), a warning says how much overdrive is left and which φ_m would give V_t = 0.3 V.
 
 Q_f and D_it are sheet charges on the interface row of the mesh, in the Poisson equation and
 its Newton Jacobian; the traps follow the local surface potential and the electron
 quasi-Fermi level, so they also act in the off state (SS) and along the channel. Good
 thermal oxides have D_it ≈ 1e10 and Q_f ≈ 1e10 cm⁻²; damaged or high-k interfaces 1e11–1e12.
-Not modelled yet: poly depletion, high-k dielectric constants other than `kdiel`, trap
-dynamics (the traps are always in equilibrium).
+Not modelled yet: poly depletion, trap dynamics (the traps are always in equilibrium).
+For high-k dielectrics see the next section.
+
+### High-k gate stack and EOT
+
+Below about 1.2 nm of SiO₂ the gate leaks too much (direct tunnelling grows about ×10 per
+0.2 nm thinner). A dielectric with a higher k gives the same capacitance from a physically
+thicker film, so the gate keeps its control of the channel but the tunnelling barrier is
+wider. Real stacks keep a thin SiO₂ interlayer (≈0.5 nm) on the silicon for a clean interface,
+with the high-k film (HfO₂) on top.
+
+The layers are capacitors in series:
+
+```
+C_ox = eps_0 / sum(t_i / k_i) = 3.9 eps_0 / EOT,      EOT = sum(t_i * 3.9 / k_i)
+```
+
+EOT (equivalent oxide thickness) is the SiO₂ thickness with the same C_ox. Example:
+0.5 nm SiO₂ + 2 nm HfO₂ (k 22) has EOT = 0.5 + 2 × 3.9/22 = 0.855 nm, from 2.5 nm of
+material. EOT, not physical thickness, sets the long-channel electrostatics: V_t, SS, body
+effect, and the V_t shift of Q_f and D_it (−qQ_f/C_ox and qD_it/C_ox use this C_ox).
+
+```bash
+pmmd extract --gate-stack SiO2:0.5nm,HfO2:2nm                # stack listed from the silicon up
+pmmd extract --gate-stack SiO2:0.5nm,HfO2:2nm --eot 0.8nm    # HfO2 sized for EOT 0.8 nm
+pmmd extract --eot 1nm                                       # same as --tox 1nm
+pmmd extract --gate-stack SiO2:0.5nm,k18:2nm                 # any k
+pmmd sweep --param eot --values 0.7,1.0,1.4nm --gate-stack SiO2:0.5nm,HfO2:2nm --L 60nm
+```
+
+Dielectrics (typical k; they depend on the deposition, phase and anneal):
+
+| Material | SiO2 | Si3N4 | Al2O3 | HfSiO | Y2O3 | HfO2 | ZrO2 | La2O3 | TiO2 |
+|---|---|---|---|---|---|---|---|---|---|
+| k | 3.9 | 7.5 | 9 | 11 | 15 | 22 | 25 | 27 | 80 |
+
+Rules: `--tox` is plain SiO₂, so it cannot be combined with `--gate-stack` or `--eot`. With
+`--gate-stack` and `--eot`, the top (gate-side) layer is made as thick as needed and the
+layers under it are kept; the EOT must be above the EOT of those lower layers. Runs with a
+stack print it, gate side first (`gate stack HfO2 2 nm / SiO2 0.5 nm (EOT 0.855 nm)`), and
+`extract` adds an `eot` row to `figures_of_merit.csv` (batch: column `EOT (nm)`).
+`eot` is sweepable; ADE takes `gate_stack` and `eot` as design variables (they replace
+`tox`).
+
+**In the solver.** Each layer is meshed with its own permittivity, with at least two cells per
+layer and a node on every layer boundary. A horizontal edge on a boundary row takes the
+height-weighted permittivity of the half cells above and below, the same rule as the Si/SiO₂
+interface. Gauss's law at the silicon (`mueff`) uses the k of the layer touching the
+silicon. A single SiO₂ layer is meshed exactly as before, so all earlier results are unchanged.
+
+**Check: same EOT, same device** (EOT 1 nm: 1 nm SiO₂ against 0.5 nm SiO₂ + 2.82 nm HfO₂,
+N_A = 1e18):
+
+| L | quantity | 1 nm SiO₂ | SiO₂ + HfO₂ | why |
+|---|---|---|---|---|
+| 1 µm | V_t,lin | 0.096 V | 0.096 V | EOT sets the electrostatics |
+| 1 µm | SS | 66.2 mV/dec | 66.2 mV/dec | |
+| 1 µm | C_gg at V_on | 23.75 fF/µm | 23.88 fF/µm | +0.5 %: more fringing to the S/D through the thicker film |
+| 50 nm | DIBL | 68.8 mV/V | 69.5 mV/V | fringe-induced barrier lowering (FIBL): the drain field reaches the channel through the thick high-k |
+| 50 nm | I_off | 11.7 µA/µm | 12.0 µA/µm | same |
+
+**EOT scaling** at L = 60 nm (0.5 nm SiO₂ interlayer, HfO₂ sized for each EOT):
+
+```
+$ pmmd sweep --param eot --values 0.7,1.0,1.4nm --gate-stack SiO2:0.5nm,HfO2:2nm --L 60nm
+eot (nm)  V_t,lin (V)  V_t,sat (V)  SS (mV/dec)  DIBL (mV/V)  I_on (uA/um)  I_off (uA/um)  I_on/I_off
+     0.7       -0.096       -0.128         67.4         33.4          2950            6.5         454
+       1       -0.068       -0.110         69.9         43.7          2056           3.18         647
+     1.4       -0.032       -0.088         73.5         59.3          1440           1.41    1.02e+03
+```
+
+A thinner EOT gives the gate more control: SS and DIBL improve and I_on rises (more charge
+per volt). V_t falls because the depletion charge costs less gate voltage (Q_dep/C_ox), so
+I_off rises here at a fixed gate: for a fair comparison set V_t with `--vt-target` or compare at
+equal I_off (`--iso-ioff`). (The n⁺-poly default gate gives negative V_t on this body; use
+`--gate TiN` for a realistic one.)
+
+FIBL grows when the physical thickness is no longer small against L, and for very high k
+(TiO₂): that is why the interlayer and moderate k (HfO₂) are used, not the highest k.
+
+Not modelled: gate leakage current (the point of high-k; no tunnelling model here), the
+mobility loss from remote phonon and Coulomb scattering in high-k stacks (lower `--mu0` to
+mimic it), Fermi-level pinning and dipoles that shift V_FB with high-k (use `--phi-m`),
+charge trapped in the bulk of the high-k (`--qf` puts charge at the Si interface only),
+quantum confinement of the inversion layer (the electrical thickness CET is larger than EOT by
+about 0.3–0.4 nm in real devices).
 
 ## 4. Doping
 
@@ -1416,6 +1504,9 @@ bash scripts/premerge.sh --quick           # lint + fast pytest + smoke (~6 min)
 bash scripts/premerge.sh                   # what CI runs on a push (~25 min)
 bash scripts/premerge.sh --full            # everything (~35 min)
 ```
+Premerge first fetches your branch from GitHub and stops at once if your branch has split from
+it (a push would be rejected): run `git sync` (`git fetch origin && git rebase origin/mosfet`),
+then premerge again. See [docs/INSTALL_AND_RELEASE.md](docs/INSTALL_AND_RELEASE.md#8-troubleshooting).
 See [tb/README.md](tb/README.md) for the testbench cases and check types.
 
 After a deliberate change of the physics or the numerics that moves results:

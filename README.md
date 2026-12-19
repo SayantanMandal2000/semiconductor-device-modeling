@@ -64,7 +64,8 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `decks` | list the example decks shipped with the package; `--copy DIR` to edit your own |
 
 Models: mobility `constant`, `doping` (Caughey-Thomas), `field` (vertical field) or `full`,
-with velocity saturation; temperature; gate work function; body bias.
+with velocity saturation; temperature; gate work function, oxide charge, interface traps and
+high-k gate stacks (`--gate-stack SiO2:0.5nm,HfO2:2nm`, `--eot`); body bias.
 
 **[Read the simulator guide →](SIMULATOR_GUIDE.md)**: how it works, every option, every
 command with real output and plots, workflows and troubleshooting.

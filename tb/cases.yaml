@@ -3785,3 +3785,40 @@ cases:
   - csv_value: {file: fair.csv, column: 'I_on raw (%)', row: 1, expected: -45.9, abs: 1.0}
   - csv_value: {file: fair.csv, column: 'equal V_t,sat (%)', row: 1, expected: 1.2, abs: 1.0}
   - csv_value: {file: fair.csv, column: 'equal I_off (%)', row: 1, expected: 1.1, abs: 1.0}
+- id: decks_shipped
+  tags:
+  - smoke
+  - cli
+  description: the example decks are shipped in the package; pmmd decks lists them and --copy writes an editable set
+  args: [decks, --copy, decks]
+  checks:
+  - exit_code: 0
+  - stdout_contains: copied 4 file(s)
+  - files: [decks/doping_types.yaml, decks/doping_variants.yaml, decks/grid_check.yaml, decks/profiles/sims_boron_punch_stop.csv]
+- id: batch_shipped_deck
+  tags:
+  - smoke
+  - cli
+  description: a shipped batch deck is found by its decks/ path from any folder (the case folder has no decks/)
+  args: [batch, decks/doping_variants.yaml, --check]
+  checks:
+  - exit_code: 0
+  - stdout_contains: deck OK
+- id: high_k_stack
+  tags:
+  - smoke
+  - cli
+  description: a SiO2 + HfO2 gate stack is accepted, sized to the EOT and described gate side first
+  args: [doping, --gate-stack, 'SiO2:0.5nm,HfO2:4nm', --eot, 1nm]
+  checks:
+  - exit_code: 0
+  - stdout_contains: gate stack HfO2 2.82 nm / SiO2 0.5 nm (EOT 1 nm)
+- id: high_k_tox_conflict
+  tags:
+  - smoke
+  - cli
+  description: --tox (plain SiO2) together with --gate-stack is rejected
+  args: [doping, --tox, 1nm, --gate-stack, 'HfO2:2nm']
+  checks:
+  - exit_code: 2
+  - stderr_contains: --tox sets a plain SiO2
