@@ -2145,6 +2145,138 @@ def cmd_plot(a) -> int:
     return 0
 
 
+VARIATION_OWN = {"--vary", "-n", "--samples", "--seed", "-j", "--jobs", "--no-sensitivity", "--timeout", "--out",
+                 "--log-dir", "--no-plot", "--show", "--no-show", "--format", "--dpi", "--keep-going"}
+
+
+def cmd_variation(a) -> int:
+    """Monte Carlo process variation: extract over random devices, statistics, sensitivities."""
+    import concurrent.futures as cf
+    import math
+
+    from . import batch, variation as var
+    specs = var.parse_vary(a.vary)
+    names = {sp.name for sp in specs}
+    if "tox" in names and (a.gate_stack or a.eot is not None):
+        raise ValueError("--vary tox: the oxide is set by --gate-stack / --eot; vary eot instead")
+    if "eot" in names and a.tox is not None:
+        raise ValueError("--vary eot: the oxide is set by --tox; vary tox instead")
+    if a.samples < 2:
+        raise ValueError("-n must be at least 2 samples")
+    layers = gate_layers(a)
+    base = {"L": a.L, "tox": a.tox if a.tox is not None else (None if (a.gate_stack or a.eot is not None)
+                                                              else layers[0][2]),
+            "eot": eot_of(layers), "xj": a.xj, "Na": a.Na,
+            "phi_m": gate_phi_m(a) if gate_phi_m(a) is not None else GATES["n+poly"],   # the default gate
+            "mu0": a.mu0,
+            "qf": getattr(a, "qf", 0.0), "dit": getattr(a, "dit", 0.0), "T": a.T}
+    var.check(specs, base)
+    dev_argv = var.strip_options(ARGV[1:], a._parser, VARIATION_OWN, drop_gate="phi_m" in names)
+    if "phi_m" in names and a.gate is not None:
+        dev_argv.append(f"--phi-m={base['phi_m']:.10g}")        # the gate material, as a number to vary
+    samples = var.draw(specs, base, a.samples, a.seed)
+    runs = {"nominal": []}
+    if not a.no_sensitivity:
+        for sp in specs:
+            s = var.sigma_abs(sp, base[sp.name])
+            runs[f"plus_{sp.name}"] = var.overrides({sp.name: base[sp.name] + s})
+            runs[f"minus_{sp.name}"] = var.overrides({sp.name: base[sp.name] - s})
+    width = len(str(a.samples))
+    for i, sv in enumerate(samples, 1):
+        runs[f"mc_{i:0{width}d}"] = var.overrides(sv)
+    out = a.out or pathlib.Path("sim-results") / f"variation_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+    (out / "runs").mkdir(parents=True, exist_ok=True)
+    jobs = max(1, min(a.jobs, len(runs)))
+    say(f"process variation: {', '.join(sp.text() for sp in specs)} (1 sigma, Gaussian cut at 3 sigma, "
+        f"seed {a.seed})  |  {describe(a)}")
+    say(f"{a.samples} Monte Carlo samples + nominal" + ("" if a.no_sensitivity else f" + {2 * len(specs)} "
+        "sensitivity runs (+-1 sigma)") + f" = {len(runs)} extract runs, {jobs} job(s) -> {out}")
+    # the nominal device first: it must work, and its time sets the timeout of the others
+    nom = batch._run_one("nominal", ["extract", *dev_argv], out / "runs", a.log_dir, True)
+    if nom["rc"] not in (0, NO_OFF_STATE):
+        raise ValueError(f"the nominal device failed: {nom['error']} (see {out / 'runs' / 'nominal'})")
+    timeout = None if a.timeout == 0 else (a.timeout or max(60.0, 5 * nom["time_s"]))
+    say(f"  nominal done in {nom['time_s']:.0f} s" + (f"; a run taking more than {timeout:.0f} s is stopped and "
+                                                       "left out (--timeout)" if timeout else ""))
+    res, done, step = {"nominal": nom}, 1, max(1, len(runs) // 10)
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        futs = {ex.submit(batch._run_one, n, ["extract", *dev_argv, *ov], out / "runs", a.log_dir, True, timeout): n
+                for n, ov in runs.items() if n != "nominal"}
+        for f in cf.as_completed(futs):
+            r = f.result(); res[r["variant"]] = r; done += 1
+            if done % step == 0 or done == len(runs):
+                say(f"  {done}/{len(runs)} runs done")
+    fom = {n: var.read_fom(out / "runs" / n) for n in runs}
+    failed = [n for n in runs if res[n]["rc"] not in (0, NO_OFF_STATE) or not fom[n]]
+    if "nominal" in failed:
+        raise ValueError(f"the nominal device failed: {res['nominal']['error']} (see {out / 'runs' / 'nominal'})")
+    rows = []
+    for i, sv in enumerate(samples, 1):
+        n = f"mc_{i:0{width}d}"
+        if n in failed:
+            continue
+        rows.append({**fom[n], **{"_" + k: v for k, v in sv.items()}})
+    if failed:
+        more = " ..." if len(failed) > 8 else ""
+        slow = sum(res[n]["rc"] == batch.TIMED_OUT for n in failed)
+        why = f" ({slow} timed out)" if slow else ""
+        say(f"  {len(failed)} run(s) failed{why} and are left out: {', '.join(failed[:8])}{more}")
+    no_sens = [sp.name for sp in specs if not a.no_sensitivity
+               and ({f"plus_{sp.name}", f"minus_{sp.name}"} & set(failed))]
+    if no_sens:
+        say(f"  no sensitivity for {', '.join(no_sens)}: its +-1 sigma run failed (the statistics are not affected)")
+    if len(rows) < 2:
+        raise ValueError("fewer than 2 Monte Carlo samples succeeded: no statistics")
+    hdr = ["sample"] + [f"{sp.name}" + (" (nm)" if var.PARAMS[sp.name][1] == "length" else "") for sp in specs] \
+        + [f"{k} ({u})" for k, _, u, _ in var.FOMS] + ["status"]
+    body = []
+    for i, sv in enumerate(samples, 1):
+        n = f"mc_{i:0{width}d}"
+        body.append([n] + [sv[sp.name] * (1e7 if var.PARAMS[sp.name][1] == "length" else 1) for sp in specs]
+                    + [fom[n].get(k, math.nan) for k, *_ in var.FOMS]
+                    + ["FAIL" if n in failed else batch._status(res[n]["rc"])])
+    write_csv(out / "samples.csv", hdr, body)
+    st = var.stats(rows, fom["nominal"])
+    sh = ["quantity", "unit", "nominal", "mean", "sigma", "sigma/|mean| (%)", "min", "max", "n"]
+    write_csv(out / "variation_summary.csv", sh, st)
+    say(); say(f"statistics over {len(rows)} samples:")
+    blank = lambda v, f: "" if isinstance(v, float) and not math.isfinite(v) else f.format(v)
+    fm = ["{}", "{}", "{:.4g}", "{:.4g}", "{:.3g}", "{:.3g}", "{:.4g}", "{:.4g}", "{}"]
+    say(table(sh, [[blank(v, f) for v, f in zip(r, fm, strict=True)] for r in st], ["{}"] * len(sh)))
+    say(f"  a sigma from {len(rows)} samples is itself uncertain by about +-{100 / math.sqrt(2 * (len(rows) - 1)):.0f}%"
+        " (1 sigma); more samples (-n) narrow it")
+    sens = []
+    if not a.no_sensitivity:
+        plus = {sp.name: ({} if sp.name in no_sens else fom[f"plus_{sp.name}"]) for sp in specs}
+        minus = {sp.name: ({} if sp.name in no_sens else fom[f"minus_{sp.name}"]) for sp in specs}
+        sens = var.sensitivities(specs, plus, minus)
+        mc_sigma = {r[0]: r[4] for r in st}
+        for r in sens:
+            r.append(mc_sigma.get(r[0], math.nan) if r[2].startswith("all") else math.nan)
+        sh2 = ["quantity", "unit", "parameter (1 sigma)", "change per +1 sigma", "share of variance (%)",
+               "Monte Carlo sigma"]
+        write_csv(out / "sensitivity.csv", sh2, sens)
+        say(); say("sensitivity, one parameter at a time (change per +1 sigma; linear RSS vs Monte Carlo sigma):")
+        keep = [r for r in sens if r[0] in ("V_t,lin", "V_t,sat", "SS", "DIBL", "log10 I_on", "log10 I_off")]
+        fm2 = ["{}", "{}", "{}", "{:+.3g}", "{:.0f}", "{:.3g}"]
+        say(table(sh2, [[blank(v, f) for v, f in zip(r, fm2, strict=True)] for r in keep], ["{}"] * len(sh2)))
+        top = max((r for r in sens if r[0] == "V_t,sat" and not r[2].startswith("all") and math.isfinite(r[4])),
+                  key=lambda r: r[4], default=None)
+        if top:
+            say(f"  V_t,sat spread is dominated by {top[2]} ({top[4]:.0f}% of the variance)")
+    if not a.no_plot:
+        title = f"{describe(a).split(',')[0]}: {', '.join(sp.text() for sp in specs)}, {len(rows)} samples"
+        files = var.plots(out, rows, fom["nominal"], specs, sens, title, bool(SHOW.get("backend")), save_fig)
+        say(); say("plots:   " + ", ".join(f.name for f in files if f.suffix == ".png"))
+        if SHOW and files:
+            from .plotting import show as display
+            if not SHOW["backend"]:
+                say(f"plots:   {SHOW['reason']}")
+            display.show([f for f in files if f.suffix == ".png"], SHOW["backend"], say)
+    say(); say(f"results: {out}")
+    return 0
+
+
 def cmd_decks(a) -> int:
     """List the example decks shipped with the package, or copy them to a folder to edit."""
     import shutil
@@ -2358,6 +2490,24 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--wide", action="store_true", help="print every column of the summary (default: what fits)")
     add_doping_view_args(s, groups=False)
     s.set_defaults(func=cmd_batch, command_name="batch")
+
+    from .variation import PARAMS as VARY_PARAMS
+    s = sub.add_parser("variation", aliases=["mc"],
+                       help="process variation: Monte Carlo over L, t_ox/EOT, N_A, phi_m, ...; sigma of V_t, I_on, "
+                            "I_off and which parameter matters")
+    add_device_args(s); fom_args(s)                     # every sample is an extract run: same options
+    s.add_argument("--vary", required=True, metavar="LIST",
+                   help="parameters and their 1-sigma spread: L=3%%,tox=2%%,Na=5%%,phi_m=20mV (relative %% or "
+                        "absolute: L=2nm, Na=5e16); can vary " + ", ".join(VARY_PARAMS))
+    s.add_argument("-n", "--samples", type=int, default=50, help="Monte Carlo samples (default 50)")
+    s.add_argument("--seed", type=int, default=1, help="random seed: the same seed gives the same samples (default 1)")
+    s.add_argument("-j", "--jobs", type=int, default=1, help="runs in parallel (default 1)")
+    s.add_argument("--no-sensitivity", action="store_true",
+                   help="skip the +-1 sigma runs per parameter (no sensitivity table)")
+    s.add_argument("--timeout", type=float, default=None,
+                   help="stop a run after this many seconds and leave it out (default: 5x the nominal run, at "
+                        "least 60 s; 0 = never)")
+    s.set_defaults(func=cmd_variation, _parser=s)
 
     s = sub.add_parser("plot", help="redraw or overlay saved runs from their CSV files (no simulation)")
     s.add_argument("runs", nargs="+", help="result folders of earlier runs (sim-results/...)")

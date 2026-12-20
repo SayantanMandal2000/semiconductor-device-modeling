@@ -1027,6 +1027,7 @@ there the design variables are explicit options and so win over the type's optio
 | `maps` | 2D maps (potential, n, p, field, current with flow lines, φ_n, E_c, doping); cutlines; GIF | maps.png, fields.npz, cut_*.csv, cuts.png | 15 s |
 | `bands` | band diagrams through the gate stack and along the channel, several biases; GIF | bands.png, bands_*.csv | 5 s |
 | `plot` | redraw or overlay saved runs from their CSV files (no simulation) | plot_*.png | 2 s |
+| `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, SS, I_on, I_off; which parameter matters | variation.png, samples.csv, sensitivity.csv | 1 extract per sample |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
 | `mueff` | effective mobility versus effective field | mueff.csv/png | 30 s |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T | ac.csv/png | 40 s |
@@ -1399,6 +1400,86 @@ Output folder: one results folder per variant, `summary.csv`, `doping_compare.pn
   marked `FAIL` in the summary (see `<variant>/stderr.txt`) and `batch` exits with 1.
 
 ---
+
+### 5.12 `variation`: process variation (Monte Carlo)
+
+Real devices are not all the same: gate length, oxide thickness, doping and the gate work
+function (metal grains) vary from device to device. `variation` draws random devices around
+the nominal one and reports how much V_t, SS, DIBL, I_on and I_off spread, and which parameter
+causes most of it.
+
+```bash
+pmmd variation --L 60nm --gate TiN --vary L=3%,tox=2%,Na=5%,phi_m=20mV -n 100 -j 4
+pmmd mc --gate-stack SiO2:0.5nm,HfO2:2nm --vary eot=2%,phi_m=30mV -n 50 -j 4      # same command
+```
+
+`--vary` gives each parameter's 1-sigma spread, relative (`3%`) or absolute in its unit
+(`L=2nm`, `tox=0.05nm`, `Na=5e16`, `phi_m=20mV`). It can vary L, tox, eot, xj, Na, phi_m, mu0, qf,
+dit, T. Every sample draws each parameter independently from a Gaussian cut at ±3σ (a positive
+parameter must stay positive there); `--seed` makes the samples repeatable (default 1). A sample
+is one `pmmd extract` run of that device (all device and extract options apply), run `-j` at a
+time; varying `phi_m` with `--gate X` uses the gate's work function as the nominal value.
+
+Besides the `-n` samples it runs the nominal device and, for each varied parameter, the device
+at +1σ and −1σ with the others nominal (skip with `--no-sensitivity`). Half the difference is
+that parameter's change per 1σ; squared and added (RSS) they estimate the spread linearly, and
+each square's share says which parameter matters most. When the device is close to linear in
+the parameters the RSS matches the Monte Carlo σ; a large difference means strong
+nonlinearity (short channels near punch-through) and the Monte Carlo value is the one to use.
+
+Output, in `sim-results/variation_<time>/`:
+
+| File | Contents |
+|---|---|
+| `variation_summary.csv` | per figure of merit: nominal, mean, σ, σ/mean, min, max, n; currents also as log10 (σ in decades) |
+| `sensitivity.csv` | per figure of merit and parameter: change per +1σ, share of the variance, RSS, Monte Carlo σ |
+| `samples.csv` | every sample: the drawn parameters, its figures of merit, status |
+| `variation.png` | histograms with nominal, mean and ±σ band |
+| `ion_ioff_cloud.png` | I_on against I_off of every sample, coloured by the first varied parameter |
+| `sensitivity.png` | share of the variance of V_t,sat, log I_on and log I_off per parameter |
+| `runs/` | each extract run (nominal, plus_*/minus_*, mc_*) |
+
+Example (a small run, L = 1 µm, n⁺-poly gate):
+
+```
+$ pmmd variation --L 1um --vary L=3%,Na=5%,phi_m=20mV -n 8 -j 2 --vg-step 0.1
+statistics over 8 samples:
+   quantity    unit    nominal       mean     sigma  sigma/|mean| (%)        min        max  n
+    V_t,lin       V     0.2628     0.2701    0.0128              4.73     0.2515     0.2914  8
+         SS  mV/dec      72.53      72.54     0.297              0.41      72.08      72.88  8
+log10 I_off     dec     -4.481     -4.587     0.185                       -4.896     -4.319  8
+  a sigma from 8 samples is itself uncertain by about +-27% (1 sigma); more samples (-n) narrow it
+
+sensitivity, one parameter at a time (change per +1 sigma; linear RSS vs Monte Carlo sigma):
+    V_t,sat       V                 L 3%             +0.00113                      0
+    V_t,sat       V                Na 5%             +0.00869                     17
+    V_t,sat       V          phi_m 20 mV              +0.0192                     83
+    V_t,sat       V     all (linear RSS)              +0.0211                    100             0.0132
+  V_t,sat spread is dominated by phi_m 20 mV (83% of the variance)
+```
+
+V_t follows φ_m almost 1:1 (+19 mV per +20 mV) and N_A by +8.7 mV per 5 %; a 3 % change of a
+1 µm gate does nothing to V_t. I_off spreads by 0.19 decade ≈ σ(V_t)/SS. With 8 samples the Monte
+Carlo σ (13 mV) is uncertain by ±27 % and comes out below the linear estimate (21 mV); use 50–100
+samples for a firm number.
+
+Reading it: σ(V_t) of tens of mV is typical of short devices; I_off spreads over decades
+because it depends exponentially on V_t (σ(log₁₀ I_off) ≈ σ(V_t)/SS). If φ_m dominates, the
+metal gate grain size is the lever; if L dominates (short channels), lithography control and a
+flatter V_t roll-off; if N_A dominates, the channel doping (random dopants), which is why
+undoped channels (FinFET, FD-SOI) are used.
+
+Time: each sample is a full extract (about 1–2 min); 50 samples with `-j 4` take roughly
+15–30 min. `--vg-step 0.1` halves the bias points at the cost of a few mV of V_t interpolation
+noise. Failed samples are left out of the statistics and listed. The nominal device runs
+first (if it fails, nothing else runs) and sets the timeout: a run taking more than 5× as long
+(at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out. This catches the rare
+device on which the solver stalls: when the off-current is below the solver's noise floor
+(about 10⁻⁹ µA/µm, e.g. a TiN gate on a 1 µm device) the current is numerical noise and the
+bias-step halving cannot converge it. If a ±1σ run fails, that parameter has no sensitivity
+(the statistics are not affected). This is global (die-to-die)
+variation of the given parameters; random dopant fluctuation within one device (Pelgrom
+A_VT/√(WL)) is not simulated, but its σ can be given as a φ_m or Na spread.
 
 ## 6. ADE-style session
 

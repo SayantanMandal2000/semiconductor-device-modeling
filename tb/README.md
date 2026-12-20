@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (142 cases, 672 checks)
+## Cases (143 cases, 674 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|

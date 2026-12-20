@@ -56,6 +56,7 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `maps`, `profile` | 2D maps (ψ, n, p, field, current with flow lines, φ_n, E_c, doping) and cutlines; band edge, charge, velocity and field along the channel |
 | `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
+| `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
 | `mueff` | effective mobility versus effective field |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |

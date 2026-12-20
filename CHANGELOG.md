@@ -10,6 +10,24 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Added: process variation
+- `pmmd variation` (alias `mc`): Monte Carlo over device parameters. `--vary L=3%,tox=2%,Na=5%,phi_m=20mV`
+  (relative or absolute 1-sigma; L, tox, eot, xj, Na, phi_m, mu0, qf, dit, T), Gaussian cut at
+  +-3 sigma, `--seed` for repeatable samples, `-n` samples run as `pmmd extract` `-j` at a time.
+- Statistics of V_t,lin, V_t,sat, SS, DIBL, I_on, I_off (nominal, mean, sigma, sigma/mean,
+  min, max; currents also in decades): `variation_summary.csv`, `samples.csv`.
+- Sensitivity: nominal and +-1 sigma runs per parameter give the change per sigma, the share of
+  the variance and the linear RSS next to the Monte Carlo sigma (`sensitivity.csv`;
+  `--no-sensitivity` to skip); the dominant parameter of V_t,sat is printed.
+- Plots: `variation.png` (histograms), `ion_ioff_cloud.png`, `sensitivity.png`.
+- The nominal device runs first and sets a per-run timeout (5x its time, at least 60 s;
+  `--timeout`); a stalled or failed sample is left out and listed, a failed +-1 sigma run only
+  drops that parameter's sensitivity. The uncertainty of sigma from n samples is printed.
+- All `extract` options apply to the samples (`--vg-step`, `--von`, `--icrit`, ...).
+- batch: `_run_one(..., timeout=)`; a run stopped by its timeout has status "timed out" (exit 124).
+- `tests/test_variation.py` (statistics and sensitivities checked against a linear device model;
+  a real run in the slow tests), testbench case `variation_bad_sigma`, guide section 5.12.
+
 ### Added: plotting
 - `pmmd bands`: band diagrams at several biases: (a) the gate stack zoomed, each dielectric with
   its own bands from its band gap and conduction-band offset (Robertson 2000), gate Fermi

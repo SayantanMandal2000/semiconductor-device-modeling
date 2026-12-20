@@ -3851,3 +3851,12 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: unknown figure format
+- id: variation_bad_sigma
+  tags:
+  - smoke
+  - cli
+  description: a process-variation sigma that reaches zero within 3 sigma is rejected before any run
+  args: [variation, --vary, 'L=50%']
+  checks:
+  - exit_code: 2
+  - stderr_contains: 3 sigma reaches zero

@@ -145,7 +145,10 @@ def check(deck: dict) -> dict[str, list[str]]:
     return out
 
 
-def _run_one(name: str, argv: list[str], out: pathlib.Path, log_dir, no_plot: bool) -> dict:
+TIMED_OUT = 124                 # exit code given to a run stopped by its timeout
+
+
+def _run_one(name: str, argv: list[str], out: pathlib.Path, log_dir, no_plot: bool, timeout=None) -> dict:
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, "-m", "pmmd.cli", *argv, f"--out={d}"]
@@ -155,7 +158,14 @@ def _run_one(name: str, argv: list[str], out: pathlib.Path, log_dir, no_plot: bo
         cmd.append("--no-plot")
     env = dict(os.environ, PMMD_SHOW="0")
     t0 = time.perf_counter()
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:          # the run is killed; keep what it printed
+        out_txt = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        (d / "stdout.txt").write_text(out_txt, encoding="utf-8")
+        (d / "stderr.txt").write_text(f"timed out after {timeout:g} s\n", encoding="utf-8")
+        return {"variant": name, "rc": TIMED_OUT, "time_s": time.perf_counter() - t0, "cmd": cmd,
+                "error": f"timed out after {timeout:g} s"}
     (d / "stdout.txt").write_text(p.stdout, encoding="utf-8")
     (d / "stderr.txt").write_text(p.stderr, encoding="utf-8")
     return {"variant": name, "rc": p.returncode, "time_s": time.perf_counter() - t0, "cmd": cmd,
@@ -170,7 +180,8 @@ def _read_csv(path: pathlib.Path):
 
 def _status(rc: int) -> str:
     """ok, no off-state (exit 3: results written, V_t/SS/DIBL nan) or FAIL (rc)."""
-    return "ok" if rc == 0 else "no off-state" if rc == 3 else f"FAIL ({rc})"
+    return ("ok" if rc == 0 else "no off-state" if rc == 3 else "timed out" if rc == TIMED_OUT
+            else f"FAIL ({rc})")
 
 
 def _doping_log(d: pathlib.Path) -> dict[str, float]:
