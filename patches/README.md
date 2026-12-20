@@ -11,6 +11,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
 |---|---|---|---|---|
 | 1 | [0001-rename-command-pmmd.patch](0001-rename-command-pmmd.patch) | Rename simulator command pmmd-sim to pmmd (pmmd-sim kept as deprecated alias) | Command `pmmd-sim` → `pmmd`; `pmmd-sim` stays one release as an alias with a notice; logs in `logs/pmmd/`; `run_pmmd_demo.sh` → `run_demo.sh`; testbench, premerge, CI, docs and decks use the new name | [INSTALL_AND_RELEASE §9](../docs/INSTALL_AND_RELEASE.md#9-old-command-name-pmmd-sim) |
 | 2 | [0002-install-without-clone.patch](0002-install-without-clone.patch) | Ship example decks in the package, add pmmd decks, pyyaml runtime dep, release workflow | `decks/` → `src/pmmd/decks/` (shipped in the wheel, found from any folder); `pmmd decks [--copy DIR]`; `pyyaml` a runtime dependency; `.github/workflows/release.yml` (wheel and sdist to the GitHub Release, PyPI when switched on); `tests/test_shipped_decks.py`; 2 testbench cases | [INSTALL_AND_RELEASE](../docs/INSTALL_AND_RELEASE.md) |
+| 3 | [0003-fix-ioff-below-floor.patch](0003-fix-ioff-below-floor.patch) | Fix I_off of devices whose off-current is below the numerical floor | I_off was the current at the lowest V_GS kept (e.g. 1.7e-6 instead of 2.8e-10 uA/um); now extrapolated along the subthreshold slope, row `ioff_extrap_from`; tests in `test_extract.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
 
 ## Applying
 

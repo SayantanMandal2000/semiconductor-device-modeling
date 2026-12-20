@@ -49,6 +49,60 @@ def test_on_off_and_unsorted_input(check):
     check("I_on / I_off", ratio, i_on / synthetic_transfer([0.0])[0], rel=1e-6)
 
 
+def test_ioff_below_the_floor_is_extrapolated_along_ss():
+    """Deep-off points left out (below the numerical floor): the curve starts at 0.15 V. I_off at
+    V_GS = 0 follows the subthreshold slope down; it is not the current at 0.15 V."""
+    vgs = np.arange(0.15, 1.01, 0.05)
+    i = synthetic_transfer(vgs)
+    want = synthetic_transfer([0.0])[0]                     # 0.1 * 10^(-0.3/0.08)
+    i_off, frm = extract.off_current(vgs, i, 0.0, i_crit=0.1)
+    assert i_off == pytest.approx(want, rel=1e-9) and frm == pytest.approx(0.15)
+    assert i_off < i[0] / 10                                # was i[0] before the fix
+    _, i_off2, ratio = extract.on_off(vgs, i, v_on=1.0, i_crit=0.1)
+    assert i_off2 == pytest.approx(want, rel=1e-9) and ratio == pytest.approx(i[-1] / want, rel=1e-9)
+
+
+def test_ioff_extrapolation_falls_with_vt():
+    """A higher V_t (higher phi_m) gives a lower I_off, by one decade per SS, even when the
+    deep-off part of each curve is cut at a different V_GS."""
+    out = []
+    for vt, cut in ((0.30, 0.15), (0.38, 0.25)):
+        vgs = np.arange(cut, 1.01, 0.05)
+        out.append(extract.off_current(vgs, synthetic_transfer(vgs, vt=vt), 0.0, i_crit=0.1)[0])
+    assert np.log10(out[0] / out[1]) == pytest.approx(0.08 / SS_TRUE, rel=1e-9)
+
+
+def test_ioff_inside_the_range_is_unchanged():
+    vgs = np.arange(-0.2, 1.01, 0.05)
+    i_off, frm = extract.off_current(vgs, synthetic_transfer(vgs), 0.0)
+    assert i_off == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9) and np.isnan(frm)
+    assert "ioff_extrap_from" not in extract.figures_of_merit(vgs, synthetic_transfer(vgs), synthetic_transfer(vgs),
+                                                              0.05, 1.0, 0.1, 1.0)
+
+
+def test_ioff_cannot_be_extrapolated():
+    vgs = np.array([0.3, 0.35, 0.4])
+    i_off, frm = extract.off_current(vgs, np.array([1e-3, 0.5, 2.0]), 0.0, i_crit=0.1)
+    assert np.isnan(i_off) and frm == pytest.approx(0.3)                  # one subthreshold point only
+    i_off, _ = extract.off_current(vgs, np.array([5e-3, 5e-3, 5e-3]), 0.0)
+    assert np.isnan(i_off)                                                # flat: no subthreshold slope
+
+
+def test_ioff_fit_ignores_points_above_threshold():
+    """A cut just below V_t: only the subthreshold points set the slope."""
+    vgs = np.arange(0.20, 1.01, 0.05)                      # 0.20, 0.25 below V_t = 0.30; 0.30.. above
+    i_off, _ = extract.off_current(vgs, synthetic_transfer(vgs), 0.0, i_crit=0.1)
+    assert i_off == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9)
+
+
+def test_fom_marks_an_extrapolated_ioff():
+    vgs = np.arange(0.15, 1.01, 0.05)
+    i = synthetic_transfer(vgs)
+    r = extract.figures_of_merit(vgs, i, i, 0.05, 1.0, 0.1, 1.0)
+    assert r["ioff_extrap_from"] == pytest.approx(0.15)
+    assert r["i_off"] == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9)
+
+
 def test_vt_outside_range_raises():
     vgs = np.linspace(0, 1, 11)
     with pytest.raises(ValueError):

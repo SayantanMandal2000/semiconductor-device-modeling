@@ -1,0 +1,213 @@
+From 5ff432ffa168bdb7b86687c765b7d45af77de965 Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Sun, 20 Dec 2026 16:31:17 +0000
+Subject: [PATCH] Fix I_off below the numerical floor: extrapolate along the
+ subthreshold slope instead of clamping
+
+---
+ CHANGELOG.md          |  9 ++++++++
+ SIMULATOR_GUIDE.md    |  1 +
+ patches/README.md     |  1 +
+ src/pmmd/cli.py       |  4 ++++
+ src/pmmd/extract.py   | 36 +++++++++++++++++++++++++----
+ tests/test_extract.py | 54 +++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 101 insertions(+), 4 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3800c69..ef6846b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,15 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
+ analysis, an ADE-style analog session, a faster and more robust solver, production-style
+ run logs, plot windows, workflow testbench cases and a premerge check.
+ 
++### Fixed: I_off of devices whose off-current is below the numerical floor
++- When the deep-off points (below ~1e-9 uA/um) were left out of the extraction, the curve
++  started above V_GS = 0 and I_off silently became the current at the lowest point kept (e.g.
++  I(0.25 V) = 1.7e-6 instead of 2.8e-10 uA/um for TiN on HfO2, L = 100 nm). It also made I_off
++  appear to rise with phi_m in `variation`. I_off is now extrapolated along the subthreshold
++  slope (log-linear fit of the lowest points below I_crit), marked by the row `ioff_extrap_from`
++  (the V_GS it was extrapolated from) and a note; nan if no subthreshold slope is available.
++  Affects I_off and I_on/I_off in extract, sweep, compare, batch and variation for such devices.
++
+ ### Added: process variation
+ - `pmmd variation` (alias `mc`): Monte Carlo over device parameters. `--vary L=3%,tox=2%,Na=5%,phi_m=20mV`
+   (relative or absolute 1-sigma; L, tox, eot, xj, Na, phi_m, mu0, qf, dit, T), Gaussian cut at
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index e0f92d7..320460f 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -1727,6 +1727,7 @@ bash scripts/regen_guide.sh                                  # re-run the guide'
+ | `warning: maximum depletion width ... use --depth 208nm` | light body doping, depletion reaches the bottom | add the suggested `--depth` |
+ | `warning: n-type body: ... cannot model a p-MOSFET` | `--body-type n`: the solver is electron-only | use `p` for meaningful results |
+ | `deep-off point(s) below the numerical current floor` | currents below ~1e-9 µA/µm at very negative V_GS | harmless: those points are left out of the extraction |
++| `I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope from V_GS = …` | a high-V_t device (e.g. TiN gate) whose off-current at V_GS = 0 is below ~1e-9 µA/µm, the solver's noise floor | expected: I_off is the subthreshold line (slope SS, fitted on the lowest points below I_crit) extended down to V_GS = 0; `figures_of_merit.csv` gets the row `ioff_extrap_from` |
+ | bias point logged as WARNING (continuity error > 1 %) | poorly converged point | use `--grid normal`, a smaller voltage step |
+ | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
+ | slow runs | `--grid fine`, many points | keep `--grid fast` while exploring (long channels are graded automatically) |
+diff --git a/patches/README.md b/patches/README.md
+index 3b6252c..af40e83 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -11,6 +11,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
+ |---|---|---|---|---|
+ | 1 | [0001-rename-command-pmmd.patch](0001-rename-command-pmmd.patch) | Rename simulator command pmmd-sim to pmmd (pmmd-sim kept as deprecated alias) | Command `pmmd-sim` → `pmmd`; `pmmd-sim` stays one release as an alias with a notice; logs in `logs/pmmd/`; `run_pmmd_demo.sh` → `run_demo.sh`; testbench, premerge, CI, docs and decks use the new name | [INSTALL_AND_RELEASE §9](../docs/INSTALL_AND_RELEASE.md#9-old-command-name-pmmd-sim) |
+ | 2 | [0002-install-without-clone.patch](0002-install-without-clone.patch) | Ship example decks in the package, add pmmd decks, pyyaml runtime dep, release workflow | `decks/` → `src/pmmd/decks/` (shipped in the wheel, found from any folder); `pmmd decks [--copy DIR]`; `pyyaml` a runtime dependency; `.github/workflows/release.yml` (wheel and sdist to the GitHub Release, PyPI when switched on); `tests/test_shipped_decks.py`; 2 testbench cases | [INSTALL_AND_RELEASE](../docs/INSTALL_AND_RELEASE.md) |
++| 3 | [0003-fix-ioff-below-floor.patch](0003-fix-ioff-below-floor.patch) | Fix I_off of devices whose off-current is below the numerical floor | I_off was the current at the lowest V_GS kept (e.g. 1.7e-6 instead of 2.8e-10 uA/um); now extrapolated along the subthreshold slope, row `ioff_extrap_from`; tests in `test_extract.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
+ 
+ ## Applying
+ 
+diff --git a/src/pmmd/cli.py b/src/pmmd/cli.py
+index 016b126..aa03358 100644
+--- a/src/pmmd/cli.py
++++ b/src/pmmd/cli.py
+@@ -833,6 +833,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
+               vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
+               qg_out=np.array(qg_out) if out is not None else None)
+     res.update({k: v for k, v in iso.items() if k in ("i_on_iso", "dv_iso", "iso_ioff")})
++    if "ioff_extrap_from" in res and verbose:
++        say(f"  I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope "
++            f"from V_GS = {res['ioff_extrap_from']:g} V")
+     pm = gate_phi_m(a)
+     res["phi_m"] = 4.05 if pm is None else float(pm)                  # the gate stack used
+     for k in ("qf", "dit"):
+@@ -951,6 +954,7 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
+             ("dibl", "DIBL", "mV/V", "{:.1f}", 1e3),
+             ("i_on", "I_on", "uA/um", "{:.4g}", 1),
+             ("i_off", "I_off", "uA/um", "{:.3g}", 1),
++            ("ioff_extrap_from", "I_off extrapolated along SS from V_GS", "V", "{:g}", 1),
+             ("on_off", "I_on / I_off", "", "{:.3g}", 1),
+             ("gm_max", "g_m,max (saturation)", "uS/um", "{:.4g}", 1),
+             ("gm_id_max", "g_m/I_D max (saturation)", "1/V", "{:.3g}", 1),
+diff --git a/src/pmmd/extract.py b/src/pmmd/extract.py
+index ca599a8..b12bbb1 100644
+--- a/src/pmmd/extract.py
++++ b/src/pmmd/extract.py
+@@ -122,12 +122,37 @@ def transit_frequency(gm, cgg):
+     return np.asarray(gm, dtype=float) / (2 * np.pi * np.asarray(cgg, dtype=float))
+ 
+ 
+-def on_off(vgs, id_, v_on: float, v_off: float = 0.0) -> tuple[float, float, float]:
+-    """(I_on, I_off, I_on/I_off), interpolated at V_GS = v_on and v_off (log scale)."""
++def off_current(vgs, id_, v_off: float = 0.0, i_crit: float | None = None, n_fit: int = 3) -> tuple[float, float]:
++    """(I_off, V_GS it was extrapolated from, or nan if interpolated) at V_GS = v_off.
++
++    Inside the swept range it is interpolated on a log scale. Below it (the deep-off points
++    under the numerical current floor were left out, so the curve starts above v_off) it is
++    extrapolated along the subthreshold slope of the lowest ``n_fit`` points: log10 I is linear
++    in V_GS there (I ~ 10^(V_GS / SS)). np.interp would instead repeat the current of the lowest
++    point, i.e. report I(V_GS_min) as I_off. Only subthreshold points (I < i_crit, when given)
++    are fitted; without two of them the result is nan."""
++    vgs, id_ = _sorted(vgs, id_)
++    if v_off >= vgs[0] - 1e-12:
++        lg = np.log10(np.maximum(id_, 1e-300))
++        return 10 ** float(np.interp(v_off, vgs, lg)), float("nan")
++    sub = (id_ > 0) & ((id_ < i_crit) if i_crit is not None else True)
++    k = np.flatnonzero(sub)[:n_fit]
++    k = k[k < n_fit + 2]                                   # the lowest points of the curve, not later ones
++    if len(k) < 2:
++        return float("nan"), float(vgs[0])
++    slope, icept = np.polyfit(vgs[k], np.log10(id_[k]), 1)         # decades per volt
++    if not slope > 0:
++        return float("nan"), float(vgs[0])
++    return 10 ** float(icept + slope * v_off), float(vgs[0])
++
++
++def on_off(vgs, id_, v_on: float, v_off: float = 0.0, i_crit: float | None = None) -> tuple[float, float, float]:
++    """(I_on, I_off, I_on/I_off): I_on interpolated at V_GS = v_on, I_off at v_off (log scale;
++    extrapolated along the subthreshold slope when v_off is below the curve, see off_current)."""
+     vgs, id_ = _sorted(vgs, id_)
+     lg = np.log10(np.maximum(id_, 1e-300))
+     i_on = 10 ** float(np.interp(v_on, vgs, lg))
+-    i_off = 10 ** float(np.interp(v_off, vgs, lg))
++    i_off, _ = off_current(vgs, id_, v_off, i_crit)
+     return i_on, i_off, i_on / i_off
+ 
+ 
+@@ -142,7 +167,8 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
+     """
+     vt_l = _vt_or_nan(vgs, id_lin, i_crit)
+     vt_s = _vt_or_nan(vgs, id_sat, i_crit)
+-    i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
++    i_on, i_off, ratio = on_off(vgs, id_sat, v_on, i_crit=i_crit)
++    _, ioff_from = off_current(vgs, id_sat, 0.0, i_crit)
+     gm = transconductance(vgs, id_sat)
+     nan = float("nan")
+     out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
+@@ -150,6 +176,8 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
+                ss_sat=_ss_near_threshold(vgs, id_sat, i_crit) if np.isfinite(vt_s) else nan,
+                dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
+                gm_max=float(gm.max()), gm_id_max=float(gm_over_id(vgs, id_sat).max()))
++    if np.isfinite(ioff_from):
++        out["ioff_extrap_from"] = ioff_from          # I_off extrapolated along SS from this V_GS
+     if qg_sat is not None:
+         cgg = gate_capacitance(vgs, qg_sat)                    # fF/um
+         ft = transit_frequency(gm * 1e-6, cgg * 1e-15) / 1e9   # (uS/um, fF/um) -> GHz
+diff --git a/tests/test_extract.py b/tests/test_extract.py
+index 465863f..0c3ccc6 100644
+--- a/tests/test_extract.py
++++ b/tests/test_extract.py
+@@ -49,6 +49,60 @@ def test_on_off_and_unsorted_input(check):
+     check("I_on / I_off", ratio, i_on / synthetic_transfer([0.0])[0], rel=1e-6)
+ 
+ 
++def test_ioff_below_the_floor_is_extrapolated_along_ss():
++    """Deep-off points left out (below the numerical floor): the curve starts at 0.15 V. I_off at
++    V_GS = 0 follows the subthreshold slope down; it is not the current at 0.15 V."""
++    vgs = np.arange(0.15, 1.01, 0.05)
++    i = synthetic_transfer(vgs)
++    want = synthetic_transfer([0.0])[0]                     # 0.1 * 10^(-0.3/0.08)
++    i_off, frm = extract.off_current(vgs, i, 0.0, i_crit=0.1)
++    assert i_off == pytest.approx(want, rel=1e-9) and frm == pytest.approx(0.15)
++    assert i_off < i[0] / 10                                # was i[0] before the fix
++    _, i_off2, ratio = extract.on_off(vgs, i, v_on=1.0, i_crit=0.1)
++    assert i_off2 == pytest.approx(want, rel=1e-9) and ratio == pytest.approx(i[-1] / want, rel=1e-9)
++
++
++def test_ioff_extrapolation_falls_with_vt():
++    """A higher V_t (higher phi_m) gives a lower I_off, by one decade per SS, even when the
++    deep-off part of each curve is cut at a different V_GS."""
++    out = []
++    for vt, cut in ((0.30, 0.15), (0.38, 0.25)):
++        vgs = np.arange(cut, 1.01, 0.05)
++        out.append(extract.off_current(vgs, synthetic_transfer(vgs, vt=vt), 0.0, i_crit=0.1)[0])
++    assert np.log10(out[0] / out[1]) == pytest.approx(0.08 / SS_TRUE, rel=1e-9)
++
++
++def test_ioff_inside_the_range_is_unchanged():
++    vgs = np.arange(-0.2, 1.01, 0.05)
++    i_off, frm = extract.off_current(vgs, synthetic_transfer(vgs), 0.0)
++    assert i_off == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9) and np.isnan(frm)
++    assert "ioff_extrap_from" not in extract.figures_of_merit(vgs, synthetic_transfer(vgs), synthetic_transfer(vgs),
++                                                              0.05, 1.0, 0.1, 1.0)
++
++
++def test_ioff_cannot_be_extrapolated():
++    vgs = np.array([0.3, 0.35, 0.4])
++    i_off, frm = extract.off_current(vgs, np.array([1e-3, 0.5, 2.0]), 0.0, i_crit=0.1)
++    assert np.isnan(i_off) and frm == pytest.approx(0.3)                  # one subthreshold point only
++    i_off, _ = extract.off_current(vgs, np.array([5e-3, 5e-3, 5e-3]), 0.0)
++    assert np.isnan(i_off)                                                # flat: no subthreshold slope
++
++
++def test_ioff_fit_ignores_points_above_threshold():
++    """A cut just below V_t: only the subthreshold points set the slope."""
++    vgs = np.arange(0.20, 1.01, 0.05)                      # 0.20, 0.25 below V_t = 0.30; 0.30.. above
++    i_off, _ = extract.off_current(vgs, synthetic_transfer(vgs), 0.0, i_crit=0.1)
++    assert i_off == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9)
++
++
++def test_fom_marks_an_extrapolated_ioff():
++    vgs = np.arange(0.15, 1.01, 0.05)
++    i = synthetic_transfer(vgs)
++    r = extract.figures_of_merit(vgs, i, i, 0.05, 1.0, 0.1, 1.0)
++    assert r["ioff_extrap_from"] == pytest.approx(0.15)
++    assert r["i_off"] == pytest.approx(synthetic_transfer([0.0])[0], rel=1e-9)
++
++
+ def test_vt_outside_range_raises():
+     vgs = np.linspace(0, 1, 11)
+     with pytest.raises(ValueError):
+-- 
+2.43.0
+

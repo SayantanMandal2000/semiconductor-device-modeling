@@ -1727,6 +1727,7 @@ bash scripts/regen_guide.sh                                  # re-run the guide'
 | `warning: maximum depletion width ... use --depth 208nm` | light body doping, depletion reaches the bottom | add the suggested `--depth` |
 | `warning: n-type body: ... cannot model a p-MOSFET` | `--body-type n`: the solver is electron-only | use `p` for meaningful results |
 | `deep-off point(s) below the numerical current floor` | currents below ~1e-9 µA/µm at very negative V_GS | harmless: those points are left out of the extraction |
+| `I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope from V_GS = …` | a high-V_t device (e.g. TiN gate) whose off-current at V_GS = 0 is below ~1e-9 µA/µm, the solver's noise floor | expected: I_off is the subthreshold line (slope SS, fitted on the lowest points below I_crit) extended down to V_GS = 0; `figures_of_merit.csv` gets the row `ioff_extrap_from` |
 | bias point logged as WARNING (continuity error > 1 %) | poorly converged point | use `--grid normal`, a smaller voltage step |
 | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
 | slow runs | `--grid fine`, many points | keep `--grid fast` while exploring (long channels are graded automatically) |

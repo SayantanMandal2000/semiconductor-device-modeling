@@ -122,12 +122,37 @@ def transit_frequency(gm, cgg):
     return np.asarray(gm, dtype=float) / (2 * np.pi * np.asarray(cgg, dtype=float))
 
 
-def on_off(vgs, id_, v_on: float, v_off: float = 0.0) -> tuple[float, float, float]:
-    """(I_on, I_off, I_on/I_off), interpolated at V_GS = v_on and v_off (log scale)."""
+def off_current(vgs, id_, v_off: float = 0.0, i_crit: float | None = None, n_fit: int = 3) -> tuple[float, float]:
+    """(I_off, V_GS it was extrapolated from, or nan if interpolated) at V_GS = v_off.
+
+    Inside the swept range it is interpolated on a log scale. Below it (the deep-off points
+    under the numerical current floor were left out, so the curve starts above v_off) it is
+    extrapolated along the subthreshold slope of the lowest ``n_fit`` points: log10 I is linear
+    in V_GS there (I ~ 10^(V_GS / SS)). np.interp would instead repeat the current of the lowest
+    point, i.e. report I(V_GS_min) as I_off. Only subthreshold points (I < i_crit, when given)
+    are fitted; without two of them the result is nan."""
+    vgs, id_ = _sorted(vgs, id_)
+    if v_off >= vgs[0] - 1e-12:
+        lg = np.log10(np.maximum(id_, 1e-300))
+        return 10 ** float(np.interp(v_off, vgs, lg)), float("nan")
+    sub = (id_ > 0) & ((id_ < i_crit) if i_crit is not None else True)
+    k = np.flatnonzero(sub)[:n_fit]
+    k = k[k < n_fit + 2]                                   # the lowest points of the curve, not later ones
+    if len(k) < 2:
+        return float("nan"), float(vgs[0])
+    slope, icept = np.polyfit(vgs[k], np.log10(id_[k]), 1)         # decades per volt
+    if not slope > 0:
+        return float("nan"), float(vgs[0])
+    return 10 ** float(icept + slope * v_off), float(vgs[0])
+
+
+def on_off(vgs, id_, v_on: float, v_off: float = 0.0, i_crit: float | None = None) -> tuple[float, float, float]:
+    """(I_on, I_off, I_on/I_off): I_on interpolated at V_GS = v_on, I_off at v_off (log scale;
+    extrapolated along the subthreshold slope when v_off is below the curve, see off_current)."""
     vgs, id_ = _sorted(vgs, id_)
     lg = np.log10(np.maximum(id_, 1e-300))
     i_on = 10 ** float(np.interp(v_on, vgs, lg))
-    i_off = 10 ** float(np.interp(v_off, vgs, lg))
+    i_off, _ = off_current(vgs, id_, v_off, i_crit)
     return i_on, i_off, i_on / i_off
 
 
@@ -142,7 +167,8 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
     """
     vt_l = _vt_or_nan(vgs, id_lin, i_crit)
     vt_s = _vt_or_nan(vgs, id_sat, i_crit)
-    i_on, i_off, ratio = on_off(vgs, id_sat, v_on)
+    i_on, i_off, ratio = on_off(vgs, id_sat, v_on, i_crit=i_crit)
+    _, ioff_from = off_current(vgs, id_sat, 0.0, i_crit)
     gm = transconductance(vgs, id_sat)
     nan = float("nan")
     out = dict(vt_lin=vt_l, vt_sat=vt_s, vt_maxgm=vt_max_gm(vgs, id_lin, vds_lin),
@@ -150,6 +176,8 @@ def figures_of_merit(vgs, id_lin, id_sat, vds_lin: float, vds_sat: float, i_crit
                ss_sat=_ss_near_threshold(vgs, id_sat, i_crit) if np.isfinite(vt_s) else nan,
                dibl=dibl(vt_l, vt_s, vds_lin, vds_sat), i_on=i_on, i_off=i_off, on_off=ratio,
                gm_max=float(gm.max()), gm_id_max=float(gm_over_id(vgs, id_sat).max()))
+    if np.isfinite(ioff_from):
+        out["ioff_extrap_from"] = ioff_from          # I_off extrapolated along SS from this V_GS
     if qg_sat is not None:
         cgg = gate_capacitance(vgs, qg_sat)                    # fF/um
         ft = transit_frequency(gm * 1e-6, cgg * 1e-15) / 1e9   # (uS/um, fF/um) -> GHz

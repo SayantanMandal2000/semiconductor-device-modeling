@@ -10,6 +10,15 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Fixed: I_off of devices whose off-current is below the numerical floor
+- When the deep-off points (below ~1e-9 uA/um) were left out of the extraction, the curve
+  started above V_GS = 0 and I_off silently became the current at the lowest point kept (e.g.
+  I(0.25 V) = 1.7e-6 instead of 2.8e-10 uA/um for TiN on HfO2, L = 100 nm). It also made I_off
+  appear to rise with phi_m in `variation`. I_off is now extrapolated along the subthreshold
+  slope (log-linear fit of the lowest points below I_crit), marked by the row `ioff_extrap_from`
+  (the V_GS it was extrapolated from) and a note; nan if no subthreshold slope is available.
+  Affects I_off and I_on/I_off in extract, sweep, compare, batch and variation for such devices.
+
 ### Added: process variation
 - `pmmd variation` (alias `mc`): Monte Carlo over device parameters. `--vary L=3%,tox=2%,Na=5%,phi_m=20mV`
   (relative or absolute 1-sigma; L, tox, eot, xj, Na, phi_m, mu0, qf, dit, T), Gaussian cut at

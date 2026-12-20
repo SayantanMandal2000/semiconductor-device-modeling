@@ -833,6 +833,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
               vds=vds if out is not None else None, id_out=out, qg_sat=np.array(qg_sat)[keep],
               qg_out=np.array(qg_out) if out is not None else None)
     res.update({k: v for k, v in iso.items() if k in ("i_on_iso", "dv_iso", "iso_ioff")})
+    if "ioff_extrap_from" in res and verbose:
+        say(f"  I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope "
+            f"from V_GS = {res['ioff_extrap_from']:g} V")
     pm = gate_phi_m(a)
     res["phi_m"] = 4.05 if pm is None else float(pm)                  # the gate stack used
     for k in ("qf", "dit"):
@@ -951,6 +954,7 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("dibl", "DIBL", "mV/V", "{:.1f}", 1e3),
             ("i_on", "I_on", "uA/um", "{:.4g}", 1),
             ("i_off", "I_off", "uA/um", "{:.3g}", 1),
+            ("ioff_extrap_from", "I_off extrapolated along SS from V_GS", "V", "{:g}", 1),
             ("on_off", "I_on / I_off", "", "{:.3g}", 1),
             ("gm_max", "g_m,max (saturation)", "uS/um", "{:.4g}", 1),
             ("gm_id_max", "g_m/I_D max (saturation)", "1/V", "{:.3g}", 1),
