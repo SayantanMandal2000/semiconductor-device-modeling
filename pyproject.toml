@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pmmd"
-version = "1.0.0"
+dynamic = ["version"]                 # from src/pmmd/__init__.py __version__ (one place)
 description = "Physics and Modeling of Microelectronic Devices (MEL G631): analytical models, numerical solvers, notebooks and derivations book"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -49,3 +49,6 @@ line-length = 120
 [tool.ruff.lint]
 select = ["E", "F", "W", "B"]
 ignore = ["E702", "E731", "E741"]   # compact numerical code: semicolons, lambdas, l/I names
+
+[tool.setuptools.dynamic]
+version = { attr = "pmmd.__version__" }

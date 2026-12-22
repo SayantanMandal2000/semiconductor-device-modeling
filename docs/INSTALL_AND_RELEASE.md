@@ -212,8 +212,8 @@ flowchart LR
 
 1. **Version.** In `src/pmmd/__init__.py` set `__version__ = "X.Y.Z"`. The wheel takes its
    version from there, and the workflow stops if the tag `mosfet-vX.Y.Z` and the version
-   differ. (The version is 1.0.0 today, so tag `mosfet-v1.0.0`, or set 0.3.0 for
-   `mosfet-v0.3.0`.)
+   differ. (mosfet-v0.3.0 has `__version__ = "0.3.0"`; the next release sets e.g. "0.4.0"
+   and tags `mosfet-v0.4.0`.)
 2. **Changelog.** Move the `[Unreleased]` notes under a `[X.Y.Z]` heading with the date.
 3. **Check.** `bash scripts/premerge.sh`, then push and get the change merged on `mosfet`.
 4. **Optional dry run.** GitHub, *Actions > release > Run workflow* on `mosfet`: builds and

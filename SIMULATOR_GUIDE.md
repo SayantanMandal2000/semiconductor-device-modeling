@@ -1565,7 +1565,7 @@ flowchart LR
 ```
 pmmd run 1e46bf19
 command     pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
-packages    pmmd 1.0.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
+packages    pmmd 0.3.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
 device      L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, ...
 ...  INFO  run=1e46bf19 dd2d  bias_point  vgs=0.5 vds=0.05 vbs=0 id_uA_um=56.3926 ... gummel=...
 SUMMARY     status=ok  exit_code=0  wall=14.3s

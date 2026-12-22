@@ -4,11 +4,30 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
-### Branch `mosfet`, towards mosfet-v0.3.0 (not released yet)
-Mobility models, temperature, gate work function, body bias, small-signal and channel
-analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
-analysis, an ADE-style analog session, a faster and more robust solver, production-style
-run logs, plot windows, workflow testbench cases and a premerge check.
+## [mosfet-v0.3.0] - 2026-12-22
+Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
+tags; it was 1.0.0 on this branch, as on `main`, where the course package stays 1.0.0).
+`pyproject.toml` takes the version from `src/pmmd/__init__.py` (`__version__`), so the wheel,
+`pmmd --version` and the release tag check all read the same number.
+
+Highlights:
+- The simulator command is `pmmd` (was `pmmd-sim`, kept one more release as an alias); it
+  installs without cloning (`pipx install "git+https://...@mosfet"`, or the wheel attached to
+  this release), with the example decks shipped in the package and `pmmd decks`.
+- Device physics: high-k gate stacks and EOT (`--gate-stack SiO2:0.5nm,HfO2:2nm`, `--eot`),
+  gate stack charges (work function, fixed charge, interface traps), doping stages 0-4
+  (boxes, Gaussian and Pearson implants, diffusion, anneals, delta layers, profiles from files),
+  mobility models, temperature, body bias, oxide capacitance fix.
+- Analysis: fair comparison (equal V_t / equal I_off), I_on-I_off trade-off, leakage depth,
+  compact-model extraction, AC small-signal, an ADE-style session, batch decks and doping-type
+  comparison.
+- Process variation: `pmmd variation` / `pmmd mc` (Monte Carlo statistics and sensitivities).
+- Plotting: band diagrams (`pmmd bands`), field maps with cutlines, GIF animations, `pmmd plot`
+  to redraw or overlay saved runs, PDF/SVG/EPS/TIFF export.
+- Robustness: I_off below the numerical floor extrapolated along the subthreshold slope; the
+  solver no longer stalls in the deep off state (L = 970 nm TiN: > 25 min -> 27 s).
+- Tooling: run logs, plot windows, testbench (81 CI cases), premerge (with the split-branch check),
+  release workflow (wheel built and install-checked on Linux, Windows and macOS).
 
 ### Fixed: solver stalls in the deep off state
 - A bias point whose drain current is below the numerical floor (1e-10 A/cm = 1e-8 uA/um) could
