@@ -229,19 +229,38 @@ class DD2D(MOS2D):
     STALL_WINDOW = 20          # iterations over which the drain current must stay constant
     STALL_REL = 1e-7           # relative spread of the drain current in that window
     STALL_STEP = 5e-3          # largest phi_n update (V) still accepted as a stall
+    NOISE_FLOOR = 1e-10        # A/cm (1e-8 uA/um): below it the drain current is numerical noise
+    NOISE_START = 10           # Gummel iterations before the noise-floor test may end the loop
+    NOISE_WINDOW = 5           # iterations the current must stay below the floor
+    NOISE_DPSI = 1e-9          # V: the potential has stopped changing
 
     def _gummel(self, VG, VDS, phin, psi, tol, maxit, damp):
         """Gummel iteration until max |d phi_n| < tol. A point also counts as converged when the
         update has stalled at a small amplitude (< STALL_STEP) while the drain current is constant
         to STALL_REL over STALL_WINDOW iterations: this happens where n is tiny (e.g. ~1e3 cm^-3 in
         a reverse-biased junction next to heavy p doping), so phi_n = psi - V_T ln(n/n_i) is
-        numerically noisy there although it carries no current."""
+        numerically noisy there although it carries no current.
+
+        Deep in the off state the drain current itself falls below the numerical floor
+        (NOISE_FLOOR): it is then noise, with a continuity error of order 100 %, and neither test
+        can pass. Most of the body then holds almost no electrons (n << 1e-20 cm^-3 under a
+        reverse-biased drain or an accumulated surface, down to the 1e-30 clamp), where
+        phi_n = psi - V_T ln(n/n_i) jumps by volts from one iteration to the next although those
+        nodes carry neither current nor charge; the point would run to maxit and be split again
+        and again. The potential, set by the doping and the holes, has converged long before
+        (to ~1e-14 V). Such a point is accepted once psi has stopped changing (< NOISE_DPSI) and
+        |I_D| has stayed below the floor for NOISE_WINDOW iterations (after NOISE_START):
+        ``below_floor`` is set and the current is reported as it stands. Extraction leaves these
+        points out (their continuity error is far above CONT_ERR_WARN)."""
         s = self
         it, step, n = 0, np.inf, None
-        s.stalled = False
+        s.stalled = s.below_floor = False
         currents: list[float] = []
+        quiet: list[float] = []
         for it in range(maxit):  # noqa: B007
+            psi_prev = psi
             psi = s._solve(VG, VDS, phin, psi)
+            dpsi = np.inf if psi_prev is None else float(np.max(np.abs(psi - psi_prev)))
             mu = s._edge_mobility(phin.ravel(), psi)
             n = s._solve_continuity(psi, VDS, mu)
             new = psi - s.vt * np.log(n / s.ni)
@@ -255,6 +274,16 @@ class DD2D(MOS2D):
                       dphin_max_V=float(f"{step:.3e}"))
             if step < tol:
                 break
+            if it + 1 >= s.NOISE_START and dpsi < s.NOISE_DPSI:
+                quiet = (quiet + [abs(s._current(psi, n, mu))])[-s.NOISE_WINDOW:]
+                if len(quiet) == s.NOISE_WINDOW and max(quiet) < s.NOISE_FLOOR:
+                    s.below_floor = True
+                    event(LOG, logging.INFO, "gummel_noise_floor", vgs=round(VG, 6), vds=round(VDS, 6),
+                          iter=it + 1, dpsi_V=float(f"{dpsi:.2e}"), dphin_max_V=float(f"{step:.3e}"),
+                          id_A_cm=float(f"{quiet[-1]:.3g}"))
+                    return psi, phin, n, it + 1, True
+            else:
+                quiet = []
             if it + 1 >= s.STALL_START and step < s.STALL_STEP:
                 currents = (currents + [s._current(psi, n, mu)])[-s.STALL_WINDOW:]
                 if len(currents) == s.STALL_WINDOW:
@@ -337,7 +366,8 @@ class DD2D(MOS2D):
             event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), vbs=round(VB, 6),
                   id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
                   qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
-                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)), splits=nsplit,
+                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)),
+                  below_floor=bool(getattr(s, "below_floor", False)), splits=nsplit,
                   cont_err=float(f"{cerr:.3g}"),
                   time_s=round(time.perf_counter() - t0, 3))
         return psi

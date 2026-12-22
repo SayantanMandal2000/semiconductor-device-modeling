@@ -1473,10 +1473,8 @@ Time: each sample is a full extract (about 1–2 min); 50 samples with `-j 4` ta
 15–30 min. `--vg-step 0.1` halves the bias points at the cost of a few mV of V_t interpolation
 noise. Failed samples are left out of the statistics and listed. The nominal device runs
 first (if it fails, nothing else runs) and sets the timeout: a run taking more than 5× as long
-(at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out. This catches the rare
-device on which the solver stalls: when the off-current is below the solver's noise floor
-(about 10⁻⁹ µA/µm, e.g. a TiN gate on a 1 µm device) the current is numerical noise and the
-bias-step halving cannot converge it. If a ±1σ run fails, that parameter has no sensitivity
+(at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out, as a safety net for
+a run that hangs. If a ±1σ run fails, that parameter has no sensitivity
 (the statistics are not affected). This is global (die-to-die)
 variation of the given parameters; random dopant fluctuation within one device (Pelgrom
 A_VT/√(WL)) is not simulated, but its σ can be given as a φ_m or Na spread.
@@ -1727,6 +1725,7 @@ bash scripts/regen_guide.sh                                  # re-run the guide'
 | `warning: maximum depletion width ... use --depth 208nm` | light body doping, depletion reaches the bottom | add the suggested `--depth` |
 | `warning: n-type body: ... cannot model a p-MOSFET` | `--body-type n`: the solver is electron-only | use `p` for meaningful results |
 | `deep-off point(s) below the numerical current floor` | currents below ~1e-9 µA/µm at very negative V_GS | harmless: those points are left out of the extraction |
+| log event `gummel_noise_floor`, `below_floor=yes` on a `bias_point` | the drain current at that bias is below the solver's noise floor (10⁻¹⁰ A/cm = 10⁻⁸ µA/µm): the potential has converged, the current is noise | expected in the deep off state of high-V_t devices; the point is accepted at once instead of being retried, and extraction leaves it out |
 | `I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope from V_GS = …` | a high-V_t device (e.g. TiN gate) whose off-current at V_GS = 0 is below ~1e-9 µA/µm, the solver's noise floor | expected: I_off is the subthreshold line (slope SS, fitted on the lowest points below I_crit) extended down to V_GS = 0; `figures_of_merit.csv` gets the row `ioff_extrap_from` |
 | bias point logged as WARNING (continuity error > 1 %) | poorly converged point | use `--grid normal`, a smaller voltage step |
 | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |

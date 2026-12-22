@@ -10,6 +10,21 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
 analysis, an ADE-style analog session, a faster and more robust solver, production-style
 run logs, plot windows, workflow testbench cases and a premerge check.
 
+### Fixed: solver stalls in the deep off state
+- A bias point whose drain current is below the numerical floor (1e-10 A/cm = 1e-8 uA/um) could
+  not converge: most of the body holds almost no electrons (n << 1e-20 cm^-3, down to the 1e-30
+  clamp, under a reverse-biased drain or an accumulated surface), where phi_n jumps by volts
+  each iteration, so the phi_n test never passed; the point ran 300 Gummel iterations and was
+  split up to 4 times. The potential had converged after ~2 iterations (to ~1e-14 V).
+- DD2D now accepts such a point once psi has stopped changing (< 1e-9 V) and |I_D| has stayed
+  below the floor for 5 iterations (`below_floor`, log event `gummel_noise_floor`). Extraction
+  already leaves these points out (continuity error far above 1 %).
+- TiN gate, V_DS = 1 V: L = 970 nm, 13 points from -0.3 V: over 25 min (8 points not
+  converged) -> 27 s, all converged; L = 1 um, 10 points: 78 s -> 32 s. Currents above the floor
+  unchanged (0.06-0.1 %, within the solver tolerance); every testbench reference unchanged.
+- `tests/test_dd2d.py`: the stalling point is accepted below the floor without splitting; points
+  above the floor are not affected.
+
 ### Fixed: I_off of devices whose off-current is below the numerical floor
 - When the deep-off points (below ~1e-9 uA/um) were left out of the extraction, the curve
   started above V_GS = 0 and I_off silently became the current at the lowest point kept (e.g.

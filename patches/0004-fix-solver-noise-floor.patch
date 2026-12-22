@@ -1,0 +1,185 @@
+From a0aa4c1cfd21e997335a7b12ad4aa6c995ddae5d Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Tue, 22 Dec 2026 21:00:17 +0530
+Subject: [PATCH] Fix solver stalls below the noise floor: accept the point
+ once the potential has converged
+
+---
+ CHANGELOG.md             | 15 +++++++++++++++
+ SIMULATOR_GUIDE.md       |  7 +++----
+ patches/README.md        |  1 +
+ src/pmmd/solvers/dd2d.py | 36 +++++++++++++++++++++++++++++++++---
+ tests/test_dd2d.py       | 25 +++++++++++++++++++++++++
+ 5 files changed, 77 insertions(+), 7 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ef6846b..3a08d30 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,21 @@ analysis, compact-model extraction (R_SD, virtual-source fit), AC small-signal
+ analysis, an ADE-style analog session, a faster and more robust solver, production-style
+ run logs, plot windows, workflow testbench cases and a premerge check.
+ 
++### Fixed: solver stalls in the deep off state
++- A bias point whose drain current is below the numerical floor (1e-10 A/cm = 1e-8 uA/um) could
++  not converge: most of the body holds almost no electrons (n << 1e-20 cm^-3, down to the 1e-30
++  clamp, under a reverse-biased drain or an accumulated surface), where phi_n jumps by volts
++  each iteration, so the phi_n test never passed; the point ran 300 Gummel iterations and was
++  split up to 4 times. The potential had converged after ~2 iterations (to ~1e-14 V).
++- DD2D now accepts such a point once psi has stopped changing (< 1e-9 V) and |I_D| has stayed
++  below the floor for 5 iterations (`below_floor`, log event `gummel_noise_floor`). Extraction
++  already leaves these points out (continuity error far above 1 %).
++- TiN gate, V_DS = 1 V: L = 970 nm, 13 points from -0.3 V: over 25 min (8 points not
++  converged) -> 27 s, all converged; L = 1 um, 10 points: 78 s -> 32 s. Currents above the floor
++  unchanged (0.06-0.1 %, within the solver tolerance); every testbench reference unchanged.
++- `tests/test_dd2d.py`: the stalling point is accepted below the floor without splitting; points
++  above the floor are not affected.
++
+ ### Fixed: I_off of devices whose off-current is below the numerical floor
+ - When the deep-off points (below ~1e-9 uA/um) were left out of the extraction, the curve
+   started above V_GS = 0 and I_off silently became the current at the lowest point kept (e.g.
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 320460f..265ab22 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -1473,10 +1473,8 @@ Time: each sample is a full extract (about 1–2 min); 50 samples with `-j 4` ta
+ 15–30 min. `--vg-step 0.1` halves the bias points at the cost of a few mV of V_t interpolation
+ noise. Failed samples are left out of the statistics and listed. The nominal device runs
+ first (if it fails, nothing else runs) and sets the timeout: a run taking more than 5× as long
+-(at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out. This catches the rare
+-device on which the solver stalls: when the off-current is below the solver's noise floor
+-(about 10⁻⁹ µA/µm, e.g. a TiN gate on a 1 µm device) the current is numerical noise and the
+-bias-step halving cannot converge it. If a ±1σ run fails, that parameter has no sensitivity
++(at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out, as a safety net for
++a run that hangs. If a ±1σ run fails, that parameter has no sensitivity
+ (the statistics are not affected). This is global (die-to-die)
+ variation of the given parameters; random dopant fluctuation within one device (Pelgrom
+ A_VT/√(WL)) is not simulated, but its σ can be given as a φ_m or Na spread.
+@@ -1727,6 +1725,7 @@ bash scripts/regen_guide.sh                                  # re-run the guide'
+ | `warning: maximum depletion width ... use --depth 208nm` | light body doping, depletion reaches the bottom | add the suggested `--depth` |
+ | `warning: n-type body: ... cannot model a p-MOSFET` | `--body-type n`: the solver is electron-only | use `p` for meaningful results |
+ | `deep-off point(s) below the numerical current floor` | currents below ~1e-9 µA/µm at very negative V_GS | harmless: those points are left out of the extraction |
++| log event `gummel_noise_floor`, `below_floor=yes` on a `bias_point` | the drain current at that bias is below the solver's noise floor (10⁻¹⁰ A/cm = 10⁻⁸ µA/µm): the potential has converged, the current is noise | expected in the deep off state of high-V_t devices; the point is accepted at once instead of being retried, and extraction leaves it out |
+ | `I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope from V_GS = …` | a high-V_t device (e.g. TiN gate) whose off-current at V_GS = 0 is below ~1e-9 µA/µm, the solver's noise floor | expected: I_off is the subthreshold line (slope SS, fitted on the lowest points below I_crit) extended down to V_GS = 0; `figures_of_merit.csv` gets the row `ioff_extrap_from` |
+ | bias point logged as WARNING (continuity error > 1 %) | poorly converged point | use `--grid normal`, a smaller voltage step |
+ | bias point split messages in the log | hard convergence, step was halved | nothing to do unless it fails after 4 levels |
+diff --git a/patches/README.md b/patches/README.md
+index af40e83..bcf99d5 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -12,6 +12,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
+ | 1 | [0001-rename-command-pmmd.patch](0001-rename-command-pmmd.patch) | Rename simulator command pmmd-sim to pmmd (pmmd-sim kept as deprecated alias) | Command `pmmd-sim` → `pmmd`; `pmmd-sim` stays one release as an alias with a notice; logs in `logs/pmmd/`; `run_pmmd_demo.sh` → `run_demo.sh`; testbench, premerge, CI, docs and decks use the new name | [INSTALL_AND_RELEASE §9](../docs/INSTALL_AND_RELEASE.md#9-old-command-name-pmmd-sim) |
+ | 2 | [0002-install-without-clone.patch](0002-install-without-clone.patch) | Ship example decks in the package, add pmmd decks, pyyaml runtime dep, release workflow | `decks/` → `src/pmmd/decks/` (shipped in the wheel, found from any folder); `pmmd decks [--copy DIR]`; `pyyaml` a runtime dependency; `.github/workflows/release.yml` (wheel and sdist to the GitHub Release, PyPI when switched on); `tests/test_shipped_decks.py`; 2 testbench cases | [INSTALL_AND_RELEASE](../docs/INSTALL_AND_RELEASE.md) |
+ | 3 | [0003-fix-ioff-below-floor.patch](0003-fix-ioff-below-floor.patch) | Fix I_off of devices whose off-current is below the numerical floor | I_off was the current at the lowest V_GS kept (e.g. 1.7e-6 instead of 2.8e-10 uA/um); now extrapolated along the subthreshold slope, row `ioff_extrap_from`; tests in `test_extract.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
++| 4 | [0004-fix-solver-noise-floor.patch](0004-fix-solver-noise-floor.patch) | Fix solver stalls in the deep off state | A bias point with I_D below the noise floor (1e-10 A/cm) is accepted once the potential has converged, instead of 300 Gummel iterations and nested splits (L = 970 nm TiN: > 25 min -> 27 s); `below_floor`; tests in `test_dd2d.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
+ 
+ ## Applying
+ 
+diff --git a/src/pmmd/solvers/dd2d.py b/src/pmmd/solvers/dd2d.py
+index 98c7aa9..9e246d0 100644
+--- a/src/pmmd/solvers/dd2d.py
++++ b/src/pmmd/solvers/dd2d.py
+@@ -229,19 +229,38 @@ class DD2D(MOS2D):
+     STALL_WINDOW = 20          # iterations over which the drain current must stay constant
+     STALL_REL = 1e-7           # relative spread of the drain current in that window
+     STALL_STEP = 5e-3          # largest phi_n update (V) still accepted as a stall
++    NOISE_FLOOR = 1e-10        # A/cm (1e-8 uA/um): below it the drain current is numerical noise
++    NOISE_START = 10           # Gummel iterations before the noise-floor test may end the loop
++    NOISE_WINDOW = 5           # iterations the current must stay below the floor
++    NOISE_DPSI = 1e-9          # V: the potential has stopped changing
+ 
+     def _gummel(self, VG, VDS, phin, psi, tol, maxit, damp):
+         """Gummel iteration until max |d phi_n| < tol. A point also counts as converged when the
+         update has stalled at a small amplitude (< STALL_STEP) while the drain current is constant
+         to STALL_REL over STALL_WINDOW iterations: this happens where n is tiny (e.g. ~1e3 cm^-3 in
+         a reverse-biased junction next to heavy p doping), so phi_n = psi - V_T ln(n/n_i) is
+-        numerically noisy there although it carries no current."""
++        numerically noisy there although it carries no current.
++
++        Deep in the off state the drain current itself falls below the numerical floor
++        (NOISE_FLOOR): it is then noise, with a continuity error of order 100 %, and neither test
++        can pass. Most of the body then holds almost no electrons (n << 1e-20 cm^-3 under a
++        reverse-biased drain or an accumulated surface, down to the 1e-30 clamp), where
++        phi_n = psi - V_T ln(n/n_i) jumps by volts from one iteration to the next although those
++        nodes carry neither current nor charge; the point would run to maxit and be split again
++        and again. The potential, set by the doping and the holes, has converged long before
++        (to ~1e-14 V). Such a point is accepted once psi has stopped changing (< NOISE_DPSI) and
++        |I_D| has stayed below the floor for NOISE_WINDOW iterations (after NOISE_START):
++        ``below_floor`` is set and the current is reported as it stands. Extraction leaves these
++        points out (their continuity error is far above CONT_ERR_WARN)."""
+         s = self
+         it, step, n = 0, np.inf, None
+-        s.stalled = False
++        s.stalled = s.below_floor = False
+         currents: list[float] = []
++        quiet: list[float] = []
+         for it in range(maxit):  # noqa: B007
++            psi_prev = psi
+             psi = s._solve(VG, VDS, phin, psi)
++            dpsi = np.inf if psi_prev is None else float(np.max(np.abs(psi - psi_prev)))
+             mu = s._edge_mobility(phin.ravel(), psi)
+             n = s._solve_continuity(psi, VDS, mu)
+             new = psi - s.vt * np.log(n / s.ni)
+@@ -255,6 +274,16 @@ class DD2D(MOS2D):
+                       dphin_max_V=float(f"{step:.3e}"))
+             if step < tol:
+                 break
++            if it + 1 >= s.NOISE_START and dpsi < s.NOISE_DPSI:
++                quiet = (quiet + [abs(s._current(psi, n, mu))])[-s.NOISE_WINDOW:]
++                if len(quiet) == s.NOISE_WINDOW and max(quiet) < s.NOISE_FLOOR:
++                    s.below_floor = True
++                    event(LOG, logging.INFO, "gummel_noise_floor", vgs=round(VG, 6), vds=round(VDS, 6),
++                          iter=it + 1, dpsi_V=float(f"{dpsi:.2e}"), dphin_max_V=float(f"{step:.3e}"),
++                          id_A_cm=float(f"{quiet[-1]:.3g}"))
++                    return psi, phin, n, it + 1, True
++            else:
++                quiet = []
+             if it + 1 >= s.STALL_START and step < s.STALL_STEP:
+                 currents = (currents + [s._current(psi, n, mu)])[-s.STALL_WINDOW:]
+                 if len(currents) == s.STALL_WINDOW:
+@@ -337,7 +366,8 @@ class DD2D(MOS2D):
+             event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), vbs=round(VB, 6),
+                   id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
+                   qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
+-                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)), splits=nsplit,
++                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)),
++                  below_floor=bool(getattr(s, "below_floor", False)), splits=nsplit,
+                   cont_err=float(f"{cerr:.3g}"),
+                   time_s=round(time.perf_counter() - t0, 3))
+         return psi
+diff --git a/tests/test_dd2d.py b/tests/test_dd2d.py
+index 95500e9..a1703b0 100644
+--- a/tests/test_dd2d.py
++++ b/tests/test_dd2d.py
+@@ -161,3 +161,28 @@ def test_saturation_and_velocity_limit(check, check_range, plot):
+     ax.set_xlabel("V_DS (V)"); ax.set_ylabel("I_D (µA/µm)"); ax.grid(alpha=0.3); ax.legend()
+     ax.set_title("Output characteristic, L = 100 nm, V_GS = 1 V")
+     plot(fig, "output_characteristic")
++
++
++# ------------------------------------------- deep off state: current below the numerical floor
++def test_point_below_the_noise_floor_is_accepted_quickly():
++    """TiN gate on a 970 nm device, V_DS = 1 V, V_GS = -0.1 V: the drain current (~1e-11 A/cm)
++    is numerical noise and most of the body holds n << 1e-20 cm^-3, where phi_n jumps by volts
++    every iteration, so the phi_n test can never pass (before: 300 Gummel iterations, then 4
++    nested bias splits, still not converged). The potential settles within a few iterations;
++    the point is accepted as below the floor, without splitting."""
++    d = DD2D(L=970e-7, phi_m=4.65)
++    d.solve_dd(-0.3, 1.0)
++    d.solve_dd(-0.1, 1.0)
++    assert d.converged and d.below_floor and not d.stalled
++    assert d.history[-1] <= 2 * d.NOISE_START and d.splits == 0
++    assert abs(d.drain_current()) < d.NOISE_FLOOR
++    assert d.continuity_error() > d.CONT_ERR_WARN          # noise: extraction leaves it out
++
++
++def test_noise_floor_does_not_touch_real_currents():
++    """A point whose current is above the floor converges by the normal phi_n test, unchanged."""
++    d = DD2D(L=100e-7)
++    for vg in (0.0, 0.5, 1.0):
++        d.solve_dd(vg, 0.05)
++        assert d.converged and not d.below_floor
++    assert d.drain_current() > 1e4 * d.NOISE_FLOOR and d.continuity_error() < 1e-6
+-- 
+2.43.0
+

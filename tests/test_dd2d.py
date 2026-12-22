@@ -161,3 +161,28 @@ def test_saturation_and_velocity_limit(check, check_range, plot):
     ax.set_xlabel("V_DS (V)"); ax.set_ylabel("I_D (µA/µm)"); ax.grid(alpha=0.3); ax.legend()
     ax.set_title("Output characteristic, L = 100 nm, V_GS = 1 V")
     plot(fig, "output_characteristic")
+
+
+# ------------------------------------------- deep off state: current below the numerical floor
+def test_point_below_the_noise_floor_is_accepted_quickly():
+    """TiN gate on a 970 nm device, V_DS = 1 V, V_GS = -0.1 V: the drain current (~1e-11 A/cm)
+    is numerical noise and most of the body holds n << 1e-20 cm^-3, where phi_n jumps by volts
+    every iteration, so the phi_n test can never pass (before: 300 Gummel iterations, then 4
+    nested bias splits, still not converged). The potential settles within a few iterations;
+    the point is accepted as below the floor, without splitting."""
+    d = DD2D(L=970e-7, phi_m=4.65)
+    d.solve_dd(-0.3, 1.0)
+    d.solve_dd(-0.1, 1.0)
+    assert d.converged and d.below_floor and not d.stalled
+    assert d.history[-1] <= 2 * d.NOISE_START and d.splits == 0
+    assert abs(d.drain_current()) < d.NOISE_FLOOR
+    assert d.continuity_error() > d.CONT_ERR_WARN          # noise: extraction leaves it out
+
+
+def test_noise_floor_does_not_touch_real_currents():
+    """A point whose current is above the floor converges by the normal phi_n test, unchanged."""
+    d = DD2D(L=100e-7)
+    for vg in (0.0, 0.5, 1.0):
+        d.solve_dd(vg, 0.05)
+        assert d.converged and not d.below_floor
+    assert d.drain_current() > 1e4 * d.NOISE_FLOOR and d.continuity_error() < 1e-6
