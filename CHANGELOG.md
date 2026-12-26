@@ -22,6 +22,9 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
   parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
   "p-MOSFET".
+- `pmmd plot` overlays n and p runs on the same axes: the p columns (VSG_V, ISD_..., minusQG_...,
+  gm_over_ISD) share the panels of the n columns, a mixed plot names both ("VGS (n) / VSG (p)");
+  `--what design` reads p runs too.
 
 ## [mosfet-v0.3.0] - 2026-12-22
 Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release

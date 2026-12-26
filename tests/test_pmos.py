@@ -109,3 +109,20 @@ def test_field_commands_refuse_p_type(tmp_path, capsys):
     for cmd in ("bands", "maps"):
         assert cli.main([cmd, "--type", "p", "--out", str(tmp_path / cmd), "--no-plot"]) == 2
         assert "not available for --type p" in capsys.readouterr().err
+
+
+def test_plot_overlays_n_and_p_runs_on_the_same_axes(tmp_path):
+    """pmmd plot puts the p-MOSFET columns (VSG_V, ISD_...) in the same panel as the n columns."""
+    from pmmd import replot
+    assert replot._split("ISD_uA_per_um_VSD_1V") == ("ID_uA_per_um", "VSD_1V")
+    assert replot.n_name("gm_over_ISD_per_V") == "gm_over_ID_per_V" and replot.n_name("VSG_V") == "VGS_V"
+    for name, (x, i) in {"n": ("VGS_V", "ID_uA_per_um_VDS_1V"), "p": ("VSG_V", "ISD_uA_per_um_VSD_1V")}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "idvg.csv").write_text(f"{x},{i}\n0,1e-3\n0.5,10\n1,100\n", encoding="utf-8")
+    fig = replot.curves_figure("idvg", [tmp_path / "n", tmp_path / "p"], ["nMOS", "pMOS"])
+    axes = [a for a in fig.axes if a.get_visible()]
+    assert len(axes) == 1 and len(axes[0].lines) == 2                     # one panel, both curves
+    assert axes[0].get_xlabel() == "VGS (n) / VSG (p) (V)"
+    assert axes[0].get_ylabel().startswith("ID (n) / ISD (p)")
+    import matplotlib.pyplot as plt
+    plt.close(fig)

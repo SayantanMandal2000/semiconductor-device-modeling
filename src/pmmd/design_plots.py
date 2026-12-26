@@ -58,7 +58,8 @@ def design_figure(_out, entries, title: str = ""):
                 ax[5].semilogy(d[ok, 0], np.maximum(d[ok, j], 1e-6), color=color, ls=STYLES[(j - 1) % 4])
         h, d = _read(folder / "small_signal.csv")
         if d is not None:
-            c = {name: k for k, name in enumerate(h)}
+            from .replot import n_name
+            c = {n_name(name): k for k, name in enumerate(h)}           # p-MOSFET columns too
             idc = d[:, 1]
             on = idc > 1e-4                                   # above the numerical noise floor
             ax[3].plot(d[:, 0], d[:, c["gm_uS_per_um"]], color=color, ls="-", label=label or None)

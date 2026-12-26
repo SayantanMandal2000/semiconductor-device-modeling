@@ -1,0 +1,191 @@
+From c445d17542f77bcbae2e6cb32021e32d909428f5 Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Sat, 26 Dec 2026 22:01:28 +0530
+Subject: [PATCH] pmmd plot: overlay n- and p-MOSFET runs on the same axes
+
+---
+ CHANGELOG.md             |  3 +++
+ SIMULATOR_GUIDE.md       | 10 +++++++++
+ patches/README.md        |  1 +
+ src/pmmd/design_plots.py |  3 ++-
+ src/pmmd/replot.py       | 48 ++++++++++++++++++++++++++++++++++++----
+ tests/test_pmos.py       | 17 ++++++++++++++
+ 6 files changed, 77 insertions(+), 5 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ee681b9..030ad84 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -22,6 +22,9 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
+ - `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
+   parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
+   "p-MOSFET".
++- `pmmd plot` overlays n and p runs on the same axes: the p columns (VSG_V, ISD_..., minusQG_...,
++  gm_over_ISD) share the panels of the n columns, a mixed plot names both ("VGS (n) / VSG (p)");
++  `--what design` reads p runs too.
+ 
+ ## [mosfet-v0.3.0] - 2026-12-22
+ Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 87ff3b7..4b9a230 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -395,6 +395,16 @@ With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm again
+ the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
+ For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
+ 
++Both devices in one plot (`pmmd plot` puts the p columns on the same axes as the n ones):
++
++```bash
++pmmd idvg --vgs -0.2:1:0.1 --vds 0.05,1 --out results/n_idvg
++pmmd idvg --type p --vgs -0.2:1:0.1 --vds 0.05,1 --out results/p_idvg
++pmmd plot results/n_idvg results/p_idvg --what idvg --labels nMOS,pMOS --title "nMOS vs pMOS"
++```
++The axes read "VGS (n) / VSG (p)" and "ID (n) / ISD (p)"; `--what design` overlays all eight
++design panels the same way (from two `pmmd design` runs).
++
+ **Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
+ work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
+ `--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
+diff --git a/patches/README.md b/patches/README.md
+index 507d44e..8ad8193 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -15,6 +15,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
+ | 4 | [0004-fix-solver-noise-floor.patch](0004-fix-solver-noise-floor.patch) | Fix solver stalls in the deep off state | A bias point with I_D below the noise floor (1e-10 A/cm) is accepted once the potential has converged, instead of 300 Gummel iterations and nested splits (L = 970 nm TiN: > 25 min -> 27 s); `below_floor`; tests in `test_dd2d.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
+ | 5 | [0005-release-mosfet-v0.3.0.patch](0005-release-mosfet-v0.3.0.patch) | Prepare release mosfet-v0.3.0 | `__version__ = "0.3.0"`, read by `pyproject.toml` (one place for the version); CHANGELOG section `[mosfet-v0.3.0] - 2026-12-22` with highlights; install guide and sample log updated | [INSTALL_AND_RELEASE §6](../docs/INSTALL_AND_RELEASE.md#6-making-a-release) |
+ | 6 | [0006-add-pmos.patch](0006-add-pmos.patch) | Add p-MOSFET: --type p | p-MOSFET solved as the mirror image of the n-MOSFET (`src/pmmd/polarity.py`, `polarity=` in MOS2D/DD2D); hole mobility, v_sat, beta, E_c defaults; source-referenced V_SG, V_SD, I_SD in tables, CSV and plots; `--vt-target` for p; maps/bands/profile refuse p for now; `tests/test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p) |
++| 7 | [0007-plot-nmos-pmos-together.patch](0007-plot-nmos-pmos-together.patch) | pmmd plot: overlay n- and p-MOSFET runs on the same axes | p columns (VSG_V, ISD_..., minusQG_..., gm_over_ISD) share the panels of the n columns; mixed axes "VGS (n) / VSG (p)", "ID (n) / ISD (p)"; design overlay reads p runs; test in `test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p) |
+ 
+ ## Applying
+ 
+diff --git a/src/pmmd/design_plots.py b/src/pmmd/design_plots.py
+index d89d1f6..fab0cc5 100644
+--- a/src/pmmd/design_plots.py
++++ b/src/pmmd/design_plots.py
+@@ -58,7 +58,8 @@ def design_figure(_out, entries, title: str = ""):
+                 ax[5].semilogy(d[ok, 0], np.maximum(d[ok, j], 1e-6), color=color, ls=STYLES[(j - 1) % 4])
+         h, d = _read(folder / "small_signal.csv")
+         if d is not None:
+-            c = {name: k for k, name in enumerate(h)}
++            from .replot import n_name
++            c = {n_name(name): k for k, name in enumerate(h)}           # p-MOSFET columns too
+             idc = d[:, 1]
+             on = idc > 1e-4                                   # above the numerical noise floor
+             ax[3].plot(d[:, 0], d[:, c["gm_uS_per_um"]], color=color, ls="-", label=label or None)
+diff --git a/src/pmmd/replot.py b/src/pmmd/replot.py
+index 83bc890..b22183d 100644
+--- a/src/pmmd/replot.py
++++ b/src/pmmd/replot.py
+@@ -12,6 +12,12 @@ of each run as bars). In a CSV the first column is the x axis; the other columns
+ grouped into one panel per quantity: ``ID_uA_per_um_VDS_0.05V`` is quantity ``ID_uA_per_um`` at
+ ``VDS_0.05V``. A panel is logarithmic when its values are positive and span more than three
+ decades (``--log y`` / ``--log none`` to force).
++
++A p-MOSFET run (``--type p``) writes source-referenced columns (``VSG_V``,
++``ISD_uA_per_um_VSD_1V``, ``minusQG_fC_per_um``). They are the same quantities as the n-MOSFET
++columns, positive when on, so they share the panels with n runs: ``ISD`` goes with ``ID``, a
++mixed overlay names both on the axes ("VGS (n) / VSG (p)"), and the legend keeps each run's own
++bias tag.
+ """
+ from __future__ import annotations
+ 
+@@ -24,7 +30,9 @@ import numpy as np
+ SKIP = {"figures_of_merit", "doping", "lmet_depth", "outputs", "op", "rsd_fit", "mvs_params", "profile_summary",
+         "body_effect", "fair", "summary"}                        # tables, not curves
+ SPECIAL = ("design", "fom")
+-TAG = re.compile(r"^(.*?)_((?:VDS|VGS|VBS)_.*)$")
++TAG = re.compile(r"^(.*?)_((?:VDS|VGS|VBS|VSD|VSG|VSB)_.*)$")
++P_NAMES = (("ISD_", "ID_"), ("minusQG_", "QG_"), ("gm_over_ISD", "gm_over_ID"))   # p-MOSFET column -> n name
++P_X = {"VSG_V": "VGS_V", "VSD_V": "VDS_V", "VSB_V": "VBS_V"}
+ 
+ 
+ def read(path: pathlib.Path):
+@@ -59,8 +67,27 @@ def available(runs) -> dict[str, list[pathlib.Path]]:
+ 
+ 
+ def _split(h: str) -> tuple[str, str]:
++    """(quantity, bias tag); a p-MOSFET quantity gets its n-MOSFET name so both share a panel."""
+     m = TAG.match(h)
+-    return (m.group(1), m.group(2)) if m else (h, "")
++    q, tag = (m.group(1), m.group(2)) if m else (h, "")
++    for a, b in P_NAMES:
++        if q.startswith(a):
++            q = b + q[len(a):]
++    return q, tag
++
++
++def n_name(h: str) -> str:
++    """The n-MOSFET name of a column (p-MOSFET runs write ISD_, minusQG_, gm_over_ISD, VSG_V ...)."""
++    if h in P_X:
++        return P_X[h]
++    for a_, b in P_NAMES:
++        if h.startswith(a_):
++            return b + h[len(a_):]
++    return h
++
++
++def _is_p(hdr) -> bool:
++    return bool(hdr) and hdr[0] in P_X
+ 
+ 
+ def _pretty(q: str) -> str:
+@@ -75,7 +102,15 @@ def curves_figure(name, runs, labels, log="auto", title=""):
+     from .cli import figure
+     plt, ieee = figure()
+     data = [(lab, *read(r / f"{name}.csv")) for r, lab in zip(runs, labels, strict=True)]
+-    xlabel = _pretty(data[0][1][0]) if data[0][1] else "x"
++    xs = [hdr[0] for _, hdr, _ in data if hdr]
++    kinds = {_is_p(hdr) for _, hdr, _ in data if hdr}
++    mixed = len(kinds) > 1                       # n and p runs together: both names on the axes
++    x0 = P_X.get(xs[0], xs[0]) if xs else "x"
++    inv = {v: k for k, v in P_X.items()}
++    if mixed and x0 in inv:                      # e.g. "VGS (n) / VSG (p) (V)"
++        xlabel = f"{x0[:-2]} (n) / {inv[x0][:-2]} (p) (V)"
++    else:
++        xlabel = _pretty(xs[0]) if xs else "x"
+     quantities: list[str] = []
+     for _, hdr, _ in data:
+         for h in hdr[1:]:
+@@ -102,7 +137,12 @@ def curves_figure(name, runs, labels, log="auto", title=""):
+         use_log = log == "y" or (log == "auto" and v.size and np.all(v > 0) and v.max() / v.min() > 1e3)
+         if use_log:
+             ax.set_yscale("log")
+-        ax.set_xlabel(xlabel); ax.set_ylabel(_pretty(q), fontsize=7)
++        ylab = _pretty(q)
++        if mixed and q.startswith("ID_"):
++            ylab = ylab.replace("ID", "ID (n) / ISD (p)", 1)
++        elif mixed and q.startswith("QG_"):
++            ylab = ylab.replace("QG", "QG (n) / -QG (p)", 1)
++        ax.set_xlabel(xlabel); ax.set_ylabel(ylab, fontsize=7)
+         if ax.get_legend_handles_labels()[0] and (many or len(ax.lines) > 1):
+             ax.legend(fontsize=5)
+     for k in range(len(quantities), nr * nc):
+diff --git a/tests/test_pmos.py b/tests/test_pmos.py
+index 2934ad2..a552ee1 100644
+--- a/tests/test_pmos.py
++++ b/tests/test_pmos.py
+@@ -109,3 +109,20 @@ def test_field_commands_refuse_p_type(tmp_path, capsys):
+     for cmd in ("bands", "maps"):
+         assert cli.main([cmd, "--type", "p", "--out", str(tmp_path / cmd), "--no-plot"]) == 2
+         assert "not available for --type p" in capsys.readouterr().err
++
++
++def test_plot_overlays_n_and_p_runs_on_the_same_axes(tmp_path):
++    """pmmd plot puts the p-MOSFET columns (VSG_V, ISD_...) in the same panel as the n columns."""
++    from pmmd import replot
++    assert replot._split("ISD_uA_per_um_VSD_1V") == ("ID_uA_per_um", "VSD_1V")
++    assert replot.n_name("gm_over_ISD_per_V") == "gm_over_ID_per_V" and replot.n_name("VSG_V") == "VGS_V"
++    for name, (x, i) in {"n": ("VGS_V", "ID_uA_per_um_VDS_1V"), "p": ("VSG_V", "ISD_uA_per_um_VSD_1V")}.items():
++        (tmp_path / name).mkdir()
++        (tmp_path / name / "idvg.csv").write_text(f"{x},{i}\n0,1e-3\n0.5,10\n1,100\n", encoding="utf-8")
++    fig = replot.curves_figure("idvg", [tmp_path / "n", tmp_path / "p"], ["nMOS", "pMOS"])
++    axes = [a for a in fig.axes if a.get_visible()]
++    assert len(axes) == 1 and len(axes[0].lines) == 2                     # one panel, both curves
++    assert axes[0].get_xlabel() == "VGS (n) / VSG (p) (V)"
++    assert axes[0].get_ylabel().startswith("ID (n) / ISD (p)")
++    import matplotlib.pyplot as plt
++    plt.close(fig)
+-- 
+2.43.0
+

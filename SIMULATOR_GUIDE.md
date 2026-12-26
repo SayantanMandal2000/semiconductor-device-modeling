@@ -395,6 +395,16 @@ With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm again
 the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
 For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
 
+Both devices in one plot (`pmmd plot` puts the p columns on the same axes as the n ones):
+
+```bash
+pmmd idvg --vgs -0.2:1:0.1 --vds 0.05,1 --out results/n_idvg
+pmmd idvg --type p --vgs -0.2:1:0.1 --vds 0.05,1 --out results/p_idvg
+pmmd plot results/n_idvg results/p_idvg --what idvg --labels nMOS,pMOS --title "nMOS vs pMOS"
+```
+The axes read "VGS (n) / VSG (p)" and "ID (n) / ISD (p)"; `--what design` overlays all eight
+design panels the same way (from two `pmmd design` runs).
+
 **Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
 work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
 `--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
