@@ -46,6 +46,12 @@ Robustness and speed
 Contacts: source and drain are ohmic (charge neutral, phi_n = 0 and V_DS) over the full
 height of the side boundaries; the substrate contact at the bottom has phi_n = 0; the
 gate is an n+ polysilicon (or equivalent) gate with flat-band set by MOS2D.
+
+p-MOSFET (``polarity="p"``, MOS2D): solved as the mirror-image n-channel device, so the
+"electrons" of this solver are the holes of the p-MOSFET. VG, VDS and VBS are then V_SG, V_SD
+and V_SB, drain_current() is I_SD = -I_D, psi is -psi and n the hole density. The hole
+parameters are used: Caughey-Thomas for holes ("doping", "full"), beta = 1 by default, and
+E_eff = (Q_dep + Q_inv / 3) / eps_Si in effective_mobility.
 """
 from __future__ import annotations
 
@@ -79,7 +85,7 @@ class DD2D(MOS2D):
 
     mu0       low-field electron mobility for "constant" and "field" (cm^2/V s)
     vsat      saturation velocity (cm/s); ``None`` for no velocity saturation
-    beta      sharpness of the velocity-field curve (2 for electrons in silicon)
+    beta      sharpness of the velocity-field curve (default 2 for electrons, 1 for holes)
     mobility  "constant" | "doping" | "field" | "full" (see module docstring)
     ecrit     critical vertical field E_c of the surface degradation (V/cm); the default
               1.5 MV/cm gives mu_eff ~ 190-200 cm^2/V s at E_eff = 1 MV/cm, independent of
@@ -92,10 +98,14 @@ class DD2D(MOS2D):
     MOBILITY_MODELS = ("constant", "doping", "field", "full")
     CONT_ERR_WARN = 0.01      # bias points with a larger current-continuity error are logged as WARNING
 
-    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float = 2.0,
+    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float | None = None,
                  mobility: str = "constant", ecrit: float = 1.5e6, nu: float = 1.5,
                  extrapolate: bool = True, **kw):
         super().__init__(*args, **kw)
+        if beta is None:
+            beta = 2.0 if self.polarity == "n" else 1.0          # electrons 2, holes 1
+        self.carrier = self.polarity                             # carriers in the channel: n or p
+        self.eta = 0.5 if self.polarity == "n" else 1.0 / 3.0    # E_eff weight of the inversion charge
         if mobility not in self.MOBILITY_MODELS:
             raise ValueError(f"mobility must be one of {self.MOBILITY_MODELS}, got {mobility!r}")
         self.mu0, self.vsat, self.beta = mu0, vsat, beta
@@ -165,7 +175,7 @@ class DD2D(MOS2D):
         if not hasattr(self, "_mu_ct"):
             from ..materials import mobility_ct
             total = self.dtot.ravel()                    # N_D + N_A from the doping profiles
-            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), "n") * kT_mu
+            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), self.carrier) * kT_mu
         return self._mu_ct
 
     def perpendicular_field(self, psi=None):
@@ -332,7 +342,8 @@ class DD2D(MOS2D):
         if s.psi is None:  # first call: source/drain split of the quasi-Fermi level as the guess
             s.phin = np.where(s.X > 0.5 * (s.xs + s.xd), VDS, 0.0)
             event(LOG, logging.INFO, "device", L_nm=round(s.L * 1e7, 4), tox_nm=round(s.tox * 1e7, 4),
-                  Na_cm3=float(f"{s.Na:.4g}"), xj_nm=round(s.xj * 1e7, 4), T_K=s.T, phi_m_eV=round(s.phi_m, 4),
+                  Na_cm3=float(f"{s.Na:.4g}"), xj_nm=round(s.xj * 1e7, 4), T_K=s.T, phi_m_eV=round(s.phi_m_real, 4),
+                  type=f"{s.polarity}-MOSFET",
                   mobility=s.mobility, mu0=s.mu0, vsat="none" if s.vsat is None else float(f"{s.vsat:.4g}"),
                   grid=f"{s.nx}x{s.ny}", nodes=s.nx * s.ny)
         psi0, phin0 = s._guess(VG, VDS)
@@ -541,7 +552,9 @@ class DD2D(MOS2D):
         """Effective mobility and effective field at mid-channel (use a small V_DS, linear region).
 
         mu_eff = I_D L / (q N_inv V_DS)                       (cm^2/V s)
-        E_eff  = (Q_dep + Q_inv / 2) / eps_Si = E_s - q N_inv / (2 eps_Si)   (V/cm)
+        E_eff  = (Q_dep + eta Q_inv) / eps_Si = E_s - (1 - eta) q N_inv / eps_Si   (V/cm)
+
+        with eta = 1/2 for electrons and 1/3 for holes (the universal-mobility definitions).
 
         The surface field E_s comes from the oxide field by Gauss's law (eps_ox E_ox = eps_Si E_s;
         the oxide holds no charge, so E_ox is exact), so Q_dep = eps_Si E_s - q N_inv includes
@@ -556,7 +569,7 @@ class DD2D(MOS2D):
         n_inv = float(np.trapezoid(s.n[i, j0:], s.y[j0:]))
         q_inv = Q * n_inv
         mu = s.drain_current() * s.L / (q_inv * s.VDS) if s.VDS > 0 and n_inv > 0 else float("nan")
-        return dict(e_eff=float(e_s - q_inv / (2 * EPS_SI)), mu_eff=float(mu), n_inv=n_inv,
+        return dict(e_eff=float(e_s - (1 - s.eta) * q_inv / EPS_SI), mu_eff=float(mu), n_inv=n_inv,
                     q_dep=float(EPS_SI * e_s - q_inv))
 
     def inversion_charge(self, x: float) -> float:

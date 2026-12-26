@@ -144,7 +144,7 @@ flowchart TD
 
 ```mermaid
 flowchart TB
-    subgraph dev["Planar bulk n-MOSFET (cross-section)"]
+    subgraph dev["Planar bulk n-MOSFET (cross-section; --type p for the p-MOSFET)"]
       direction TB
       G["Gate (work function --phi-m)"]
       OX["Gate dielectric: --tox (SiO2)<br/>or --gate-stack / --eot (high-k)"]
@@ -341,6 +341,68 @@ mimic it), Fermi-level pinning and dipoles that shift V_FB with high-k (use `--p
 charge trapped in the bulk of the high-k (`--qf` puts charge at the Si interface only),
 quantum confinement of the inversion layer (the electrical thickness CET is larger than EOT by
 about 0.3–0.4 nm in real devices).
+
+### p-MOSFET: `--type p`
+
+`--type p` simulates a p-MOSFET: n-type body (`--Na` is then the donor doping N_d), p⁺ source
+and drain, holes in the channel, and a p⁺-poly gate (5.17 eV) by default. Every command that
+works with terminal currents takes it: `idvg`, `idvd`, `extract`, `design`, `sweep`, `compare`,
+`batch`, `variation`, `ac`, `rsd`, `vsfit`, `mueff`, `ade`.
+
+```bash
+pmmd extract --type p --L 100nm
+```
+```
+p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_DS, V_SB = -V_BS, I_SD = -I_D (all positive when on); V_t is |V_t,p|; gate charge -Q_G
+                              quantity    value    unit
+-------------------------------------------------------
+            V_t,lin (constant current)    0.166       V
+            V_t,sat (constant current)    0.142       V
+                       SS (saturation)     72.2  mV/dec
+                                  DIBL     24.9    mV/V
+                                  I_on    285.4   uA/um
+                                 I_off   0.0011   uA/um
+                  g_m,max (saturation)    570.6   uS/um
+                    gate work function    5.170      eV
+```
+
+**Source-referenced values.** A p run takes and reports V_SG, V_SD, V_SB and I_SD, so the
+numbers are positive when the device is on and every option keeps its meaning: `--vgs 0:1`
+sweeps V_SG from 0 to 1 V (V_GS from 0 to −1 V), `--vds 1` is V_SD = 1 V, `--vbs -0.5` is a
+reverse body bias. Tables, CSV headers (`VSG_V`, `ISD_uA_per_um_VSD_1V`) and plot labels use
+these names. V_t is |V_t,p| (here V_t,p = −0.166 V); SS, DIBL, g_m and capacitances keep their
+sign; the gate charge column is −Q_G (`minusQG_fC_per_um`).
+
+**How it is solved.** The p-MOSFET is the mirror image of an n-MOSFET: changing the sign of
+every charge and potential turns the hole equations into the electron equations, with the
+donors and acceptors swapped, φ_m′ = 2χ + E_g − φ_m (p⁺ poly ↔ n⁺ poly), Q_f′ = −Q_f and the
+same D_it (neutral level at midgap). The tested n-channel solver then runs unchanged with the
+hole transport parameters. With the same transport model for both carriers the two devices
+agree to 10⁻¹¹ (`tests/test_pmos.py`).
+
+**Hole parameters** (used when the option is not given):
+
+| option | electrons (`--type n`) | holes (`--type p`) |
+|---|---|---|
+| `--mu0` | 300 cm²/Vs | 120 cm²/Vs |
+| `--vsat` | 1×10⁷ cm/s | 8×10⁶ cm/s |
+| velocity-field sharpness β | 2 | 1 |
+| `--ecrit` (surface degradation) | 1.5 MV/cm | 1.2 MV/cm (μ_eff ≈ 95 at 0.5, 68 at 1 MV/cm) |
+| `--mobility doping` / `full` | Caughey–Thomas, electrons | Caughey–Thomas, holes |
+| E_eff in `mueff` | (Q_dep + Q_inv/2)/ε_Si | (Q_dep + Q_inv/3)/ε_Si |
+
+With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm against 671 µA/µm for
+the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
+For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
+
+**Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
+work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
+`--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
+
+**Not yet for `--type p`:** `maps`, `bands` and `profile` (they draw electron fields and band
+edges) stop with a message; the doping plots and `doping.csv` already show the real device
+(n body, p⁺ source/drain; panel (b) shows the donors). The hole mobility values are typical,
+not calibrated: set `--mu0`, `--vsat` and `--ecrit` for a given technology.
 
 ## 4. Doping
 

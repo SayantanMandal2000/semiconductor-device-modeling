@@ -1,0 +1,874 @@
+From 74fbdc6b6181d5e6a2fa9a00aa6fb4436bae6d00 Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Sat, 26 Dec 2026 21:32:08 +0530
+Subject: [PATCH] Add p-MOSFET (--type p): mirror-image solve with hole
+ parameters, source-referenced V_SG, V_SD, I_SD
+
+---
+ CHANGELOG.md                       |  19 +++++
+ SIMULATOR_GUIDE.md                 |  64 +++++++++++++-
+ patches/README.md                  |   1 +
+ src/pmmd/ade.py                    |   2 +-
+ src/pmmd/cli.py                    | 133 ++++++++++++++++++++++-------
+ src/pmmd/plotting/save.py          |   2 +
+ src/pmmd/polarity.py               |  97 +++++++++++++++++++++
+ src/pmmd/solvers/dd2d.py           |  25 ++++--
+ src/pmmd/solvers/poisson2d_bulk.py |  21 ++++-
+ tests/test_pmos.py                 | 111 ++++++++++++++++++++++++
+ 10 files changed, 436 insertions(+), 39 deletions(-)
+ create mode 100644 src/pmmd/polarity.py
+ create mode 100644 tests/test_pmos.py
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d77af03..ee681b9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,25 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
+ ## [Unreleased]
+ - Migrate notebooks to `import pmmd` instead of redefining models inline.
+ 
++### Added: p-MOSFET (`--type p`)
++- `--type p`: n-type body, p+ source/drain, holes in the channel, p+ poly gate (5.17 eV) by default.
++  Works in idvg, idvd, extract, design, sweep, compare, batch, variation, ac, rsd, vsfit, mueff
++  and ade; maps, bands and profile stop with a message (not yet).
++- Solved as the mirror image of the n-MOSFET (`pmmd.polarity`, MOS2D/DD2D `polarity="p"`): doping
++  species swapped, phi_m' = 2 chi + E_g - phi_m, Q_f' = -Q_f, D_it unchanged; the n-channel solver
++  runs unchanged. With the same transport model the two agree to 1e-11.
++- Hole parameters by default: mu0 120 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 1.2 MV/cm,
++  Caughey-Thomas for holes, E_eff with Q_inv/3. `--mu0`, `--vsat`, `--ecrit` now default to the
++  value of the device type (given values win); `--body-type` defaults to the type's body.
++- A p run takes and reports source-referenced values, V_SG, V_SD, V_SB, I_SD (positive when on),
++  in tables, CSV headers and plot labels; V_t is |V_t,p|; gate charge -Q_G.
++- `--vt-target` and the low-overdrive hint use dV_t/dphi_m = -1 for a p-MOSFET.
++- Doping output (doping.csv, doping.png) shows the real device; panel (b) shows the donors.
++- Default device, L = 100 nm: I_on 285 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.166 V.
++- `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
++  parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
++  "p-MOSFET".
++
+ ## [mosfet-v0.3.0] - 2026-12-22
+ Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
+ tags; it was 1.0.0 on this branch, as on `main`, where the course package stays 1.0.0).
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 660e31e..87ff3b7 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -144,7 +144,7 @@ flowchart TD
+ 
+ ```mermaid
+ flowchart TB
+-    subgraph dev["Planar bulk n-MOSFET (cross-section)"]
++    subgraph dev["Planar bulk n-MOSFET (cross-section; --type p for the p-MOSFET)"]
+       direction TB
+       G["Gate (work function --phi-m)"]
+       OX["Gate dielectric: --tox (SiO2)<br/>or --gate-stack / --eot (high-k)"]
+@@ -342,6 +342,68 @@ charge trapped in the bulk of the high-k (`--qf` puts charge at the Si interface
+ quantum confinement of the inversion layer (the electrical thickness CET is larger than EOT by
+ about 0.3–0.4 nm in real devices).
+ 
++### p-MOSFET: `--type p`
++
++`--type p` simulates a p-MOSFET: n-type body (`--Na` is then the donor doping N_d), p⁺ source
++and drain, holes in the channel, and a p⁺-poly gate (5.17 eV) by default. Every command that
++works with terminal currents takes it: `idvg`, `idvd`, `extract`, `design`, `sweep`, `compare`,
++`batch`, `variation`, `ac`, `rsd`, `vsfit`, `mueff`, `ade`.
++
++```bash
++pmmd extract --type p --L 100nm
++```
++```
++p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_DS, V_SB = -V_BS, I_SD = -I_D (all positive when on); V_t is |V_t,p|; gate charge -Q_G
++                              quantity    value    unit
++-------------------------------------------------------
++            V_t,lin (constant current)    0.166       V
++            V_t,sat (constant current)    0.142       V
++                       SS (saturation)     72.2  mV/dec
++                                  DIBL     24.9    mV/V
++                                  I_on    285.4   uA/um
++                                 I_off   0.0011   uA/um
++                  g_m,max (saturation)    570.6   uS/um
++                    gate work function    5.170      eV
++```
++
++**Source-referenced values.** A p run takes and reports V_SG, V_SD, V_SB and I_SD, so the
++numbers are positive when the device is on and every option keeps its meaning: `--vgs 0:1`
++sweeps V_SG from 0 to 1 V (V_GS from 0 to −1 V), `--vds 1` is V_SD = 1 V, `--vbs -0.5` is a
++reverse body bias. Tables, CSV headers (`VSG_V`, `ISD_uA_per_um_VSD_1V`) and plot labels use
++these names. V_t is |V_t,p| (here V_t,p = −0.166 V); SS, DIBL, g_m and capacitances keep their
++sign; the gate charge column is −Q_G (`minusQG_fC_per_um`).
++
++**How it is solved.** The p-MOSFET is the mirror image of an n-MOSFET: changing the sign of
++every charge and potential turns the hole equations into the electron equations, with the
++donors and acceptors swapped, φ_m′ = 2χ + E_g − φ_m (p⁺ poly ↔ n⁺ poly), Q_f′ = −Q_f and the
++same D_it (neutral level at midgap). The tested n-channel solver then runs unchanged with the
++hole transport parameters. With the same transport model for both carriers the two devices
++agree to 10⁻¹¹ (`tests/test_pmos.py`).
++
++**Hole parameters** (used when the option is not given):
++
++| option | electrons (`--type n`) | holes (`--type p`) |
++|---|---|---|
++| `--mu0` | 300 cm²/Vs | 120 cm²/Vs |
++| `--vsat` | 1×10⁷ cm/s | 8×10⁶ cm/s |
++| velocity-field sharpness β | 2 | 1 |
++| `--ecrit` (surface degradation) | 1.5 MV/cm | 1.2 MV/cm (μ_eff ≈ 95 at 0.5, 68 at 1 MV/cm) |
++| `--mobility doping` / `full` | Caughey–Thomas, electrons | Caughey–Thomas, holes |
++| E_eff in `mueff` | (Q_dep + Q_inv/2)/ε_Si | (Q_dep + Q_inv/3)/ε_Si |
++
++With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm against 671 µA/µm for
++the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
++For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
++
++**Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
++work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
++`--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
++
++**Not yet for `--type p`:** `maps`, `bands` and `profile` (they draw electron fields and band
++edges) stop with a message; the doping plots and `doping.csv` already show the real device
++(n body, p⁺ source/drain; panel (b) shows the donors). The hole mobility values are typical,
++not calibrated: set `--mu0`, `--vsat` and `--ecrit` for a given technology.
++
+ ## 4. Doping
+ 
+ Doping is a list of profiles. Each profile is one type (`n` donor or `p` acceptor);
+diff --git a/patches/README.md b/patches/README.md
+index d30f7e1..507d44e 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -14,6 +14,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
+ | 3 | [0003-fix-ioff-below-floor.patch](0003-fix-ioff-below-floor.patch) | Fix I_off of devices whose off-current is below the numerical floor | I_off was the current at the lowest V_GS kept (e.g. 1.7e-6 instead of 2.8e-10 uA/um); now extrapolated along the subthreshold slope, row `ioff_extrap_from`; tests in `test_extract.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
+ | 4 | [0004-fix-solver-noise-floor.patch](0004-fix-solver-noise-floor.patch) | Fix solver stalls in the deep off state | A bias point with I_D below the noise floor (1e-10 A/cm) is accepted once the potential has converged, instead of 300 Gummel iterations and nested splits (L = 970 nm TiN: > 25 min -> 27 s); `below_floor`; tests in `test_dd2d.py` | [guide, messages table](../SIMULATOR_GUIDE.md) |
+ | 5 | [0005-release-mosfet-v0.3.0.patch](0005-release-mosfet-v0.3.0.patch) | Prepare release mosfet-v0.3.0 | `__version__ = "0.3.0"`, read by `pyproject.toml` (one place for the version); CHANGELOG section `[mosfet-v0.3.0] - 2026-12-22` with highlights; install guide and sample log updated | [INSTALL_AND_RELEASE §6](../docs/INSTALL_AND_RELEASE.md#6-making-a-release) |
++| 6 | [0006-add-pmos.patch](0006-add-pmos.patch) | Add p-MOSFET: --type p | p-MOSFET solved as the mirror image of the n-MOSFET (`src/pmmd/polarity.py`, `polarity=` in MOS2D/DD2D); hole mobility, v_sat, beta, E_c defaults; source-referenced V_SG, V_SD, I_SD in tables, CSV and plots; `--vt-target` for p; maps/bands/profile refuse p for now; `tests/test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p) |
+ 
+ ## Applying
+ 
+diff --git a/src/pmmd/ade.py b/src/pmmd/ade.py
+index 4c9d644..4499090 100644
+--- a/src/pmmd/ade.py
++++ b/src/pmmd/ade.py
+@@ -39,7 +39,7 @@ I_CRIT = 0.1                                  # uA/um, constant-current threshol
+ DV = 0.01                                     # V, step for the small-signal derivatives
+ 
+ DEVICE_VARS = {                               # design variable -> pmmd option
+-    "L": "--L", "tox": "--tox", "gate_stack": "--gate-stack", "eot": "--eot",
++    "type": "--type", "L": "--L", "tox": "--tox", "gate_stack": "--gate-stack", "eot": "--eot",
+     "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
+     "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
+     "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
+diff --git a/src/pmmd/cli.py b/src/pmmd/cli.py
+index aa03358..f9dcf01 100644
+--- a/src/pmmd/cli.py
++++ b/src/pmmd/cli.py
+@@ -149,6 +149,8 @@ def sweep_value_number(text: str) -> tuple[float, str]:
+ 
+ 
+ def vsat_arg(text: str):
++    if str(text).lower() == "auto":
++        return "auto"                      # the default of the device type (resolve_type)
+     return None if str(text).lower() in ("none", "off", "0") else float(text)
+ 
+ 
+@@ -196,6 +198,10 @@ def add_animate_args(s) -> None:
+ 
+ def add_device_args(p: argparse.ArgumentParser) -> None:
+     g = p.add_argument_group("device")
++    g.add_argument("--type", dest="polarity", choices=("n", "p"), default="n",
++                   help="device type: n-MOSFET (default) or p-MOSFET (n body, p+ source/drain, holes; "
++                        "default gate p+ poly). A p run takes and reports source-referenced values, "
++                        "V_SG, V_SD, V_SB and I_SD, all positive when on")
+     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
+     g.add_argument("--tox", type=length, default=None, help="SiO2 gate oxide thickness (default 2nm)")
+     g.add_argument("--gate-stack", type=gate_stack_spec, default=None, metavar="LAYERS",
+@@ -207,7 +213,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+                         "top layer is sized to reach it")
+     g.add_argument("--Na", "--body-doping", dest="Na", type=float, default=1e18,
+                    help="body doping, cm^-3 (default 1e18)")
+-    g.add_argument("--body-type", choices=("p", "n"), default="p", help="body dopant type (default p: n-MOSFET)")
++    g.add_argument("--body-type", choices=("p", "n"), default=None,
++                   help="body dopant type (default p for --type n, n for --type p)")
+     g.add_argument("--dope", action="append", type=doping_spec, default=None, metavar="SPEC",
+                    help="extra doping, repeatable: uniform:TYPE:CONC[:REGION], REGION = body | surface:15nm | "
+                         "layer:20nm-50nm | box:X1,X2,Y1,Y2 (e.g. uniform:p:5e17:surface:15nm)")
+@@ -228,7 +235,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+                    help="width of the error-function source/drain edges, lateral and vertical "
+                         "(default 3nm; larger = more graded junction)")
+     g.add_argument("--phi-m", type=float, default=None,
+-                   help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
++                   help="gate work function, eV (default: n+ poly 4.05 for --type n, p+ poly 5.17 for --type p; "
++                        "+0.1 eV raises V_t of an n-MOSFET by 0.1 V and lowers |V_t| of a p-MOSFET by 0.1 V)")
+     g.add_argument("--gate", type=gate_material, default=None, metavar="MATERIAL",
+                    help="gate material instead of --phi-m: " + ", ".join(f"{k} ({v:g} eV)" for k, v in GATES.items()))
+     g.add_argument("--qf", type=float, default=0.0,
+@@ -241,13 +249,16 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+     g.add_argument("--vbs", type=float, default=0.0,
+                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
+     m = p.add_argument_group("model")
+-    m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
+-    m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
++    m.add_argument("--mu0", type=float, default=None,
++                   help="low-field mobility, cm^2/Vs (default 300 electrons, 120 holes)")
++    m.add_argument("--vsat", type=vsat_arg, default="auto",
++                   help="saturation velocity cm/s, or 'none' (default 1e7 electrons, 8e6 holes)")
+     m.add_argument("--mobility", choices=("constant", "doping", "field", "full"), default="constant",
+                    help="mobility model: constant mu0 | doping (Caughey-Thomas) | field (vertical-field "
+                         "degradation) | full (both) (default constant)")
+-    m.add_argument("--ecrit", type=float, default=1.5e6,
+-                   help="critical vertical field of the surface degradation, V/cm (default 1.5e6)")
++    m.add_argument("--ecrit", type=float, default=None,
++                   help="critical vertical field of the surface degradation, V/cm (default 1.5e6 electrons, "
++                        "1.2e6 holes)")
+     m.add_argument("--grid", choices=GRIDS, default="fast",
+                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
+     m.add_argument("--no-refine", action="store_true",
+@@ -291,7 +302,7 @@ def gate_note(a, phi_m: float | None = None) -> str:
+     """Short text of a non-default gate stack for plot titles ('' for the ideal n+ poly gate);
+     ``phi_m`` overrides the work function (e.g. the one --vt-target found)."""
+     pm, qf, dit = gate_phi_m(a) if phi_m is None else phi_m, getattr(a, "qf", 0.0), getattr(a, "dit", 0.0)
+-    parts = ([f"$\\phi_m$ = {pm:.2f} eV"] if pm is not None and abs(pm - 4.05) > 1e-9 else []) + \
++    parts = ([f"$\\phi_m$ = {pm:.2f} eV"] if pm is not None and abs(pm - default_phi_m(a)) > 1e-9 else []) + \
+             ([f"$Q_f$ = {qf:.2g}"] if qf else []) + ([f"$D_{{it}}$ = {dit:.2g}"] if dit else [])
+     return ", ".join(parts)
+ 
+@@ -393,6 +404,43 @@ def nonneg(text: str) -> float:
+     return v
+ 
+ 
++def polarity_of(a) -> str:
++    return getattr(a, "polarity", "n") or "n"
++
++
++def default_phi_m(a) -> float:
++    """Work function of the default gate: n+ poly (n-MOSFET) or p+ poly (p-MOSFET)."""
++    return GATES["n+poly"] if polarity_of(a) == "n" else GATES["p+poly"]
++
++
++def phi_m_of(a) -> float:
++    pm = gate_phi_m(a)
++    return default_phi_m(a) if pm is None else float(pm)
++
++
++def vt_sign(a) -> float:
++    """dV_t / dphi_m: +1 for an n-MOSFET, -1 for the |V_t| of a p-MOSFET."""
++    return 1.0 if polarity_of(a) == "n" else -1.0
++
++
++def resolve_type(a):
++    """Fill the model options left at their defaults with the values of the device type (electrons
++    or holes). Idempotent; returns ``a``."""
++    if not hasattr(a, "mobility"):
++        return a
++    from . import polarity as pol
++    dflt = pol.ELECTRON if polarity_of(a) == "n" else pol.HOLE
++    if getattr(a, "mu0", None) is None:
++        a.mu0 = dflt["mu0"]
++    if getattr(a, "vsat", "auto") == "auto":
++        a.vsat = dflt["vsat"]
++    if getattr(a, "ecrit", None) is None:
++        a.ecrit = dflt["ecrit"]
++    if getattr(a, "body_type", None) is None:
++        a.body_type = pol.default_body(polarity_of(a))
++    return a
++
++
+ def gate_phi_m(a):
+     """phi_m from --gate or --phi-m (not both)."""
+     g, p = getattr(a, "gate", None), getattr(a, "phi_m", None)
+@@ -408,7 +456,8 @@ def device_kwargs(a) -> dict:
+     return dict(L=a.L, stack=[(k, th) for _, k, th in layers], Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T,
+                 phi_m=gate_phi_m(a),
+                 qf=getattr(a, "qf", 0.0), dit=getattr(a, "dit", 0.0),
+-                body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
++                body_type=getattr(a, "body_type", None), doping=list(getattr(a, "dope", None) or []),
++                polarity=polarity_of(a),
+                 refine=not getattr(a, "no_refine", False),
+                 depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
+                 sig=getattr(a, "sd_sigma", 3e-7))
+@@ -417,14 +466,17 @@ def device_kwargs(a) -> dict:
+ def make_device(a, **override):
+     from .doping import depletion_width_max
+     from .solvers import DD2D
++    resolve_type(a)
+     kw = dict(device_kwargs(a), mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid], mobility=a.mobility, ecrit=a.ecrit)
+     vbs = override.pop("vbs", a.vbs)
+     kw.update(override)
+     d = DD2D(**kw)
+     d.vb = float(vbs)                 # body bias held for every point of the run
+-    if d.body_type == "n":
+-        _warn_once("ntype", "n-type body: the n+ source and drain are not isolated by a junction, and this "
+-                            "electron-only solver cannot model a p-MOSFET; use the results with care")
++    if d.body_type == "n":           # the body of the (mirrored) device has the source/drain type
++        sd, other = ("n+", "n") if d.polarity == "n" else ("p+", "p")
++        _warn_once("ntype", f"{other}-type body under {sd} source and drain: they are not isolated by a "
++                            f"junction (for a {'p' if d.polarity == 'n' else 'n'}-MOSFET use --type "
++                            f"{'p' if d.polarity == 'n' else 'n'}); use the results with care")
+     if d.grid_unresolved:
+         ax, lo, hi, err = max(d.grid_unresolved, key=lambda u: u[3])
+         _warn_once(("grid", len(d.grid_unresolved)), f"the grid cannot resolve a doping profile at {ax} = "
+@@ -442,7 +494,14 @@ def make_device(a, **override):
+     return d
+ 
+ 
++def no_p_type(a, cmd: str) -> None:
++    if polarity_of(a) == "p":
++        raise ValueError(f"'{cmd}' is not available for --type p yet (its fields and band edges are drawn "
++                         "for electrons); use idvg, idvd, extract, sweep, compare or variation")
++
++
+ def describe(a) -> str:
++    resolve_type(a)
+     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
+     pm = gate_phi_m(a)
+     extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {pm:g} eV" if pm is not None else "")
+@@ -455,8 +514,11 @@ def describe(a) -> str:
+                        if abs(getattr(a, k, dflt) - dflt) > 1e-12)
+              + (f", doping type = {a.doping_type}" if getattr(a, "doping_type", None) else "")
+              + "".join(f", + {_dope_text(p)}" for p in (getattr(a, "dope", None) or [])))
+-    body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
+-    return (f"L = {a.L * 1e7:g} nm, {stack_text(gate_layers(a))}, {body} = {a.Na:.2g} cm^-3, "
++    p_type = polarity_of(a) == "p"
++    bt = getattr(a, "body_type", None) or ("n" if p_type else "p")
++    body = ("N_a" if bt == "p" else "N_d") + ("" if (bt == "p") != p_type else f" ({bt}-type body)")
++    return ("p-MOSFET, " if p_type else "") + (
++            f"L = {a.L * 1e7:g} nm, {stack_text(gate_layers(a))}, {body} = {a.Na:.2g} cm^-3, "
+             f"x_j = {a.xj * 1e7:g} nm{extra}, "
+             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
+             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
+@@ -481,21 +543,23 @@ def write_doping(d: pathlib.Path, a) -> None:
+     except Exception as exc:  # noqa: BLE001 - the run itself will report a bad device
+         LOG.warning("warning  doping output skipped: %s", exc)
+         return
++    ly, lm = m.metallurgical_length_profile()                 # junction distance at every depth
++    lmet = m.metallurgical_length()
++    if m.polarity == "p":            # the stored doping is the mirror image: show the real device
++        m.nd, m.na, m.net = m.na, m.nd, -m.net
+     i = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd))))
+     j0 = m.j0
+     rows = [["vertical", (m.y[j] * 1e7), m.nd[i, j], m.na[i, j], m.net[i, j]] for j in range(j0, m.ny)]
+     rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
+     write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
+     # the 2D doping of the silicon, for comparison plots (maps, cuts at any depth)
+-    ly, lm = m.metallurgical_length_profile()                 # junction distance at every depth
+     write_csv(d / "lmet_depth.csv", ["depth_nm", "L_met_nm"],
+               [(a_ * 1e7, b_ * 1e7) for a_, b_ in zip(ly, lm, strict=True) if np.isfinite(b_)])
+     np.savez_compressed(d / "doping_map.npz", x_nm=m.x * 1e7, y_nm=(m.y[j0:] - m.y[j0]) * 1e7,
+                         nd_cm3=m.nd[:, j0:], na_cm3=m.na[:, j0:])
+     from .logs import event
+-    lmet = m.metallurgical_length()
+     ys = m.y[j0:] - m.y[j0]                           # doses in the channel centre, above the body doping
+-    body_p = getattr(a, "body_type", "p") != "n"
++    body_p = m.body_type_real != "n"
+     dose_p = float(np.trapezoid(m.na[i, j0:] - (a.Na if body_p else 0.0), ys))
+     dose_n = float(np.trapezoid(m.nd[i, j0:] - (0.0 if body_p else a.Na), ys))
+     dose_p, dose_n = (0.0 if abs(v) < 1e8 else v for v in (dose_p, dose_n))   # round-off -> 0
+@@ -518,14 +582,15 @@ def write_doping(d: pathlib.Path, a) -> None:
+     ax[0].set_title("(a) net doping (red n, blue p); line = junction", fontsize=6)
+     cb = fig.colorbar(pc, ax=ax[0], pad=0.02)
+     cb.set_label(r"sign $\cdot$ log$_{10}$(|net| / $10^{10}$ cm$^{-3}$)", fontsize=5)
+-    na = np.log10(np.maximum(m.na[:, j0:], 1e15))      # acceptors alone: implants and pockets show up
++    pt = m.polarity == "p"           # the body dopant alone (acceptors, donors for a p-MOSFET): implants show up
++    na = np.log10(np.maximum((m.nd if pt else m.na)[:, j0:], 1e15))
+     lo, hi = np.percentile(na, 1), max(na.max(), np.percentile(na, 1) + 0.5)
+     pa = ax[3].pcolormesh(X, Y, na, cmap="viridis", vmin=lo, vmax=hi, shading="auto", rasterized=True)
+     ax[3].contour(X, Y, net, levels=[0], colors="w", linewidths=0.5)
+     ax[3].invert_yaxis(); ax[3].set_xlabel("x (nm)")
+-    ax[3].set_title("(b) acceptors $N_A$ (implants, pockets)", fontsize=6)
++    ax[3].set_title(f"(b) {'donors $N_D$' if pt else 'acceptors $N_A$'} (implants, pockets)", fontsize=6)
+     cb = fig.colorbar(pa, ax=ax[3], pad=0.02)
+-    cb.set_label(r"log$_{10}$ $N_A$ (cm$^{-3}$)", fontsize=5)
++    cb.set_label(f"log$_{{10}}$ {'$N_D$' if pt else '$N_A$'} (cm$^{{-3}}$)", fontsize=5)
+     for k, (pos, cut, lab) in enumerate((((m.y[j0:]) * 1e7, (m.nd[i, j0:], m.na[i, j0:]), "depth y (nm)"),
+                                           (m.x * 1e7, (m.nd[:, j0], m.na[:, j0]), "x (nm)")), start=1):
+         ax[k].semilogy(pos, np.maximum(cut[0], 1e10), label="$N_D$")
+@@ -555,9 +620,10 @@ def start_log(d: pathlib.Path, cmd: str, a) -> None:
+ 
+ 
+ def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
++    from .polarity import csv_header
+     with open(path, "w", newline="", encoding="utf-8") as f:
+         w = csv.writer(f)
+-        w.writerow(header)
++        w.writerow(csv_header(header))
+         for r in rows:
+             w.writerow([f"{v:.6g}" if isinstance(v, (float, np.floating)) else v for v in r])
+ 
+@@ -618,7 +684,8 @@ def fitted_table(header: list[str], rows, fmt: list[str], wide: bool = False) ->
+ 
+ 
+ def say(text: str = "") -> None:
+-    print(text, flush=True)
++    from .polarity import text as relabel
++    print(relabel(text), flush=True)
+ 
+ 
+ def solve_point(d, vg, vd):
+@@ -762,15 +829,14 @@ def tune_work_function(a, target: float, verbose: bool = True):
+     import copy
+     b = copy.copy(a)
+     b.vt_target, b.iso_ioff = None, None
+-    pm0 = gate_phi_m(a)
+-    pm0 = 4.05 if pm0 is None else pm0
++    pm0 = phi_m_of(a)
+     r0, _ = figures_of_merit(b, verbose=False)
+     at = getattr(a, "vt_at", "lin") or "lin"
+     key = f"vt_{at}"
+     if not np.isfinite(r0[key]):
+         raise ValueError(f"--vt-target {target:g}: V_t,{at} of the untuned device was not found "
+                          f"({r0.get('warning', 'no crossing of I_crit')})")
+-    pm = pm0 - (r0[key] - target)
++    pm = pm0 - vt_sign(a) * (r0[key] - target)          # p-MOSFET: |V_t| falls as phi_m rises
+     b = copy.copy(a)
+     b.phi_m, b.gate, b.vt_target = pm, None, None
+     b.tuned_from = (pm0, r0[key])
+@@ -780,7 +846,7 @@ def tune_work_function(a, target: float, verbose: bool = True):
+         name = min(GATES, key=lambda g: abs(GATES[g] - pm))
+         b.phi_m = GATES[name]
+         msg += (f"\n  --snap-gate: using {name} ({GATES[name]:.2f} eV): expected V_t,{at} = "
+-                f"{target + (GATES[name] - pm):.3f} V")
++                f"{target + vt_sign(a) * (GATES[name] - pm):.3f} V")
+     if verbose:
+         say(msg)
+     from .logs import event
+@@ -836,8 +902,7 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
+     if "ioff_extrap_from" in res and verbose:
+         say(f"  I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope "
+             f"from V_GS = {res['ioff_extrap_from']:g} V")
+-    pm = gate_phi_m(a)
+-    res["phi_m"] = 4.05 if pm is None else float(pm)                  # the gate stack used
++    res["phi_m"] = phi_m_of(a)                                         # the gate stack used
+     for k in ("qf", "dit"):
+         if getattr(a, k, 0.0):
+             res[k] = float(getattr(a, k))
+@@ -846,7 +911,7 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
+         res["eot"] = eot_of(lay) * 1e7                                 # nm, high-k or --eot runs
+     if (np.isfinite(res["vt_lin"]) and res["vt_lin"] > VT_MAX_FRACTION * a.von
+             and getattr(a, "tuned_from", None) is None):
+-        want = res["phi_m"] - (res["vt_lin"] - 0.3)
++        want = res["phi_m"] - vt_sign(a) * (res["vt_lin"] - 0.3)
+         msg = (f"V_t,lin {res['vt_lin']:.3f} V leaves only {a.von - res['vt_lin']:.2f} V of overdrive at V_on = "
+                f"{a.von:g} V: I_on will be low. For V_t = 0.3 V use phi_m = {want:.2f} eV (nearest: "
+                f"{nearest_gate(want)}), --vt-target 0.3, or a lighter body")
+@@ -1067,6 +1132,7 @@ PROFILE_COLS = [("psi_s", "psi_s_V", 1), ("Ec_eV", "Ec_eV", 1), ("Ex", "Ex_V_per
+ 
+ 
+ def cmd_profile(a) -> int:
++    no_p_type(a, "profile")
+     d = out_dir(a, "profile"); start_log(d, "profile", a)
+     say(f"channel profile at V_GS = {a.vgs:g} V, V_DS = {', '.join(f'{v:g}' for v in a.vds)} V  |  {describe(a)}")
+     dev = make_device(a)
+@@ -1809,6 +1875,7 @@ def parse_cut(text: str) -> tuple[str, float]:
+ 
+ 
+ def cmd_maps(a) -> int:
++    no_p_type(a, "maps")
+     from . import fields
+     names = list(a.fields) if a.fields else []
+     for nm in names:
+@@ -1985,6 +2052,7 @@ def cut_position(a, dev):
+ 
+ 
+ def cmd_bands(a) -> int:
++    no_p_type(a, "bands")
+     """Band diagrams: vertical through the gate stack at one x, lateral along the channel at one depth."""
+     from . import fields
+     vgs, vds = list(a.vgs), list(a.vds)
+@@ -2171,7 +2239,7 @@ def cmd_variation(a) -> int:
+     base = {"L": a.L, "tox": a.tox if a.tox is not None else (None if (a.gate_stack or a.eot is not None)
+                                                               else layers[0][2]),
+             "eot": eot_of(layers), "xj": a.xj, "Na": a.Na,
+-            "phi_m": gate_phi_m(a) if gate_phi_m(a) is not None else GATES["n+poly"],   # the default gate
++            "phi_m": phi_m_of(a),                                                 # the default gate
+             "mu0": a.mu0,
+             "qf": getattr(a, "qf", 0.0), "dit": getattr(a, "dit", 0.0), "T": a.T}
+     var.check(specs, base)
+@@ -2611,6 +2679,11 @@ def main(argv: list[str] | None = None) -> int:
+         if getattr(args, "doping_type", None):
+             from . import doping_lib
+             doping_lib.apply(args, joined, parser)
++        resolve_type(args)
++        from . import polarity as pol
++        pol.ACTIVE["p"] = hasattr(args, "mobility") and polarity_of(args) == "p"
++        if pol.ACTIVE["p"]:
++            print(pol.NOTE, flush=True)
+         rc = args.func(args)
+         if rc == NO_OFF_STATE:
+             status = "warning: no off-state or no on-state (V_t, SS, DIBL nan)"
+@@ -2632,6 +2705,8 @@ def main(argv: list[str] | None = None) -> int:
+         status, rc = f"crash: {type(exc).__name__}", 1
+         raise
+     finally:
++        from . import polarity as pol
++        pol.ACTIVE["p"] = False
+         for k, v in env_before.items():          # --format / --dpi hold for this run only
+             if v is None:
+                 os.environ.pop(k, None)
+diff --git a/src/pmmd/plotting/save.py b/src/pmmd/plotting/save.py
+index 4e6caa0..207bcaf 100644
+--- a/src/pmmd/plotting/save.py
++++ b/src/pmmd/plotting/save.py
+@@ -55,6 +55,8 @@ def configure(formats: str | None = None, dpi_: float | None = None) -> None:
+ def save(fig, path, **kw) -> list[pathlib.Path]:
+     """fig.savefig(path) plus a copy in every extra format; returns the files written."""
+     path = pathlib.Path(path)
++    from ..polarity import relabel_figure
++    relabel_figure(fig)                # p-MOSFET run: V_SG, V_SD, I_SD in every label
+     d = dpi()
+     if d is not None:
+         kw["dpi"] = d
+diff --git a/src/pmmd/polarity.py b/src/pmmd/polarity.py
+new file mode 100644
+index 0000000..f21098e
+--- /dev/null
++++ b/src/pmmd/polarity.py
+@@ -0,0 +1,97 @@
++"""p-MOSFET support: the device polarity and the source-referenced labels of a p-channel run.
++
++A p-MOSFET (n-type body, p+ source/drain, holes in the channel) is solved as the mirror image
++of an n-MOSFET. Flipping the sign of every charge and potential,
++
++    psi' = -psi,  phi' = -phi,  N_D' = N_A,  N_A' = N_D,  V' = -V,
++
++turns the hole equations into the electron equations the solver already has, with
++
++    gate work function   phi_m' = 2 chi + E_g - phi_m      (p+ poly 5.17 eV <-> n+ poly 4.05 eV)
++    fixed oxide charge   Q_f'   = -Q_f
++    interface traps      D_it'  =  D_it   (neutral level at midgap: the trap charge flips with psi)
++
++and the hole transport parameters (mobility, saturation velocity) in place of the electron
++ones. The mirrored device is solved at V' = (V_SG, V_SD, V_SB), all positive in normal
++operation, and gives I' = I_SD = -I_D. The run reports exactly these source-referenced
++quantities, so every table, CSV file and plot of a p-channel run reads V_SG, V_SD, V_SB and
++I_SD instead of V_GS, V_DS, V_BS and I_D, V_t is |V_t,p| (V_t,p = -V_t) and the gate charge is
++-Q_G (capacitances, conductances and SS keep their sign).
++"""
++from __future__ import annotations
++
++from .constants import CHI_SI
++
++# hole transport defaults for a p-channel run (electrons: mu0 300, v_sat 1e7, beta 2, E_c 1.5 MV/cm)
++HOLE_MU0 = 120.0          # cm^2/Vs: low-field channel mobility, about 1/2.5 of the electron value
++HOLE_VSAT = 8.0e6         # cm/s, saturation velocity of holes in silicon at 300 K
++HOLE_BETA = 1.0           # velocity-field sharpness (1 for holes, 2 for electrons)
++HOLE_ECRIT = 1.2e6        # V/cm: with mu0 = 120, mu_eff ~ 95 at 0.5 MV/cm and ~ 68 at 1 MV/cm
++ELECTRON = dict(mu0=300.0, vsat=1e7, ecrit=1.5e6)
++HOLE = dict(mu0=HOLE_MU0, vsat=HOLE_VSAT, ecrit=HOLE_ECRIT)
++
++
++def check(polarity: str) -> str:
++    if polarity not in ("n", "p"):
++        raise ValueError(f"device type must be 'n' (n-MOSFET) or 'p' (p-MOSFET), got {polarity!r}")
++    return polarity
++
++
++def default_body(polarity: str) -> str:
++    """Body dopant type of a normal device: p for an n-MOSFET, n for a p-MOSFET."""
++    return "p" if check(polarity) == "n" else "n"
++
++
++def default_phi_m(polarity: str, eg: float = 1.12) -> float:
++    """Gate work function of the default gate: n+ poly (chi) for n, p+ poly (chi + E_g) for p."""
++    return CHI_SI if check(polarity) == "n" else CHI_SI + eg
++
++
++def mirror_phi_m(phi_m: float, eg: float) -> float:
++    """Work function of the mirrored gate: phi_m - chi - E_g/2 changes sign."""
++    return 2 * CHI_SI + eg - phi_m
++
++
++def swap(species: str) -> str:
++    return {"n": "p", "p": "n"}[species]
++
++
++# ------------------------------------------------------------------ labels of a p-channel run
++ACTIVE = {"p": False}     # set for the duration of a p-channel CLI run
++
++_TEXT = (("V_GS", "V_SG"), ("V_DS", "V_SD"), ("V_BS", "V_SB"), ("I_D", "I_SD"), ("Q_G", "-Q_G"),
++         ("electron", "hole"), ("Electron", "Hole"))
++_TEX = (("V_{GS}", "V_{SG}"), ("V_{DS}", "V_{SD}"), ("V_{BS}", "V_{SB}"), ("I_{D,", "I_{SD,"),
++        ("I_{D}", "I_{SD}"), ("I_D", "I_{SD}"), ("Q_G", "-Q_G"), ("electron", "hole"), ("Electron", "Hole"))
++_CSV = (("VGS", "VSG"), ("VDS", "VSD"), ("VBS", "VSB"), ("ID_", "ISD_"), ("QG_", "minusQG_"))
++
++
++def _sub(s: str, pairs) -> str:
++    for a, b in pairs:
++        s = s.replace(a, b)
++    return s
++
++
++def text(s: str) -> str:
++    """A console or log line with the p-channel (source-referenced) names, when a p run is active."""
++    return _sub(s, _TEXT) if ACTIVE["p"] and isinstance(s, str) else s
++
++
++def csv_header(cols):
++    return [_sub(c, _CSV) for c in cols] if ACTIVE["p"] else cols
++
++
++def relabel_figure(fig) -> None:
++    """Every axis label, title, legend entry and text of ``fig`` with the p-channel names."""
++    if not ACTIVE["p"]:
++        return
++    for t in fig.findobj(lambda o: hasattr(o, "get_text") and hasattr(o, "set_text")):
++        s = t.get_text()
++        if isinstance(s, str) and s:
++            n = _sub(s, _TEX if "$" in s else _TEXT)
++            if n != s:
++                t.set_text(n)
++
++
++NOTE = ("p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_DS, "
++        "V_SB = -V_BS, I_SD = -I_D (all positive when on); V_t is |V_t,p|; gate charge -Q_G")
+diff --git a/src/pmmd/solvers/dd2d.py b/src/pmmd/solvers/dd2d.py
+index 9e246d0..4a4a1ff 100644
+--- a/src/pmmd/solvers/dd2d.py
++++ b/src/pmmd/solvers/dd2d.py
+@@ -46,6 +46,12 @@ Robustness and speed
+ Contacts: source and drain are ohmic (charge neutral, phi_n = 0 and V_DS) over the full
+ height of the side boundaries; the substrate contact at the bottom has phi_n = 0; the
+ gate is an n+ polysilicon (or equivalent) gate with flat-band set by MOS2D.
++
++p-MOSFET (``polarity="p"``, MOS2D): solved as the mirror-image n-channel device, so the
++"electrons" of this solver are the holes of the p-MOSFET. VG, VDS and VBS are then V_SG, V_SD
++and V_SB, drain_current() is I_SD = -I_D, psi is -psi and n the hole density. The hole
++parameters are used: Caughey-Thomas for holes ("doping", "full"), beta = 1 by default, and
++E_eff = (Q_dep + Q_inv / 3) / eps_Si in effective_mobility.
+ """
+ from __future__ import annotations
+ 
+@@ -79,7 +85,7 @@ class DD2D(MOS2D):
+ 
+     mu0       low-field electron mobility for "constant" and "field" (cm^2/V s)
+     vsat      saturation velocity (cm/s); ``None`` for no velocity saturation
+-    beta      sharpness of the velocity-field curve (2 for electrons in silicon)
++    beta      sharpness of the velocity-field curve (default 2 for electrons, 1 for holes)
+     mobility  "constant" | "doping" | "field" | "full" (see module docstring)
+     ecrit     critical vertical field E_c of the surface degradation (V/cm); the default
+               1.5 MV/cm gives mu_eff ~ 190-200 cm^2/V s at E_eff = 1 MV/cm, independent of
+@@ -92,10 +98,14 @@ class DD2D(MOS2D):
+     MOBILITY_MODELS = ("constant", "doping", "field", "full")
+     CONT_ERR_WARN = 0.01      # bias points with a larger current-continuity error are logged as WARNING
+ 
+-    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float = 2.0,
++    def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float | None = None,
+                  mobility: str = "constant", ecrit: float = 1.5e6, nu: float = 1.5,
+                  extrapolate: bool = True, **kw):
+         super().__init__(*args, **kw)
++        if beta is None:
++            beta = 2.0 if self.polarity == "n" else 1.0          # electrons 2, holes 1
++        self.carrier = self.polarity                             # carriers in the channel: n or p
++        self.eta = 0.5 if self.polarity == "n" else 1.0 / 3.0    # E_eff weight of the inversion charge
+         if mobility not in self.MOBILITY_MODELS:
+             raise ValueError(f"mobility must be one of {self.MOBILITY_MODELS}, got {mobility!r}")
+         self.mu0, self.vsat, self.beta = mu0, vsat, beta
+@@ -165,7 +175,7 @@ class DD2D(MOS2D):
+         if not hasattr(self, "_mu_ct"):
+             from ..materials import mobility_ct
+             total = self.dtot.ravel()                    # N_D + N_A from the doping profiles
+-            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), "n") * kT_mu
++            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), self.carrier) * kT_mu
+         return self._mu_ct
+ 
+     def perpendicular_field(self, psi=None):
+@@ -332,7 +342,8 @@ class DD2D(MOS2D):
+         if s.psi is None:  # first call: source/drain split of the quasi-Fermi level as the guess
+             s.phin = np.where(s.X > 0.5 * (s.xs + s.xd), VDS, 0.0)
+             event(LOG, logging.INFO, "device", L_nm=round(s.L * 1e7, 4), tox_nm=round(s.tox * 1e7, 4),
+-                  Na_cm3=float(f"{s.Na:.4g}"), xj_nm=round(s.xj * 1e7, 4), T_K=s.T, phi_m_eV=round(s.phi_m, 4),
++                  Na_cm3=float(f"{s.Na:.4g}"), xj_nm=round(s.xj * 1e7, 4), T_K=s.T, phi_m_eV=round(s.phi_m_real, 4),
++                  type=f"{s.polarity}-MOSFET",
+                   mobility=s.mobility, mu0=s.mu0, vsat="none" if s.vsat is None else float(f"{s.vsat:.4g}"),
+                   grid=f"{s.nx}x{s.ny}", nodes=s.nx * s.ny)
+         psi0, phin0 = s._guess(VG, VDS)
+@@ -541,7 +552,9 @@ class DD2D(MOS2D):
+         """Effective mobility and effective field at mid-channel (use a small V_DS, linear region).
+ 
+         mu_eff = I_D L / (q N_inv V_DS)                       (cm^2/V s)
+-        E_eff  = (Q_dep + Q_inv / 2) / eps_Si = E_s - q N_inv / (2 eps_Si)   (V/cm)
++        E_eff  = (Q_dep + eta Q_inv) / eps_Si = E_s - (1 - eta) q N_inv / eps_Si   (V/cm)
++
++        with eta = 1/2 for electrons and 1/3 for holes (the universal-mobility definitions).
+ 
+         The surface field E_s comes from the oxide field by Gauss's law (eps_ox E_ox = eps_Si E_s;
+         the oxide holds no charge, so E_ox is exact), so Q_dep = eps_Si E_s - q N_inv includes
+@@ -556,7 +569,7 @@ class DD2D(MOS2D):
+         n_inv = float(np.trapezoid(s.n[i, j0:], s.y[j0:]))
+         q_inv = Q * n_inv
+         mu = s.drain_current() * s.L / (q_inv * s.VDS) if s.VDS > 0 and n_inv > 0 else float("nan")
+-        return dict(e_eff=float(e_s - q_inv / (2 * EPS_SI)), mu_eff=float(mu), n_inv=n_inv,
++        return dict(e_eff=float(e_s - (1 - s.eta) * q_inv / EPS_SI), mu_eff=float(mu), n_inv=n_inv,
+                     q_dep=float(EPS_SI * e_s - q_inv))
+ 
+     def inversion_charge(self, x: float) -> float:
+diff --git a/src/pmmd/solvers/poisson2d_bulk.py b/src/pmmd/solvers/poisson2d_bulk.py
+index 3cee961..bfa2523 100644
+--- a/src/pmmd/solvers/poisson2d_bulk.py
++++ b/src/pmmd/solvers/poisson2d_bulk.py
+@@ -8,6 +8,7 @@ Used for DIBL, threshold roll-off and the natural-length comparison (book Ch. 19
+ """
+ from __future__ import annotations
+ 
++import dataclasses
+ import logging
+ 
+ import numpy as np
+@@ -263,12 +264,21 @@ class MOS2D:
+            permittivity (at least two cells per layer, nodes on every layer boundary), so
+            C_ox = eps_0 / sum(t_i / k_i) = 3.9 eps_0 / EOT, EOT = sum(t_i 3.9 / k_i).
+            Attributes: layers, eot, cox, kd (k of the layer on the silicon).
++    polarity  "n" (default) or "p". A p-MOSFET is stored and solved as its mirror image
++           (pmmd.polarity): every doping profile changes species, phi_m becomes 2 chi + E_g - phi_m
++           and qf changes sign, so the grid, the doping arrays (nd, na, net) and psi describe the
++           mirrored n-channel device; body_type, phi_m and qf are given for the real device.
++           phi_m_real, qf_real and body_type_real keep the given values. Default gate and body:
++           n+ poly and p body (n), p+ poly and n body (p).
+     """
+ 
+     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
+                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
+-                 body_type="p", doping=None, refine=True, qf=0.0, dit=0.0, stack=None):
++                 body_type=None, doping=None, refine=True, qf=0.0, dit=0.0, stack=None, polarity="n"):
++        from .. import polarity as pol
+         s = self
++        s.polarity = pol.check(polarity)
++        body_type = pol.default_body(polarity) if body_type is None else body_type
+         if not sig > 0:
+             raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
+         if lsd < 15e-7:
+@@ -277,9 +287,16 @@ class MOS2D:
+             raise ValueError(f"gate overlap ov must be between -L/2 and lsd, got {ov * 1e7:g} nm")
+         s.T = float(T)
+         s.vt, s.ni, s.eg = silicon_at(s.T)
+-        s.phi_m = CHI_SI if phi_m is None else float(phi_m)
++        s.phi_m_real = pol.default_phi_m(polarity, s.eg) if phi_m is None else float(phi_m)
+         if not dit >= 0:
+             raise ValueError(f"interface-trap density dit must be >= 0, got {dit}")
++        s.qf_real, s.body_type_real = float(qf), body_type
++        if s.polarity == "p":            # the mirror image: an n-channel problem with the same solution
++            s.phi_m = pol.mirror_phi_m(s.phi_m_real, s.eg)
++            qf, body_type = -float(qf), pol.swap(body_type)
++            doping = [dataclasses.replace(p, species=pol.swap(p.species)) for p in (doping or [])]
++        else:
++            s.phi_m = s.phi_m_real
+         s.qf, s.dit = float(qf), float(dit)
+         s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
+         s.layers = _gate_layers(stack, tox, kdiel)
+diff --git a/tests/test_pmos.py b/tests/test_pmos.py
+new file mode 100644
+index 0000000..2934ad2
+--- /dev/null
++++ b/tests/test_pmos.py
+@@ -0,0 +1,111 @@
++"""p-MOSFET (--type p): the mirror image of the n-MOSFET, hole parameters, source-referenced labels."""
++import csv
++
++import numpy as np
++import pytest
++
++from pmmd import cli, polarity
++from pmmd.doping import parse
++from pmmd.solvers import DD2D, MOS2D
++
++
++def read_csv(path):
++    with open(path, encoding="utf-8") as f:
++        rows = list(csv.reader(f))
++    return rows[0], rows[1:]
++
++
++def test_mirror_of_the_device_description(check):
++    """The p device is stored as its mirror image: species swapped, phi_m' = 2 chi + E_g - phi_m,
++    Q_f' = -Q_f; the real values are kept. Defaults: p+ poly gate and n body."""
++    n = MOS2D(L=60e-7, hc=2e-7, qf=-1e12, doping=[parse("uniform:p:5e17:surface:15nm")])
++    p = MOS2D(L=60e-7, hc=2e-7, qf=+1e12, doping=[parse("uniform:n:5e17:surface:15nm")], polarity="p")
++    check("default p+ poly gate", p.phi_m_real, 5.17, rel=1e-12)
++    check("mirrored gate = n+ poly", p.phi_m, 4.05, rel=1e-12)
++    assert (n.body_type_real, p.body_type_real, p.body_type) == ("p", "n", "p")
++    check("mirrored Q_f", p.qf, n.qf, rel=1e-12)
++    assert p.qf_real == 1e12
++    assert np.allclose(n.net, p.net) and np.allclose(n.nd, p.nd)
++    assert MOS2D(L=60e-7, hc=2e-7, phi_m=4.65, polarity="p").phi_m == pytest.approx(2 * 4.05 + 1.12 - 4.65)
++    with pytest.raises(ValueError, match="device type"):
++        MOS2D(L=60e-7, polarity="x")
++
++
++def test_hole_parameters():
++    n = DD2D(L=60e-7, hc=2e-7, mobility="doping")
++    p = DD2D(L=60e-7, hc=2e-7, mobility="doping", polarity="p")
++    assert (n.beta, p.beta, n.carrier, p.carrier) == (2.0, 1.0, "n", "p")
++    assert (n.eta, p.eta) == (0.5, pytest.approx(1 / 3))
++    # Caughey-Thomas for holes: about a third of the electron mobility in the lightly doped body
++    ratio = p._low_field_mobility() / n._low_field_mobility()
++    assert 0.25 < ratio.min() and ratio.max() < 0.75
++
++
++@pytest.mark.slow
++def test_pmos_is_the_exact_mirror_of_the_nmos(check):
++    """Same transport model for both carriers: I_SD of the p-MOSFET at (V_SG, V_SD) equals I_D of the
++    mirrored n-MOSFET at (V_GS, V_DS) = (V_SG, V_SD), with Q_f, D_it and extra doping included."""
++    kw = dict(L=60e-7, Na=1e18, hc=2e-7, mobility="field", mu0=300.0, vsat=1e7, beta=2.0, ecrit=1.5e6, dit=5e11)
++    n = DD2D(**kw, qf=-1e12, doping=[parse("uniform:p:5e17:surface:15nm")])
++    p = DD2D(**kw, qf=+1e12, doping=[parse("uniform:n:5e17:surface:15nm")], polarity="p")
++    for vg in (0.4, 1.0):
++        n.solve_dd(vg, 0.5)
++        p.solve_dd(vg, 0.5)
++        check(f"I_SD(p) = I_D(n) at V = {vg}", p.drain_current(), n.drain_current(), rel=1e-6)
++        assert p.history[-1] == n.history[-1]
++
++
++def test_labels_of_a_p_run():
++    polarity.ACTIVE["p"] = False
++    assert polarity.text("I_D at V_GS = 0") == "I_D at V_GS = 0"         # n runs unchanged
++    polarity.ACTIVE["p"] = True
++    try:
++        assert polarity.text("I_D-V_GS at V_DS = 1 V, V_BS = 0") == "I_SD-V_SG at V_SD = 1 V, V_SB = 0"
++        assert polarity.text("(b) electron sheet density") == "(b) hole sheet density"
++        assert polarity.csv_header(["VGS_V", "ID_uA_per_um_VDS_1V", "QG_fC_per_um"]) == \
++            ["VSG_V", "ISD_uA_per_um_VSD_1V", "minusQG_fC_per_um"]
++        import matplotlib
++        matplotlib.use("Agg")
++        import matplotlib.pyplot as plt
++        fig, ax = plt.subplots()
++        ax.set_xlabel("$V_{GS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)")
++        ax.plot([0, 1], [0, 1], label="$V_{DS}$ = 1 V"); ax.legend()
++        polarity.relabel_figure(fig)
++        assert ax.get_xlabel() == "$V_{SG}$ (V)" and ax.get_ylabel().startswith("$I_{SD}$")
++        assert ax.get_legend().get_texts()[0].get_text() == "$V_{SD}$ = 1 V"
++        plt.close(fig)
++    finally:
++        polarity.ACTIVE["p"] = False
++
++
++def test_type_defaults():
++    a = cli.build_parser().parse_args(["idvg", "--type", "p"])
++    cli.resolve_type(a)
++    assert (a.mu0, a.vsat, a.ecrit, a.body_type) == (120.0, 8e6, 1.2e6, "n")
++    assert cli.phi_m_of(a) == 5.17 and cli.vt_sign(a) == -1.0
++    b = cli.resolve_type(cli.build_parser().parse_args(["idvg"]))
++    assert (b.mu0, b.vsat, b.ecrit, b.body_type) == (300.0, 1e7, 1.5e6, "p")
++    c = cli.resolve_type(cli.build_parser().parse_args(["idvg", "--type", "p", "--mu0", "90", "--vsat", "none"]))
++    assert (c.mu0, c.vsat) == (90.0, None)                                # given values win
++    assert "p-MOSFET" in cli.describe(a) and "N_d" in cli.describe(a)
++
++
++def test_idvg_p_type_end_to_end(tmp_path, capsys):
++    out = tmp_path / "p"
++    assert cli.main(["idvg", "--type", "p", "--L", "100nm", "--vgs", "0.5,1", "--vds", "0.05",
++                     "--out", str(out), "--no-plot"]) == 0
++    text = capsys.readouterr().out
++    assert "V_SG = -V_GS" in text and "I_SD-V_SG" in text and "I_D-V_GS" not in text
++    hdr, rows = read_csv(out / "idvg.csv")
++    assert hdr == ["VSG_V", "ISD_uA_per_um_VSD_0.05V"]
++    i = [float(r[1]) for r in rows]
++    assert 0 < i[0] < i[1]                                                # on, rising with V_SG
++    dh, drows = read_csv(out / "doping.csv")                               # the real device: n body
++    assert float(drows[0][2]) == pytest.approx(1e18) and float(drows[0][4]) > 0
++    assert not polarity.ACTIVE["p"]                                       # reset after the run
++
++
++def test_field_commands_refuse_p_type(tmp_path, capsys):
++    for cmd in ("bands", "maps"):
++        assert cli.main([cmd, "--type", "p", "--out", str(tmp_path / cmd), "--no-plot"]) == 2
++        assert "not available for --type p" in capsys.readouterr().err
+-- 
+2.43.0
+

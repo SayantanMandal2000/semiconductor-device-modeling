@@ -4,6 +4,25 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
+### Added: p-MOSFET (`--type p`)
+- `--type p`: n-type body, p+ source/drain, holes in the channel, p+ poly gate (5.17 eV) by default.
+  Works in idvg, idvd, extract, design, sweep, compare, batch, variation, ac, rsd, vsfit, mueff
+  and ade; maps, bands and profile stop with a message (not yet).
+- Solved as the mirror image of the n-MOSFET (`pmmd.polarity`, MOS2D/DD2D `polarity="p"`): doping
+  species swapped, phi_m' = 2 chi + E_g - phi_m, Q_f' = -Q_f, D_it unchanged; the n-channel solver
+  runs unchanged. With the same transport model the two agree to 1e-11.
+- Hole parameters by default: mu0 120 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 1.2 MV/cm,
+  Caughey-Thomas for holes, E_eff with Q_inv/3. `--mu0`, `--vsat`, `--ecrit` now default to the
+  value of the device type (given values win); `--body-type` defaults to the type's body.
+- A p run takes and reports source-referenced values, V_SG, V_SD, V_SB, I_SD (positive when on),
+  in tables, CSV headers and plot labels; V_t is |V_t,p|; gate charge -Q_G.
+- `--vt-target` and the low-overdrive hint use dV_t/dphi_m = -1 for a p-MOSFET.
+- Doping output (doping.csv, doping.png) shows the real device; panel (b) shows the donors.
+- Default device, L = 100 nm: I_on 285 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.166 V.
+- `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
+  parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
+  "p-MOSFET".
+
 ## [mosfet-v0.3.0] - 2026-12-22
 Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
 tags; it was 1.0.0 on this branch, as on `main`, where the course package stays 1.0.0).

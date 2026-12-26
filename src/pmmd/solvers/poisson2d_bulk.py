@@ -8,6 +8,7 @@ Used for DIBL, threshold roll-off and the natural-length comparison (book Ch. 19
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 import numpy as np
@@ -263,12 +264,21 @@ class MOS2D:
            permittivity (at least two cells per layer, nodes on every layer boundary), so
            C_ox = eps_0 / sum(t_i / k_i) = 3.9 eps_0 / EOT, EOT = sum(t_i 3.9 / k_i).
            Attributes: layers, eot, cox, kd (k of the layer on the silicon).
+    polarity  "n" (default) or "p". A p-MOSFET is stored and solved as its mirror image
+           (pmmd.polarity): every doping profile changes species, phi_m becomes 2 chi + E_g - phi_m
+           and qf changes sign, so the grid, the doping arrays (nd, na, net) and psi describe the
+           mirrored n-channel device; body_type, phi_m and qf are given for the real device.
+           phi_m_real, qf_real and body_type_real keep the given values. Default gate and body:
+           n+ poly and p body (n), p+ poly and n body (p).
     """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
-                 body_type="p", doping=None, refine=True, qf=0.0, dit=0.0, stack=None):
+                 body_type=None, doping=None, refine=True, qf=0.0, dit=0.0, stack=None, polarity="n"):
+        from .. import polarity as pol
         s = self
+        s.polarity = pol.check(polarity)
+        body_type = pol.default_body(polarity) if body_type is None else body_type
         if not sig > 0:
             raise ValueError(f"source/drain edge width sigma must be > 0, got {sig}")
         if lsd < 15e-7:
@@ -277,9 +287,16 @@ class MOS2D:
             raise ValueError(f"gate overlap ov must be between -L/2 and lsd, got {ov * 1e7:g} nm")
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
-        s.phi_m = CHI_SI if phi_m is None else float(phi_m)
+        s.phi_m_real = pol.default_phi_m(polarity, s.eg) if phi_m is None else float(phi_m)
         if not dit >= 0:
             raise ValueError(f"interface-trap density dit must be >= 0, got {dit}")
+        s.qf_real, s.body_type_real = float(qf), body_type
+        if s.polarity == "p":            # the mirror image: an n-channel problem with the same solution
+            s.phi_m = pol.mirror_phi_m(s.phi_m_real, s.eg)
+            qf, body_type = -float(qf), pol.swap(body_type)
+            doping = [dataclasses.replace(p, species=pol.swap(p.species)) for p in (doping or [])]
+        else:
+            s.phi_m = s.phi_m_real
         s.qf, s.dit = float(qf), float(dit)
         s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
         s.layers = _gate_layers(stack, tox, kdiel)

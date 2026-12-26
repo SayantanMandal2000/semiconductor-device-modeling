@@ -149,6 +149,8 @@ def sweep_value_number(text: str) -> tuple[float, str]:
 
 
 def vsat_arg(text: str):
+    if str(text).lower() == "auto":
+        return "auto"                      # the default of the device type (resolve_type)
     return None if str(text).lower() in ("none", "off", "0") else float(text)
 
 
@@ -196,6 +198,10 @@ def add_animate_args(s) -> None:
 
 def add_device_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("device")
+    g.add_argument("--type", dest="polarity", choices=("n", "p"), default="n",
+                   help="device type: n-MOSFET (default) or p-MOSFET (n body, p+ source/drain, holes; "
+                        "default gate p+ poly). A p run takes and reports source-referenced values, "
+                        "V_SG, V_SD, V_SB and I_SD, all positive when on")
     g.add_argument("--L", type=length, default=length("100nm"), help="gate length (default 100nm)")
     g.add_argument("--tox", type=length, default=None, help="SiO2 gate oxide thickness (default 2nm)")
     g.add_argument("--gate-stack", type=gate_stack_spec, default=None, metavar="LAYERS",
@@ -207,7 +213,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                         "top layer is sized to reach it")
     g.add_argument("--Na", "--body-doping", dest="Na", type=float, default=1e18,
                    help="body doping, cm^-3 (default 1e18)")
-    g.add_argument("--body-type", choices=("p", "n"), default="p", help="body dopant type (default p: n-MOSFET)")
+    g.add_argument("--body-type", choices=("p", "n"), default=None,
+                   help="body dopant type (default p for --type n, n for --type p)")
     g.add_argument("--dope", action="append", type=doping_spec, default=None, metavar="SPEC",
                    help="extra doping, repeatable: uniform:TYPE:CONC[:REGION], REGION = body | surface:15nm | "
                         "layer:20nm-50nm | box:X1,X2,Y1,Y2 (e.g. uniform:p:5e17:surface:15nm)")
@@ -228,7 +235,8 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="width of the error-function source/drain edges, lateral and vertical "
                         "(default 3nm; larger = more graded junction)")
     g.add_argument("--phi-m", type=float, default=None,
-                   help="gate work function, eV (default: n+ poly, 4.05; +0.1 eV raises V_t by 0.1 V)")
+                   help="gate work function, eV (default: n+ poly 4.05 for --type n, p+ poly 5.17 for --type p; "
+                        "+0.1 eV raises V_t of an n-MOSFET by 0.1 V and lowers |V_t| of a p-MOSFET by 0.1 V)")
     g.add_argument("--gate", type=gate_material, default=None, metavar="MATERIAL",
                    help="gate material instead of --phi-m: " + ", ".join(f"{k} ({v:g} eV)" for k, v in GATES.items()))
     g.add_argument("--qf", type=float, default=0.0,
@@ -241,13 +249,16 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--vbs", type=float, default=0.0,
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
     m = p.add_argument_group("model")
-    m.add_argument("--mu0", type=float, default=300.0, help="low-field mobility, cm^2/Vs (default 300)")
-    m.add_argument("--vsat", type=vsat_arg, default=1e7, help="saturation velocity cm/s, or 'none' (default 1e7)")
+    m.add_argument("--mu0", type=float, default=None,
+                   help="low-field mobility, cm^2/Vs (default 300 electrons, 120 holes)")
+    m.add_argument("--vsat", type=vsat_arg, default="auto",
+                   help="saturation velocity cm/s, or 'none' (default 1e7 electrons, 8e6 holes)")
     m.add_argument("--mobility", choices=("constant", "doping", "field", "full"), default="constant",
                    help="mobility model: constant mu0 | doping (Caughey-Thomas) | field (vertical-field "
                         "degradation) | full (both) (default constant)")
-    m.add_argument("--ecrit", type=float, default=1.5e6,
-                   help="critical vertical field of the surface degradation, V/cm (default 1.5e6)")
+    m.add_argument("--ecrit", type=float, default=None,
+                   help="critical vertical field of the surface degradation, V/cm (default 1.5e6 electrons, "
+                        "1.2e6 holes)")
     m.add_argument("--grid", choices=GRIDS, default="fast",
                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
     m.add_argument("--no-refine", action="store_true",
@@ -291,7 +302,7 @@ def gate_note(a, phi_m: float | None = None) -> str:
     """Short text of a non-default gate stack for plot titles ('' for the ideal n+ poly gate);
     ``phi_m`` overrides the work function (e.g. the one --vt-target found)."""
     pm, qf, dit = gate_phi_m(a) if phi_m is None else phi_m, getattr(a, "qf", 0.0), getattr(a, "dit", 0.0)
-    parts = ([f"$\\phi_m$ = {pm:.2f} eV"] if pm is not None and abs(pm - 4.05) > 1e-9 else []) + \
+    parts = ([f"$\\phi_m$ = {pm:.2f} eV"] if pm is not None and abs(pm - default_phi_m(a)) > 1e-9 else []) + \
             ([f"$Q_f$ = {qf:.2g}"] if qf else []) + ([f"$D_{{it}}$ = {dit:.2g}"] if dit else [])
     return ", ".join(parts)
 
@@ -393,6 +404,43 @@ def nonneg(text: str) -> float:
     return v
 
 
+def polarity_of(a) -> str:
+    return getattr(a, "polarity", "n") or "n"
+
+
+def default_phi_m(a) -> float:
+    """Work function of the default gate: n+ poly (n-MOSFET) or p+ poly (p-MOSFET)."""
+    return GATES["n+poly"] if polarity_of(a) == "n" else GATES["p+poly"]
+
+
+def phi_m_of(a) -> float:
+    pm = gate_phi_m(a)
+    return default_phi_m(a) if pm is None else float(pm)
+
+
+def vt_sign(a) -> float:
+    """dV_t / dphi_m: +1 for an n-MOSFET, -1 for the |V_t| of a p-MOSFET."""
+    return 1.0 if polarity_of(a) == "n" else -1.0
+
+
+def resolve_type(a):
+    """Fill the model options left at their defaults with the values of the device type (electrons
+    or holes). Idempotent; returns ``a``."""
+    if not hasattr(a, "mobility"):
+        return a
+    from . import polarity as pol
+    dflt = pol.ELECTRON if polarity_of(a) == "n" else pol.HOLE
+    if getattr(a, "mu0", None) is None:
+        a.mu0 = dflt["mu0"]
+    if getattr(a, "vsat", "auto") == "auto":
+        a.vsat = dflt["vsat"]
+    if getattr(a, "ecrit", None) is None:
+        a.ecrit = dflt["ecrit"]
+    if getattr(a, "body_type", None) is None:
+        a.body_type = pol.default_body(polarity_of(a))
+    return a
+
+
 def gate_phi_m(a):
     """phi_m from --gate or --phi-m (not both)."""
     g, p = getattr(a, "gate", None), getattr(a, "phi_m", None)
@@ -408,7 +456,8 @@ def device_kwargs(a) -> dict:
     return dict(L=a.L, stack=[(k, th) for _, k, th in layers], Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T,
                 phi_m=gate_phi_m(a),
                 qf=getattr(a, "qf", 0.0), dit=getattr(a, "dit", 0.0),
-                body_type=getattr(a, "body_type", "p"), doping=list(getattr(a, "dope", None) or []),
+                body_type=getattr(a, "body_type", None), doping=list(getattr(a, "dope", None) or []),
+                polarity=polarity_of(a),
                 refine=not getattr(a, "no_refine", False),
                 depth=getattr(a, "depth", 120e-7), lsd=getattr(a, "lsd", 40e-7), ov=getattr(a, "ov", 3e-7),
                 sig=getattr(a, "sd_sigma", 3e-7))
@@ -417,14 +466,17 @@ def device_kwargs(a) -> dict:
 def make_device(a, **override):
     from .doping import depletion_width_max
     from .solvers import DD2D
+    resolve_type(a)
     kw = dict(device_kwargs(a), mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid], mobility=a.mobility, ecrit=a.ecrit)
     vbs = override.pop("vbs", a.vbs)
     kw.update(override)
     d = DD2D(**kw)
     d.vb = float(vbs)                 # body bias held for every point of the run
-    if d.body_type == "n":
-        _warn_once("ntype", "n-type body: the n+ source and drain are not isolated by a junction, and this "
-                            "electron-only solver cannot model a p-MOSFET; use the results with care")
+    if d.body_type == "n":           # the body of the (mirrored) device has the source/drain type
+        sd, other = ("n+", "n") if d.polarity == "n" else ("p+", "p")
+        _warn_once("ntype", f"{other}-type body under {sd} source and drain: they are not isolated by a "
+                            f"junction (for a {'p' if d.polarity == 'n' else 'n'}-MOSFET use --type "
+                            f"{'p' if d.polarity == 'n' else 'n'}); use the results with care")
     if d.grid_unresolved:
         ax, lo, hi, err = max(d.grid_unresolved, key=lambda u: u[3])
         _warn_once(("grid", len(d.grid_unresolved)), f"the grid cannot resolve a doping profile at {ax} = "
@@ -442,7 +494,14 @@ def make_device(a, **override):
     return d
 
 
+def no_p_type(a, cmd: str) -> None:
+    if polarity_of(a) == "p":
+        raise ValueError(f"'{cmd}' is not available for --type p yet (its fields and band edges are drawn "
+                         "for electrons); use idvg, idvd, extract, sweep, compare or variation")
+
+
 def describe(a) -> str:
+    resolve_type(a)
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
     pm = gate_phi_m(a)
     extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {pm:g} eV" if pm is not None else "")
@@ -455,8 +514,11 @@ def describe(a) -> str:
                        if abs(getattr(a, k, dflt) - dflt) > 1e-12)
              + (f", doping type = {a.doping_type}" if getattr(a, "doping_type", None) else "")
              + "".join(f", + {_dope_text(p)}" for p in (getattr(a, "dope", None) or [])))
-    body = "N_a" if getattr(a, "body_type", "p") == "p" else "N_d (n-type body)"
-    return (f"L = {a.L * 1e7:g} nm, {stack_text(gate_layers(a))}, {body} = {a.Na:.2g} cm^-3, "
+    p_type = polarity_of(a) == "p"
+    bt = getattr(a, "body_type", None) or ("n" if p_type else "p")
+    body = ("N_a" if bt == "p" else "N_d") + ("" if (bt == "p") != p_type else f" ({bt}-type body)")
+    return ("p-MOSFET, " if p_type else "") + (
+            f"L = {a.L * 1e7:g} nm, {stack_text(gate_layers(a))}, {body} = {a.Na:.2g} cm^-3, "
             f"x_j = {a.xj * 1e7:g} nm{extra}, "
             f"mu0 = {a.mu0:g} cm^2/Vs, v_sat = {vs}, mobility = {a.mobility}"
             + (f" (E_c = {a.ecrit:.3g} V/cm)" if a.mobility in ("field", "full") else "") + f", grid = {a.grid}")
@@ -481,21 +543,23 @@ def write_doping(d: pathlib.Path, a) -> None:
     except Exception as exc:  # noqa: BLE001 - the run itself will report a bad device
         LOG.warning("warning  doping output skipped: %s", exc)
         return
+    ly, lm = m.metallurgical_length_profile()                 # junction distance at every depth
+    lmet = m.metallurgical_length()
+    if m.polarity == "p":            # the stored doping is the mirror image: show the real device
+        m.nd, m.na, m.net = m.na, m.nd, -m.net
     i = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd))))
     j0 = m.j0
     rows = [["vertical", (m.y[j] * 1e7), m.nd[i, j], m.na[i, j], m.net[i, j]] for j in range(j0, m.ny)]
     rows += [["lateral", (m.x[k] * 1e7), m.nd[k, j0], m.na[k, j0], m.net[k, j0]] for k in range(m.nx)]
     write_csv(d / "doping.csv", ["cut", "position_nm", "ND_cm3", "NA_cm3", "net_cm3"], rows)
     # the 2D doping of the silicon, for comparison plots (maps, cuts at any depth)
-    ly, lm = m.metallurgical_length_profile()                 # junction distance at every depth
     write_csv(d / "lmet_depth.csv", ["depth_nm", "L_met_nm"],
               [(a_ * 1e7, b_ * 1e7) for a_, b_ in zip(ly, lm, strict=True) if np.isfinite(b_)])
     np.savez_compressed(d / "doping_map.npz", x_nm=m.x * 1e7, y_nm=(m.y[j0:] - m.y[j0]) * 1e7,
                         nd_cm3=m.nd[:, j0:], na_cm3=m.na[:, j0:])
     from .logs import event
-    lmet = m.metallurgical_length()
     ys = m.y[j0:] - m.y[j0]                           # doses in the channel centre, above the body doping
-    body_p = getattr(a, "body_type", "p") != "n"
+    body_p = m.body_type_real != "n"
     dose_p = float(np.trapezoid(m.na[i, j0:] - (a.Na if body_p else 0.0), ys))
     dose_n = float(np.trapezoid(m.nd[i, j0:] - (0.0 if body_p else a.Na), ys))
     dose_p, dose_n = (0.0 if abs(v) < 1e8 else v for v in (dose_p, dose_n))   # round-off -> 0
@@ -518,14 +582,15 @@ def write_doping(d: pathlib.Path, a) -> None:
     ax[0].set_title("(a) net doping (red n, blue p); line = junction", fontsize=6)
     cb = fig.colorbar(pc, ax=ax[0], pad=0.02)
     cb.set_label(r"sign $\cdot$ log$_{10}$(|net| / $10^{10}$ cm$^{-3}$)", fontsize=5)
-    na = np.log10(np.maximum(m.na[:, j0:], 1e15))      # acceptors alone: implants and pockets show up
+    pt = m.polarity == "p"           # the body dopant alone (acceptors, donors for a p-MOSFET): implants show up
+    na = np.log10(np.maximum((m.nd if pt else m.na)[:, j0:], 1e15))
     lo, hi = np.percentile(na, 1), max(na.max(), np.percentile(na, 1) + 0.5)
     pa = ax[3].pcolormesh(X, Y, na, cmap="viridis", vmin=lo, vmax=hi, shading="auto", rasterized=True)
     ax[3].contour(X, Y, net, levels=[0], colors="w", linewidths=0.5)
     ax[3].invert_yaxis(); ax[3].set_xlabel("x (nm)")
-    ax[3].set_title("(b) acceptors $N_A$ (implants, pockets)", fontsize=6)
+    ax[3].set_title(f"(b) {'donors $N_D$' if pt else 'acceptors $N_A$'} (implants, pockets)", fontsize=6)
     cb = fig.colorbar(pa, ax=ax[3], pad=0.02)
-    cb.set_label(r"log$_{10}$ $N_A$ (cm$^{-3}$)", fontsize=5)
+    cb.set_label(f"log$_{{10}}$ {'$N_D$' if pt else '$N_A$'} (cm$^{{-3}}$)", fontsize=5)
     for k, (pos, cut, lab) in enumerate((((m.y[j0:]) * 1e7, (m.nd[i, j0:], m.na[i, j0:]), "depth y (nm)"),
                                           (m.x * 1e7, (m.nd[:, j0], m.na[:, j0]), "x (nm)")), start=1):
         ax[k].semilogy(pos, np.maximum(cut[0], 1e10), label="$N_D$")
@@ -555,9 +620,10 @@ def start_log(d: pathlib.Path, cmd: str, a) -> None:
 
 
 def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
+    from .polarity import csv_header
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(header)
+        w.writerow(csv_header(header))
         for r in rows:
             w.writerow([f"{v:.6g}" if isinstance(v, (float, np.floating)) else v for v in r])
 
@@ -618,7 +684,8 @@ def fitted_table(header: list[str], rows, fmt: list[str], wide: bool = False) ->
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    from .polarity import text as relabel
+    print(relabel(text), flush=True)
 
 
 def solve_point(d, vg, vd):
@@ -762,15 +829,14 @@ def tune_work_function(a, target: float, verbose: bool = True):
     import copy
     b = copy.copy(a)
     b.vt_target, b.iso_ioff = None, None
-    pm0 = gate_phi_m(a)
-    pm0 = 4.05 if pm0 is None else pm0
+    pm0 = phi_m_of(a)
     r0, _ = figures_of_merit(b, verbose=False)
     at = getattr(a, "vt_at", "lin") or "lin"
     key = f"vt_{at}"
     if not np.isfinite(r0[key]):
         raise ValueError(f"--vt-target {target:g}: V_t,{at} of the untuned device was not found "
                          f"({r0.get('warning', 'no crossing of I_crit')})")
-    pm = pm0 - (r0[key] - target)
+    pm = pm0 - vt_sign(a) * (r0[key] - target)          # p-MOSFET: |V_t| falls as phi_m rises
     b = copy.copy(a)
     b.phi_m, b.gate, b.vt_target = pm, None, None
     b.tuned_from = (pm0, r0[key])
@@ -780,7 +846,7 @@ def tune_work_function(a, target: float, verbose: bool = True):
         name = min(GATES, key=lambda g: abs(GATES[g] - pm))
         b.phi_m = GATES[name]
         msg += (f"\n  --snap-gate: using {name} ({GATES[name]:.2f} eV): expected V_t,{at} = "
-                f"{target + (GATES[name] - pm):.3f} V")
+                f"{target + vt_sign(a) * (GATES[name] - pm):.3f} V")
     if verbose:
         say(msg)
     from .logs import event
@@ -836,8 +902,7 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     if "ioff_extrap_from" in res and verbose:
         say(f"  I_off at V_GS = 0 is below the current floor: extrapolated along the subthreshold slope "
             f"from V_GS = {res['ioff_extrap_from']:g} V")
-    pm = gate_phi_m(a)
-    res["phi_m"] = 4.05 if pm is None else float(pm)                  # the gate stack used
+    res["phi_m"] = phi_m_of(a)                                         # the gate stack used
     for k in ("qf", "dit"):
         if getattr(a, k, 0.0):
             res[k] = float(getattr(a, k))
@@ -846,7 +911,7 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
         res["eot"] = eot_of(lay) * 1e7                                 # nm, high-k or --eot runs
     if (np.isfinite(res["vt_lin"]) and res["vt_lin"] > VT_MAX_FRACTION * a.von
             and getattr(a, "tuned_from", None) is None):
-        want = res["phi_m"] - (res["vt_lin"] - 0.3)
+        want = res["phi_m"] - vt_sign(a) * (res["vt_lin"] - 0.3)
         msg = (f"V_t,lin {res['vt_lin']:.3f} V leaves only {a.von - res['vt_lin']:.2f} V of overdrive at V_on = "
                f"{a.von:g} V: I_on will be low. For V_t = 0.3 V use phi_m = {want:.2f} eV (nearest: "
                f"{nearest_gate(want)}), --vt-target 0.3, or a lighter body")
@@ -1067,6 +1132,7 @@ PROFILE_COLS = [("psi_s", "psi_s_V", 1), ("Ec_eV", "Ec_eV", 1), ("Ex", "Ex_V_per
 
 
 def cmd_profile(a) -> int:
+    no_p_type(a, "profile")
     d = out_dir(a, "profile"); start_log(d, "profile", a)
     say(f"channel profile at V_GS = {a.vgs:g} V, V_DS = {', '.join(f'{v:g}' for v in a.vds)} V  |  {describe(a)}")
     dev = make_device(a)
@@ -1809,6 +1875,7 @@ def parse_cut(text: str) -> tuple[str, float]:
 
 
 def cmd_maps(a) -> int:
+    no_p_type(a, "maps")
     from . import fields
     names = list(a.fields) if a.fields else []
     for nm in names:
@@ -1985,6 +2052,7 @@ def cut_position(a, dev):
 
 
 def cmd_bands(a) -> int:
+    no_p_type(a, "bands")
     """Band diagrams: vertical through the gate stack at one x, lateral along the channel at one depth."""
     from . import fields
     vgs, vds = list(a.vgs), list(a.vds)
@@ -2171,7 +2239,7 @@ def cmd_variation(a) -> int:
     base = {"L": a.L, "tox": a.tox if a.tox is not None else (None if (a.gate_stack or a.eot is not None)
                                                               else layers[0][2]),
             "eot": eot_of(layers), "xj": a.xj, "Na": a.Na,
-            "phi_m": gate_phi_m(a) if gate_phi_m(a) is not None else GATES["n+poly"],   # the default gate
+            "phi_m": phi_m_of(a),                                                 # the default gate
             "mu0": a.mu0,
             "qf": getattr(a, "qf", 0.0), "dit": getattr(a, "dit", 0.0), "T": a.T}
     var.check(specs, base)
@@ -2611,6 +2679,11 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, "doping_type", None):
             from . import doping_lib
             doping_lib.apply(args, joined, parser)
+        resolve_type(args)
+        from . import polarity as pol
+        pol.ACTIVE["p"] = hasattr(args, "mobility") and polarity_of(args) == "p"
+        if pol.ACTIVE["p"]:
+            print(pol.NOTE, flush=True)
         rc = args.func(args)
         if rc == NO_OFF_STATE:
             status = "warning: no off-state or no on-state (V_t, SS, DIBL nan)"
@@ -2632,6 +2705,8 @@ def main(argv: list[str] | None = None) -> int:
         status, rc = f"crash: {type(exc).__name__}", 1
         raise
     finally:
+        from . import polarity as pol
+        pol.ACTIVE["p"] = False
         for k, v in env_before.items():          # --format / --dpi hold for this run only
             if v is None:
                 os.environ.pop(k, None)

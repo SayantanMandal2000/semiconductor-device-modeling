@@ -55,6 +55,8 @@ def configure(formats: str | None = None, dpi_: float | None = None) -> None:
 def save(fig, path, **kw) -> list[pathlib.Path]:
     """fig.savefig(path) plus a copy in every extra format; returns the files written."""
     path = pathlib.Path(path)
+    from ..polarity import relabel_figure
+    relabel_figure(fig)                # p-MOSFET run: V_SG, V_SD, I_SD in every label
     d = dpi()
     if d is not None:
         kw["dpi"] = d

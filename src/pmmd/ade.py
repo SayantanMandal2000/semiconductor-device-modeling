@@ -39,7 +39,7 @@ I_CRIT = 0.1                                  # uA/um, constant-current threshol
 DV = 0.01                                     # V, step for the small-signal derivatives
 
 DEVICE_VARS = {                               # design variable -> pmmd option
-    "L": "--L", "tox": "--tox", "gate_stack": "--gate-stack", "eot": "--eot",
+    "type": "--type", "L": "--L", "tox": "--tox", "gate_stack": "--gate-stack", "eot": "--eot",
     "Na": "--Na", "xj": "--xj", "Nsd": "--Nsd", "T": "--T",
     "phi_m": "--phi-m", "gate": "--gate", "qf": "--qf", "dit": "--dit",
     "mu0": "--mu0", "vsat": "--vsat", "mobility": "--mobility",
