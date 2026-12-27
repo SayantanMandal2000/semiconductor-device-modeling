@@ -81,7 +81,7 @@ def test_labels_of_a_p_run():
 def test_type_defaults():
     a = cli.build_parser().parse_args(["idvg", "--type", "p"])
     cli.resolve_type(a)
-    assert (a.mu0, a.vsat, a.ecrit, a.body_type) == (120.0, 8e6, 1.2e6, "n")
+    assert (a.mu0, a.vsat, a.ecrit, a.body_type) == (125.0, 8e6, 0.85e6, "n")
     assert cli.phi_m_of(a) == 5.17 and cli.vt_sign(a) == -1.0
     b = cli.resolve_type(cli.build_parser().parse_args(["idvg"]))
     assert (b.mu0, b.vsat, b.ecrit, b.body_type) == (300.0, 1e7, 1.5e6, "p")
@@ -126,3 +126,27 @@ def test_plot_overlays_n_and_p_runs_on_the_same_axes(tmp_path):
     assert axes[0].get_ylabel().startswith("ID (n) / ISD (p)")
     import matplotlib.pyplot as plt
     plt.close(fig)
+
+
+def lombardi_holes(e_eff, n_body=1e17, t=300.0):
+    """Hole inversion-layer mobility of the Lombardi model with its TCAD default hole parameters
+    (surface roughness delta 2.05e14 V/s; acoustic phonons mu1 9.93e7, mu2 8.84e5, alpha 0.0317)
+    and Caughey-Thomas for the bulk term, combined by Matthiessen's rule."""
+    from pmmd.materials import mobility_ct
+    mu_ac = 9.93e7 / (t * e_eff) + 8.84e5 * n_body ** 0.0317 / (t * e_eff ** (1 / 3))
+    mu_sr = 2.05e14 / e_eff ** 2
+    return 1 / (1 / float(mobility_ct(n_body, "p")) + 1 / mu_ac + 1 / mu_sr)
+
+
+@pytest.mark.slow
+def test_hole_mobility_follows_the_universal_curve(check_range):
+    """Default hole parameters with --mobility field: mu_eff(E_eff) of a long p-MOSFET stays within
+    8 % of the Lombardi hole curve from 0.3 to 1.2 MV/cm (E_eff with Q_inv/3)."""
+    d = DD2D(L=1000e-7, Na=1e17, hc=2e-7, mobility="field", polarity="p",
+             mu0=polarity.HOLE_MU0, vsat=polarity.HOLE_VSAT, ecrit=polarity.HOLE_ECRIT)
+    for vg in (0.8, 1.2, 1.8):
+        d.solve_dd(vg, 0.02)
+        r = d.effective_mobility()
+        assert 0.3e6 < r["e_eff"] < 1.25e6
+        check_range(f"mu_eff / Lombardi at E_eff = {r['e_eff'] / 1e6:.2f} MV/cm",
+                    r["mu_eff"] / lombardi_holes(r["e_eff"]), 0.92, 1.08)

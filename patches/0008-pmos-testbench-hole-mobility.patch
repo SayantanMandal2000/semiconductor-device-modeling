@@ -1,0 +1,495 @@
+From 24dfb911c710e104ee82fe4138ed54646a459bec Mon Sep 17 00:00:00 2001
+From: Sayantan Mandal <sayantanmandalpiku@gmail.com>
+Date: Sun, 27 Dec 2026 23:33:41 +0530
+Subject: [PATCH] pMOS testbench cases and hole mobility fitted to the
+ universal curve (mu0 125, E_c 0.85 MV/cm)
+
+---
+ CHANGELOG.md         |  10 +-
+ SIMULATOR_GUIDE.md   |  31 +++---
+ patches/README.md    |   1 +
+ src/pmmd/cli.py      |   7 +-
+ src/pmmd/polarity.py |   6 +-
+ tb/README.md         |   5 +-
+ tb/cases.yaml        | 224 ++++++++++++++++++++++++++++++++++++++++++-
+ tests/test_pmos.py   |  26 ++++-
+ 8 files changed, 287 insertions(+), 23 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 030ad84..566a52d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,20 +11,26 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
+ - Solved as the mirror image of the n-MOSFET (`pmmd.polarity`, MOS2D/DD2D `polarity="p"`): doping
+   species swapped, phi_m' = 2 chi + E_g - phi_m, Q_f' = -Q_f, D_it unchanged; the n-channel solver
+   runs unchanged. With the same transport model the two agree to 1e-11.
+-- Hole parameters by default: mu0 120 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 1.2 MV/cm,
++- Hole parameters by default: mu0 125 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 0.85 MV/cm,
+   Caughey-Thomas for holes, E_eff with Q_inv/3. `--mu0`, `--vsat`, `--ecrit` now default to the
+   value of the device type (given values win); `--body-type` defaults to the type's body.
+ - A p run takes and reports source-referenced values, V_SG, V_SD, V_SB, I_SD (positive when on),
+   in tables, CSV headers and plot labels; V_t is |V_t,p|; gate charge -Q_G.
+ - `--vt-target` and the low-overdrive hint use dV_t/dphi_m = -1 for a p-MOSFET.
+ - Doping output (doping.csv, doping.png) shows the real device; panel (b) shows the donors.
+-- Default device, L = 100 nm: I_on 285 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.166 V.
++- Default device, L = 100 nm: I_on 292 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.165 V.
+ - `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
+   parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
+   "p-MOSFET".
+ - `pmmd plot` overlays n and p runs on the same axes: the p columns (VSG_V, ISD_..., minusQG_...,
+   gm_over_ISD) share the panels of the n columns, a mixed plot names both ("VGS (n) / VSG (p)");
+   `--what design` reads p runs too.
++- Hole mobility checked against the universal curve: with `--mobility field`, mueff --type p
++  (L = 1 um, N_d = 1e17) follows the Lombardi hole model (TCAD default hole parameters) within 5 %
++  from 0.3 to 1.2 MV/cm, after fitting mu0 120 -> 125 cm^2/Vs and E_c 1.2 -> 0.85 MV/cm.
++  The mueff note shows Q_inv/3 for holes. Electron defaults unchanged.
++- Testbench: new `pmos` category, 7 cases (2 smoke): labels and CSV names, bands refused, golden
++  L = 100 nm figures of merit, exact mirror of the n-MOSFET, --vt-target 0.3, hole mu_eff.
+ 
+ ## [mosfet-v0.3.0] - 2026-12-22
+ Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
+diff --git a/SIMULATOR_GUIDE.md b/SIMULATOR_GUIDE.md
+index 4b9a230..dfbfdd7 100644
+--- a/SIMULATOR_GUIDE.md
++++ b/SIMULATOR_GUIDE.md
+@@ -356,13 +356,13 @@ pmmd extract --type p --L 100nm
+ p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_DS, V_SB = -V_BS, I_SD = -I_D (all positive when on); V_t is |V_t,p|; gate charge -Q_G
+                               quantity    value    unit
+ -------------------------------------------------------
+-            V_t,lin (constant current)    0.166       V
+-            V_t,sat (constant current)    0.142       V
++            V_t,lin (constant current)    0.165       V
++            V_t,sat (constant current)    0.141       V
+                        SS (saturation)     72.2  mV/dec
+-                                  DIBL     24.9    mV/V
+-                                  I_on    285.4   uA/um
+-                                 I_off   0.0011   uA/um
+-                  g_m,max (saturation)    570.6   uS/um
++                                  DIBL     24.7    mV/V
++                                  I_on    291.8   uA/um
++                                 I_off  0.00113   uA/um
++                  g_m,max (saturation)    581.2   uS/um
+                     gate work function    5.170      eV
+ ```
+ 
+@@ -370,7 +370,7 @@ p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_D
+ numbers are positive when the device is on and every option keeps its meaning: `--vgs 0:1`
+ sweeps V_SG from 0 to 1 V (V_GS from 0 to −1 V), `--vds 1` is V_SD = 1 V, `--vbs -0.5` is a
+ reverse body bias. Tables, CSV headers (`VSG_V`, `ISD_uA_per_um_VSD_1V`) and plot labels use
+-these names. V_t is |V_t,p| (here V_t,p = −0.166 V); SS, DIBL, g_m and capacitances keep their
++these names. V_t is |V_t,p| (here V_t,p = −0.165 V); SS, DIBL, g_m and capacitances keep their
+ sign; the gate charge column is −Q_G (`minusQG_fC_per_um`).
+ 
+ **How it is solved.** The p-MOSFET is the mirror image of an n-MOSFET: changing the sign of
+@@ -384,14 +384,14 @@ agree to 10⁻¹¹ (`tests/test_pmos.py`).
+ 
+ | option | electrons (`--type n`) | holes (`--type p`) |
+ |---|---|---|
+-| `--mu0` | 300 cm²/Vs | 120 cm²/Vs |
++| `--mu0` | 300 cm²/Vs | 125 cm²/Vs |
+ | `--vsat` | 1×10⁷ cm/s | 8×10⁶ cm/s |
+ | velocity-field sharpness β | 2 | 1 |
+-| `--ecrit` (surface degradation) | 1.5 MV/cm | 1.2 MV/cm (μ_eff ≈ 95 at 0.5, 68 at 1 MV/cm) |
++| `--ecrit` (surface degradation) | 1.5 MV/cm | 0.85 MV/cm (μ_eff ≈ 86 at 0.5, 58 at 1 MV/cm) |
+ | `--mobility doping` / `full` | Caughey–Thomas, electrons | Caughey–Thomas, holes |
+ | E_eff in `mueff` | (Q_dep + Q_inv/2)/ε_Si | (Q_dep + Q_inv/3)/ε_Si |
+ 
+-With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm against 671 µA/µm for
++With the same gate geometry and body, the p-MOSFET above gives 292 µA/µm against 671 µA/µm for
+ the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
+ For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
+ 
+@@ -405,14 +405,21 @@ pmmd plot results/n_idvg results/p_idvg --what idvg --labels nMOS,pMOS --title "
+ The axes read "VGS (n) / VSG (p)" and "ID (n) / ISD (p)"; `--what design` overlays all eight
+ design panels the same way (from two `pmmd design` runs).
+ 
++**Hole mobility check.** With `--mobility field`, `pmmd mueff --type p --L 1um --Na 1e17` follows
++the Lombardi hole model (the TCAD default hole parameters: surface roughness δ = 2.05×10¹⁴ V/s,
++acoustic phonons μ₂ = 8.84×10⁵, α = 0.0317, plus Caughey–Thomas) within 5 % from 0.3 to
++1.2 MV/cm; μ₀ = 125 cm²/Vs and E_c = 0.85 MV/cm were fitted to it. `tests/test_pmos.py` and the
++`pmos_mueff_holes` testbench case keep it there. The electron defaults are unchanged.
++
+ **Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
+ work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
+-`--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
++`--vt-target 0.3` finds φ_m = 5.035 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
+ 
+ **Not yet for `--type p`:** `maps`, `bands` and `profile` (they draw electron fields and band
+ edges) stop with a message; the doping plots and `doping.csv` already show the real device
+ (n body, p⁺ source/drain; panel (b) shows the donors). The hole mobility values are typical,
+-not calibrated: set `--mu0`, `--vsat` and `--ecrit` for a given technology.
++fitted to the universal curve, not to a given technology: set `--mu0`, `--vsat` and `--ecrit`
++for one.
+ 
+ ## 4. Doping
+ 
+diff --git a/patches/README.md b/patches/README.md
+index 8ad8193..8a2e097 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -16,6 +16,7 @@ Use them to rebuild the history on a fresh checkout, or to read what changed.
+ | 5 | [0005-release-mosfet-v0.3.0.patch](0005-release-mosfet-v0.3.0.patch) | Prepare release mosfet-v0.3.0 | `__version__ = "0.3.0"`, read by `pyproject.toml` (one place for the version); CHANGELOG section `[mosfet-v0.3.0] - 2026-12-22` with highlights; install guide and sample log updated | [INSTALL_AND_RELEASE §6](../docs/INSTALL_AND_RELEASE.md#6-making-a-release) |
+ | 6 | [0006-add-pmos.patch](0006-add-pmos.patch) | Add p-MOSFET: --type p | p-MOSFET solved as the mirror image of the n-MOSFET (`src/pmmd/polarity.py`, `polarity=` in MOS2D/DD2D); hole mobility, v_sat, beta, E_c defaults; source-referenced V_SG, V_SD, I_SD in tables, CSV and plots; `--vt-target` for p; maps/bands/profile refuse p for now; `tests/test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p) |
+ | 7 | [0007-plot-nmos-pmos-together.patch](0007-plot-nmos-pmos-together.patch) | pmmd plot: overlay n- and p-MOSFET runs on the same axes | p columns (VSG_V, ISD_..., minusQG_..., gm_over_ISD) share the panels of the n columns; mixed axes "VGS (n) / VSG (p)", "ID (n) / ISD (p)"; design overlay reads p runs; test in `test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p) |
++| 8 | [0008-pmos-testbench-hole-mobility.patch](0008-pmos-testbench-hole-mobility.patch) | pMOS testbench cases and hole mobility check | testbench `pmos` category (7 cases); hole mu0 125, E_c 0.85 MV/cm fitted to the Lombardi hole curve (within 5 %, 0.3-1.2 MV/cm); mueff note Q_inv/3 for holes; regression test in `test_pmos.py` | [guide §3, p-MOSFET](../SIMULATOR_GUIDE.md#p-mosfet---type-p), [tb/README.md](../tb/README.md) |
+ 
+ ## Applying
+ 
+diff --git a/src/pmmd/cli.py b/src/pmmd/cli.py
+index f9dcf01..65a80ea 100644
+--- a/src/pmmd/cli.py
++++ b/src/pmmd/cli.py
+@@ -250,7 +250,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
+     m = p.add_argument_group("model")
+     m.add_argument("--mu0", type=float, default=None,
+-                   help="low-field mobility, cm^2/Vs (default 300 electrons, 120 holes)")
++                   help="low-field mobility, cm^2/Vs (default 300 electrons, 125 holes)")
+     m.add_argument("--vsat", type=vsat_arg, default="auto",
+                    help="saturation velocity cm/s, or 'none' (default 1e7 electrons, 8e6 holes)")
+     m.add_argument("--mobility", choices=("constant", "doping", "field", "full"), default="constant",
+@@ -258,7 +258,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
+                         "degradation) | full (both) (default constant)")
+     m.add_argument("--ecrit", type=float, default=None,
+                    help="critical vertical field of the surface degradation, V/cm (default 1.5e6 electrons, "
+-                        "1.2e6 holes)")
++                        "0.85e6 holes)")
+     m.add_argument("--grid", choices=GRIDS, default="fast",
+                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
+     m.add_argument("--no-refine", action="store_true",
+@@ -1204,7 +1204,8 @@ def cmd_mueff(a) -> int:
+     write_csv(d / "mueff.csv", hdr, rows)
+     say(); say(table(["V_GS (V)", "I_D (uA/um)", "N_inv (cm^-2)", "E_eff (MV/cm)", "mu_eff (cm^2/Vs)"],
+                      [r[:5] for r in rows], ["{:.3g}", "{:.4g}", "{:.3g}", "{:.3f}", "{:.1f}"]))
+-    say("  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/2)/eps_Si at mid-channel; "
++    say(f"  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/{2 if polarity_of(a) == 'n' else 3})"
++        "/eps_Si at mid-channel; "
+         "use a long channel and a small V_DS")
+     if not a.no_plot:
+         plt, ieee = figure()
+diff --git a/src/pmmd/polarity.py b/src/pmmd/polarity.py
+index f21098e..fa1db20 100644
+--- a/src/pmmd/polarity.py
++++ b/src/pmmd/polarity.py
+@@ -23,10 +23,12 @@ from __future__ import annotations
+ from .constants import CHI_SI
+ 
+ # hole transport defaults for a p-channel run (electrons: mu0 300, v_sat 1e7, beta 2, E_c 1.5 MV/cm)
+-HOLE_MU0 = 120.0          # cm^2/Vs: low-field channel mobility, about 1/2.5 of the electron value
++HOLE_MU0 = 125.0          # cm^2/Vs: low-field channel mobility (with HOLE_ECRIT, fitted to the universal curve)
+ HOLE_VSAT = 8.0e6         # cm/s, saturation velocity of holes in silicon at 300 K
+ HOLE_BETA = 1.0           # velocity-field sharpness (1 for holes, 2 for electrons)
+-HOLE_ECRIT = 1.2e6        # V/cm: with mu0 = 120, mu_eff ~ 95 at 0.5 MV/cm and ~ 68 at 1 MV/cm
++HOLE_ECRIT = 0.85e6       # V/cm: mueff --type p --mobility field (L = 1 um, N_d = 1e17) is then within 5 % of the
++#                           Lombardi hole model (delta 2.05e14 V/s, mu2 8.84e5, alpha 0.0317, + Caughey-Thomas)
++#                           from 0.3 to 1.2 MV/cm: mu_eff ~ 86 at 0.5, ~ 58 at 1 MV/cm
+ ELECTRON = dict(mu0=300.0, vsat=1e7, ecrit=1.5e6)
+ HOLE = dict(mu0=HOLE_MU0, vsat=HOLE_VSAT, ecrit=HOLE_ECRIT)
+ 
+diff --git a/tb/README.md b/tb/README.md
+index 02f3655..9494abe 100644
+--- a/tb/README.md
++++ b/tb/README.md
+@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
+ ```
+ `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
+ 
+-## Cases (143 cases, 674 checks)
++## Cases (150 cases, 708 checks)
+ 
+ | Category tag | Cases | What they cover |
+ |---|---|---|
+@@ -39,8 +39,9 @@ python tb/run_tb.py --list                # list the cases
+ | `ac` | 3 | `ac`: C_gg rises with V_GS, f_T golden value, C_gg = `extract` C_gg; long channel in saturation: C_gs = 2/3 and C_dg = 4/15 of C_ox W L; ADE state lists the ac analysis |
+ | `doping` | 41 | L_met against depth (lmet_depth.csv); `pmmd doping` (profile only, no solve); delta layer (dose kept on the grid), profile from a file (library path, SIMS floor removed, missing file), combined types; doping comparison views (groups, reference added automatically, cut at a depth, maps, doses; unknown highlight rejected); diffusion (erfc with L_D from temperature/time, drive-in, annealed implant, diffused S/D library type, out-of-range temperature rejected; anneal-time sweep raises V_t and lowers I_off); process-style implants (tilted halo, Pearson IV from species and energy), `{v}` templates need a sweep, V_t linear in implant dose; Gaussian implants (`gauss:` on the command line, library halo through mask windows, zero straggle rejected); `--doping-type` from the library (xs/xd boxes follow L); `pmmd compare` of doping types (profiles, figures of merit, L sweep: punch-through stopper keeps DIBL lower; design curves: stopper raises the intrinsic gain), unknown type rejected; `pmmd batch` YAML deck (summary, L_met per variant, bad deck rejected); graded `box:` profiles and metallurgical length; `--lsd`, negative `--ov`, `--sd-sigma`; bad box rejected; larger S/D sigma lowers V_t and raises DIBL and I_on; 6 nm underlap lowers I_on; `--dope uniform:...` surface and buried layers (doping.csv values, I_D golden value); `--body-doping` = `--Na`; depletion-depth warning and `--depth` fix; a +5e17 surface layer raises V_t,lin by 30-90 mV against the default device |
+ | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
++| `pmos` | 7 | p-MOSFET (`--type p`): V_SG/I_SD names in the output and CSV; `bands` refused; golden figures of merit at L = 100 nm; with the electron transport it is the exact mirror of the n-MOSFET (V_t, SS, DIBL, I_on, I_off within 0.1 %); `--vt-target 0.3` (lower φ_m than p⁺ poly, I_off down); hole μ_eff falls with E_eff (Q_inv/3) and stays near the universal hole curve |
+ 
+-Run tags: `smoke` (60 cases, ~60 s) on every push, `regression` (75 cases, ~20 min on 2 cores,
++Run tags: `smoke` (70 cases, ~70 s) on every push, `regression` (80 cases, ~20 min on 2 cores,
+ ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
+ 
+ Every case that extracts a subthreshold swing also checks the physical limit
+diff --git a/tb/cases.yaml b/tb/cases.yaml
+index 8198799..3cf325b 100644
+--- a/tb/cases.yaml
++++ b/tb/cases.yaml
+@@ -3,7 +3,7 @@
+ # Each case runs `pmmd <args>` in its own output folder and applies its checks.
+ # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
+ # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
+-#                       smallsignal | body | workflow | ade | compact | ac | doping
++#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos
+ #                       (e.g. `--tag physics` or `--tag device,numerics`)
+ #
+ # Check types
+@@ -3860,3 +3860,225 @@ cases:
+   checks:
+   - exit_code: 2
+   - stderr_contains: 3 sigma reaches zero
++- id: pmos_idvg_labels
++  tags:
++  - smoke
++  - pmos
++  description: 'p-MOSFET: --type p runs with source-referenced names (V_SG, I_SD) in the output and CSV'
++  args:
++  - idvg
++  - --type
++  - p
++  - --vgs
++  - 0.5,0.75,1
++  - --vds
++  - '0.05'
++  checks:
++  - exit_code: 0
++  - stdout_contains: V_SG = -V_GS
++  - stdout_contains: I_SD-V_SG
++  - file_contains:
++      file: idvg.csv
++      text: VSG_V,ISD_uA_per_um_VSD_0.05V
++  - csv_monotonic:
++      file: idvg.csv
++      column: ISD_uA_per_um_VSD_0.05V
++      direction: increasing
++  - file_contains:
++      file: run.log
++      text: p-MOSFET
++- id: pmos_bands_refused
++  tags:
++  - smoke
++  - pmos
++  description: 'p-MOSFET: bands is not available for --type p yet and says so'
++  args:
++  - bands
++  - --type
++  - p
++  checks:
++  - exit_code: 2
++  - stderr_contains: not available for --type p
++- id: pmos_extract_L100
++  tags:
++  - regression
++  - pmos
++  description: 'p-MOSFET golden figures of merit, L = 100 nm (n body 1e18, p+ poly, hole defaults)'
++  args:
++  - extract
++  - --type
++  - p
++  - --L
++  - 100nm
++  - --vg-step
++  - '0.1'
++  checks:
++  - exit_code: 0
++  - fom:
++      quantity: vt_lin
++      expected: 0.1654
++      abs: 0.01
++  - fom:
++      quantity: vt_sat
++      expected: 0.1423
++      abs: 0.01
++  - fom:
++      quantity: ss_lin
++      expected: 73.2
++      rel: 0.03
++  - fom:
++      quantity: dibl
++      expected: 24.4
++      abs: 5
++  - fom:
++      quantity: i_on
++      expected: 291.8
++      rel: 0.03
++  - fom:
++      quantity: i_off
++      expected: 0.001133
++      rel: 0.15
++  - fom:
++      quantity: phi_m
++      expected: 5.17
++      abs: 0.001
++  - fom:
++      quantity: ss_lin
++      min: 59.5
++- id: pmos_mirror_ref_n
++  tags:
++  - regression
++  - pmos
++  description: 'mirror reference: n-MOSFET with mu0 300 and no v_sat (the p case uses the same transport)'
++  args:
++  - extract
++  - --L
++  - 100nm
++  - --vg-step
++  - '0.1'
++  - --mu0
++  - '300'
++  - --vsat
++  - none
++  checks:
++  - exit_code: 0
++- id: pmos_mirror
++  tags:
++  - regression
++  - pmos
++  description: 'p-MOSFET with the electron transport is the exact mirror of the n-MOSFET: same V_t, SS, DIBL, I_on, I_off'
++  args:
++  - extract
++  - --type
++  - p
++  - --L
++  - 100nm
++  - --vg-step
++  - '0.1'
++  - --mu0
++  - '300'
++  - --vsat
++  - none
++  checks:
++  - exit_code: 0
++  - compare:
++      a: {fom: vt_lin}
++      b: {case: pmos_mirror_ref_n, fom: vt_lin}
++      op: diff
++      expected: 0
++      abs: 0.001
++  - compare:
++      a: {fom: ss_sat}
++      b: {case: pmos_mirror_ref_n, fom: ss_sat}
++      op: ratio
++      expected: 1
++      rel: 0.001
++  - compare:
++      a: {fom: dibl}
++      b: {case: pmos_mirror_ref_n, fom: dibl}
++      op: ratio
++      expected: 1
++      rel: 0.001
++  - compare:
++      a: {fom: i_on}
++      b: {case: pmos_mirror_ref_n, fom: i_on}
++      op: ratio
++      expected: 1
++      rel: 0.001
++  - compare:
++      a: {fom: i_off}
++      b: {case: pmos_mirror_ref_n, fom: i_off}
++      op: ratio
++      expected: 1
++      rel: 0.001
++- id: pmos_vt_target
++  tags:
++  - regression
++  - pmos
++  description: 'p-MOSFET --vt-target 0.3: |V_t,lin| = 0.3 V with a lower work function than p+ poly'
++  args:
++  - extract
++  - --type
++  - p
++  - --L
++  - 100nm
++  - --vg-step
++  - '0.1'
++  - --vt-target
++  - '0.3'
++  checks:
++  - exit_code: 0
++  - fom:
++      quantity: vt_lin
++      expected: 0.3
++      abs: 0.005
++  - fom:
++      quantity: phi_m
++      expected: 5.035
++      abs: 0.02
++  - compare:
++      a: {fom: i_off}
++      b: {case: pmos_extract_L100, fom: i_off}
++      op: ratio
++      max: 0.1
++- id: pmos_mueff_holes
++  tags:
++  - regression
++  - pmos
++  description: 'p-MOSFET hole mobility: mu_eff falls with E_eff (Q_inv/3), near the universal hole curve (86 at 0.5, 58 at 1 MV/cm)'
++  args:
++  - mueff
++  - --type
++  - p
++  - --mobility
++  - field
++  - --L
++  - 1um
++  - --Na
++  - 1e17
++  - --vgs
++  - 0.8:1.8:0.2
++  checks:
++  - exit_code: 0
++  - stdout_contains: Q_inv/3
++  - csv_monotonic:
++      file: mueff.csv
++      column: mu_eff_cm2_per_Vs
++      direction: decreasing
++  - csv_value:
++      file: mueff.csv
++      column: mu_eff_cm2_per_Vs
++      row: 0
++      expected: 77.6
++      rel: 0.03
++  - csv_value:
++      file: mueff.csv
++      column: mu_eff_cm2_per_Vs
++      row: -1
++      expected: 52.6
++      rel: 0.03
++  - csv_range:
++      file: mueff.csv
++      column: mu_eff_cm2_per_Vs
++      min: 45
++      max: 95
+diff --git a/tests/test_pmos.py b/tests/test_pmos.py
+index a552ee1..1236284 100644
+--- a/tests/test_pmos.py
++++ b/tests/test_pmos.py
+@@ -81,7 +81,7 @@ def test_labels_of_a_p_run():
+ def test_type_defaults():
+     a = cli.build_parser().parse_args(["idvg", "--type", "p"])
+     cli.resolve_type(a)
+-    assert (a.mu0, a.vsat, a.ecrit, a.body_type) == (120.0, 8e6, 1.2e6, "n")
++    assert (a.mu0, a.vsat, a.ecrit, a.body_type) == (125.0, 8e6, 0.85e6, "n")
+     assert cli.phi_m_of(a) == 5.17 and cli.vt_sign(a) == -1.0
+     b = cli.resolve_type(cli.build_parser().parse_args(["idvg"]))
+     assert (b.mu0, b.vsat, b.ecrit, b.body_type) == (300.0, 1e7, 1.5e6, "p")
+@@ -126,3 +126,27 @@ def test_plot_overlays_n_and_p_runs_on_the_same_axes(tmp_path):
+     assert axes[0].get_ylabel().startswith("ID (n) / ISD (p)")
+     import matplotlib.pyplot as plt
+     plt.close(fig)
++
++
++def lombardi_holes(e_eff, n_body=1e17, t=300.0):
++    """Hole inversion-layer mobility of the Lombardi model with its TCAD default hole parameters
++    (surface roughness delta 2.05e14 V/s; acoustic phonons mu1 9.93e7, mu2 8.84e5, alpha 0.0317)
++    and Caughey-Thomas for the bulk term, combined by Matthiessen's rule."""
++    from pmmd.materials import mobility_ct
++    mu_ac = 9.93e7 / (t * e_eff) + 8.84e5 * n_body ** 0.0317 / (t * e_eff ** (1 / 3))
++    mu_sr = 2.05e14 / e_eff ** 2
++    return 1 / (1 / float(mobility_ct(n_body, "p")) + 1 / mu_ac + 1 / mu_sr)
++
++
++@pytest.mark.slow
++def test_hole_mobility_follows_the_universal_curve(check_range):
++    """Default hole parameters with --mobility field: mu_eff(E_eff) of a long p-MOSFET stays within
++    8 % of the Lombardi hole curve from 0.3 to 1.2 MV/cm (E_eff with Q_inv/3)."""
++    d = DD2D(L=1000e-7, Na=1e17, hc=2e-7, mobility="field", polarity="p",
++             mu0=polarity.HOLE_MU0, vsat=polarity.HOLE_VSAT, ecrit=polarity.HOLE_ECRIT)
++    for vg in (0.8, 1.2, 1.8):
++        d.solve_dd(vg, 0.02)
++        r = d.effective_mobility()
++        assert 0.3e6 < r["e_eff"] < 1.25e6
++        check_range(f"mu_eff / Lombardi at E_eff = {r['e_eff'] / 1e6:.2f} MV/cm",
++                    r["mu_eff"] / lombardi_holes(r["e_eff"]), 0.92, 1.08)
+-- 
+2.43.0
+

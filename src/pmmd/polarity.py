@@ -23,10 +23,12 @@ from __future__ import annotations
 from .constants import CHI_SI
 
 # hole transport defaults for a p-channel run (electrons: mu0 300, v_sat 1e7, beta 2, E_c 1.5 MV/cm)
-HOLE_MU0 = 120.0          # cm^2/Vs: low-field channel mobility, about 1/2.5 of the electron value
+HOLE_MU0 = 125.0          # cm^2/Vs: low-field channel mobility (with HOLE_ECRIT, fitted to the universal curve)
 HOLE_VSAT = 8.0e6         # cm/s, saturation velocity of holes in silicon at 300 K
 HOLE_BETA = 1.0           # velocity-field sharpness (1 for holes, 2 for electrons)
-HOLE_ECRIT = 1.2e6        # V/cm: with mu0 = 120, mu_eff ~ 95 at 0.5 MV/cm and ~ 68 at 1 MV/cm
+HOLE_ECRIT = 0.85e6       # V/cm: mueff --type p --mobility field (L = 1 um, N_d = 1e17) is then within 5 % of the
+#                           Lombardi hole model (delta 2.05e14 V/s, mu2 8.84e5, alpha 0.0317, + Caughey-Thomas)
+#                           from 0.3 to 1.2 MV/cm: mu_eff ~ 86 at 0.5, ~ 58 at 1 MV/cm
 ELECTRON = dict(mu0=300.0, vsat=1e7, ecrit=1.5e6)
 HOLE = dict(mu0=HOLE_MU0, vsat=HOLE_VSAT, ecrit=HOLE_ECRIT)
 

@@ -3,7 +3,7 @@
 # Each case runs `pmmd <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body | workflow | ade | compact | ac | doping
+#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -3860,3 +3860,225 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: 3 sigma reaches zero
+- id: pmos_idvg_labels
+  tags:
+  - smoke
+  - pmos
+  description: 'p-MOSFET: --type p runs with source-referenced names (V_SG, I_SD) in the output and CSV'
+  args:
+  - idvg
+  - --type
+  - p
+  - --vgs
+  - 0.5,0.75,1
+  - --vds
+  - '0.05'
+  checks:
+  - exit_code: 0
+  - stdout_contains: V_SG = -V_GS
+  - stdout_contains: I_SD-V_SG
+  - file_contains:
+      file: idvg.csv
+      text: VSG_V,ISD_uA_per_um_VSD_0.05V
+  - csv_monotonic:
+      file: idvg.csv
+      column: ISD_uA_per_um_VSD_0.05V
+      direction: increasing
+  - file_contains:
+      file: run.log
+      text: p-MOSFET
+- id: pmos_bands_refused
+  tags:
+  - smoke
+  - pmos
+  description: 'p-MOSFET: bands is not available for --type p yet and says so'
+  args:
+  - bands
+  - --type
+  - p
+  checks:
+  - exit_code: 2
+  - stderr_contains: not available for --type p
+- id: pmos_extract_L100
+  tags:
+  - regression
+  - pmos
+  description: 'p-MOSFET golden figures of merit, L = 100 nm (n body 1e18, p+ poly, hole defaults)'
+  args:
+  - extract
+  - --type
+  - p
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  checks:
+  - exit_code: 0
+  - fom:
+      quantity: vt_lin
+      expected: 0.1654
+      abs: 0.01
+  - fom:
+      quantity: vt_sat
+      expected: 0.1423
+      abs: 0.01
+  - fom:
+      quantity: ss_lin
+      expected: 73.2
+      rel: 0.03
+  - fom:
+      quantity: dibl
+      expected: 24.4
+      abs: 5
+  - fom:
+      quantity: i_on
+      expected: 291.8
+      rel: 0.03
+  - fom:
+      quantity: i_off
+      expected: 0.001133
+      rel: 0.15
+  - fom:
+      quantity: phi_m
+      expected: 5.17
+      abs: 0.001
+  - fom:
+      quantity: ss_lin
+      min: 59.5
+- id: pmos_mirror_ref_n
+  tags:
+  - regression
+  - pmos
+  description: 'mirror reference: n-MOSFET with mu0 300 and no v_sat (the p case uses the same transport)'
+  args:
+  - extract
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --mu0
+  - '300'
+  - --vsat
+  - none
+  checks:
+  - exit_code: 0
+- id: pmos_mirror
+  tags:
+  - regression
+  - pmos
+  description: 'p-MOSFET with the electron transport is the exact mirror of the n-MOSFET: same V_t, SS, DIBL, I_on, I_off'
+  args:
+  - extract
+  - --type
+  - p
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --mu0
+  - '300'
+  - --vsat
+  - none
+  checks:
+  - exit_code: 0
+  - compare:
+      a: {fom: vt_lin}
+      b: {case: pmos_mirror_ref_n, fom: vt_lin}
+      op: diff
+      expected: 0
+      abs: 0.001
+  - compare:
+      a: {fom: ss_sat}
+      b: {case: pmos_mirror_ref_n, fom: ss_sat}
+      op: ratio
+      expected: 1
+      rel: 0.001
+  - compare:
+      a: {fom: dibl}
+      b: {case: pmos_mirror_ref_n, fom: dibl}
+      op: ratio
+      expected: 1
+      rel: 0.001
+  - compare:
+      a: {fom: i_on}
+      b: {case: pmos_mirror_ref_n, fom: i_on}
+      op: ratio
+      expected: 1
+      rel: 0.001
+  - compare:
+      a: {fom: i_off}
+      b: {case: pmos_mirror_ref_n, fom: i_off}
+      op: ratio
+      expected: 1
+      rel: 0.001
+- id: pmos_vt_target
+  tags:
+  - regression
+  - pmos
+  description: 'p-MOSFET --vt-target 0.3: |V_t,lin| = 0.3 V with a lower work function than p+ poly'
+  args:
+  - extract
+  - --type
+  - p
+  - --L
+  - 100nm
+  - --vg-step
+  - '0.1'
+  - --vt-target
+  - '0.3'
+  checks:
+  - exit_code: 0
+  - fom:
+      quantity: vt_lin
+      expected: 0.3
+      abs: 0.005
+  - fom:
+      quantity: phi_m
+      expected: 5.035
+      abs: 0.02
+  - compare:
+      a: {fom: i_off}
+      b: {case: pmos_extract_L100, fom: i_off}
+      op: ratio
+      max: 0.1
+- id: pmos_mueff_holes
+  tags:
+  - regression
+  - pmos
+  description: 'p-MOSFET hole mobility: mu_eff falls with E_eff (Q_inv/3), near the universal hole curve (86 at 0.5, 58 at 1 MV/cm)'
+  args:
+  - mueff
+  - --type
+  - p
+  - --mobility
+  - field
+  - --L
+  - 1um
+  - --Na
+  - 1e17
+  - --vgs
+  - 0.8:1.8:0.2
+  checks:
+  - exit_code: 0
+  - stdout_contains: Q_inv/3
+  - csv_monotonic:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      direction: decreasing
+  - csv_value:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      row: 0
+      expected: 77.6
+      rel: 0.03
+  - csv_value:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      row: -1
+      expected: 52.6
+      rel: 0.03
+  - csv_range:
+      file: mueff.csv
+      column: mu_eff_cm2_per_Vs
+      min: 45
+      max: 95

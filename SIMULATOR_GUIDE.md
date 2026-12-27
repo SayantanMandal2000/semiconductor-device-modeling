@@ -356,13 +356,13 @@ pmmd extract --type p --L 100nm
 p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_DS, V_SB = -V_BS, I_SD = -I_D (all positive when on); V_t is |V_t,p|; gate charge -Q_G
                               quantity    value    unit
 -------------------------------------------------------
-            V_t,lin (constant current)    0.166       V
-            V_t,sat (constant current)    0.142       V
+            V_t,lin (constant current)    0.165       V
+            V_t,sat (constant current)    0.141       V
                        SS (saturation)     72.2  mV/dec
-                                  DIBL     24.9    mV/V
-                                  I_on    285.4   uA/um
-                                 I_off   0.0011   uA/um
-                  g_m,max (saturation)    570.6   uS/um
+                                  DIBL     24.7    mV/V
+                                  I_on    291.8   uA/um
+                                 I_off  0.00113   uA/um
+                  g_m,max (saturation)    581.2   uS/um
                     gate work function    5.170      eV
 ```
 
@@ -370,7 +370,7 @@ p-MOSFET: voltages and currents are source-referenced, V_SG = -V_GS, V_SD = -V_D
 numbers are positive when the device is on and every option keeps its meaning: `--vgs 0:1`
 sweeps V_SG from 0 to 1 V (V_GS from 0 to −1 V), `--vds 1` is V_SD = 1 V, `--vbs -0.5` is a
 reverse body bias. Tables, CSV headers (`VSG_V`, `ISD_uA_per_um_VSD_1V`) and plot labels use
-these names. V_t is |V_t,p| (here V_t,p = −0.166 V); SS, DIBL, g_m and capacitances keep their
+these names. V_t is |V_t,p| (here V_t,p = −0.165 V); SS, DIBL, g_m and capacitances keep their
 sign; the gate charge column is −Q_G (`minusQG_fC_per_um`).
 
 **How it is solved.** The p-MOSFET is the mirror image of an n-MOSFET: changing the sign of
@@ -384,14 +384,14 @@ agree to 10⁻¹¹ (`tests/test_pmos.py`).
 
 | option | electrons (`--type n`) | holes (`--type p`) |
 |---|---|---|
-| `--mu0` | 300 cm²/Vs | 120 cm²/Vs |
+| `--mu0` | 300 cm²/Vs | 125 cm²/Vs |
 | `--vsat` | 1×10⁷ cm/s | 8×10⁶ cm/s |
 | velocity-field sharpness β | 2 | 1 |
-| `--ecrit` (surface degradation) | 1.5 MV/cm | 1.2 MV/cm (μ_eff ≈ 95 at 0.5, 68 at 1 MV/cm) |
+| `--ecrit` (surface degradation) | 1.5 MV/cm | 0.85 MV/cm (μ_eff ≈ 86 at 0.5, 58 at 1 MV/cm) |
 | `--mobility doping` / `full` | Caughey–Thomas, electrons | Caughey–Thomas, holes |
 | E_eff in `mueff` | (Q_dep + Q_inv/2)/ε_Si | (Q_dep + Q_inv/3)/ε_Si |
 
-With the same gate geometry and body, the p-MOSFET above gives 285 µA/µm against 671 µA/µm for
+With the same gate geometry and body, the p-MOSFET above gives 292 µA/µm against 671 µA/µm for
 the n-MOSFET (`pmmd extract --L 100nm`): the hole mobility and saturation velocity are lower.
 For equal drive a CMOS inverter makes the p-MOSFET about 2–2.5 times wider.
 
@@ -405,14 +405,21 @@ pmmd plot results/n_idvg results/p_idvg --what idvg --labels nMOS,pMOS --title "
 The axes read "VGS (n) / VSG (p)" and "ID (n) / ISD (p)"; `--what design` overlays all eight
 design panels the same way (from two `pmmd design` runs).
 
+**Hole mobility check.** With `--mobility field`, `pmmd mueff --type p --L 1um --Na 1e17` follows
+the Lombardi hole model (the TCAD default hole parameters: surface roughness δ = 2.05×10¹⁴ V/s,
+acoustic phonons μ₂ = 8.84×10⁵, α = 0.0317, plus Caughey–Thomas) within 5 % from 0.3 to
+1.2 MV/cm; μ₀ = 125 cm²/Vs and E_c = 0.85 MV/cm were fitted to it. `tests/test_pmos.py` and the
+`pmos_mueff_holes` testbench case keep it there. The electron defaults are unchanged.
+
 **Gate.** The default p⁺-poly gate is the mirror of the n⁺-poly default (same |V_t|). A higher
 work function lowers |V_t|: `--gate TiN` (4.65 eV) on this body gives a large |V_t|, and
-`--vt-target 0.3` finds φ_m = 5.04 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
+`--vt-target 0.3` finds φ_m = 5.035 eV for |V_t,lin| = 0.3 V (here between Au and p⁺ poly).
 
 **Not yet for `--type p`:** `maps`, `bands` and `profile` (they draw electron fields and band
 edges) stop with a message; the doping plots and `doping.csv` already show the real device
 (n body, p⁺ source/drain; panel (b) shows the donors). The hole mobility values are typical,
-not calibrated: set `--mu0`, `--vsat` and `--ecrit` for a given technology.
+fitted to the universal curve, not to a given technology: set `--mu0`, `--vsat` and `--ecrit`
+for one.
 
 ## 4. Doping
 

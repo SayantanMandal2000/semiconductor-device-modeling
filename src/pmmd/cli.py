@@ -250,7 +250,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
     m = p.add_argument_group("model")
     m.add_argument("--mu0", type=float, default=None,
-                   help="low-field mobility, cm^2/Vs (default 300 electrons, 120 holes)")
+                   help="low-field mobility, cm^2/Vs (default 300 electrons, 125 holes)")
     m.add_argument("--vsat", type=vsat_arg, default="auto",
                    help="saturation velocity cm/s, or 'none' (default 1e7 electrons, 8e6 holes)")
     m.add_argument("--mobility", choices=("constant", "doping", "field", "full"), default="constant",
@@ -258,7 +258,7 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                         "degradation) | full (both) (default constant)")
     m.add_argument("--ecrit", type=float, default=None,
                    help="critical vertical field of the surface degradation, V/cm (default 1.5e6 electrons, "
-                        "1.2e6 holes)")
+                        "0.85e6 holes)")
     m.add_argument("--grid", choices=GRIDS, default="fast",
                    help="channel grid: fast 2 nm, normal 1 nm, fine 0.5 nm (default fast)")
     m.add_argument("--no-refine", action="store_true",
@@ -1204,7 +1204,8 @@ def cmd_mueff(a) -> int:
     write_csv(d / "mueff.csv", hdr, rows)
     say(); say(table(["V_GS (V)", "I_D (uA/um)", "N_inv (cm^-2)", "E_eff (MV/cm)", "mu_eff (cm^2/Vs)"],
                      [r[:5] for r in rows], ["{:.3g}", "{:.4g}", "{:.3g}", "{:.3f}", "{:.1f}"]))
-    say("  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/2)/eps_Si at mid-channel; "
+    say(f"  mu_eff = I_D L / (q N_inv V_DS) and E_eff = (Q_dep + Q_inv/{2 if polarity_of(a) == 'n' else 3})"
+        "/eps_Si at mid-channel; "
         "use a long channel and a small V_DS")
     if not a.no_plot:
         plt, ieee = figure()

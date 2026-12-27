@@ -11,20 +11,26 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Solved as the mirror image of the n-MOSFET (`pmmd.polarity`, MOS2D/DD2D `polarity="p"`): doping
   species swapped, phi_m' = 2 chi + E_g - phi_m, Q_f' = -Q_f, D_it unchanged; the n-channel solver
   runs unchanged. With the same transport model the two agree to 1e-11.
-- Hole parameters by default: mu0 120 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 1.2 MV/cm,
+- Hole parameters by default: mu0 125 cm^2/Vs, v_sat 8e6 cm/s, beta 1, E_c 0.85 MV/cm,
   Caughey-Thomas for holes, E_eff with Q_inv/3. `--mu0`, `--vsat`, `--ecrit` now default to the
   value of the device type (given values win); `--body-type` defaults to the type's body.
 - A p run takes and reports source-referenced values, V_SG, V_SD, V_SB, I_SD (positive when on),
   in tables, CSV headers and plot labels; V_t is |V_t,p|; gate charge -Q_G.
 - `--vt-target` and the low-overdrive hint use dV_t/dphi_m = -1 for a p-MOSFET.
 - Doping output (doping.csv, doping.png) shows the real device; panel (b) shows the donors.
-- Default device, L = 100 nm: I_on 285 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.166 V.
+- Default device, L = 100 nm: I_on 292 uA/um (p) against 671 uA/um (n), |V_t,lin| 0.165 V.
 - `tests/test_pmos.py`: mirror of the device description, exact mirror of the currents, hole
   parameters, labels, defaults, end-to-end run, refused field commands. Guide section 3
   "p-MOSFET".
 - `pmmd plot` overlays n and p runs on the same axes: the p columns (VSG_V, ISD_..., minusQG_...,
   gm_over_ISD) share the panels of the n columns, a mixed plot names both ("VGS (n) / VSG (p)");
   `--what design` reads p runs too.
+- Hole mobility checked against the universal curve: with `--mobility field`, mueff --type p
+  (L = 1 um, N_d = 1e17) follows the Lombardi hole model (TCAD default hole parameters) within 5 %
+  from 0.3 to 1.2 MV/cm, after fitting mu0 120 -> 125 cm^2/Vs and E_c 1.2 -> 0.85 MV/cm.
+  The mueff note shows Q_inv/3 for holes. Electron defaults unchanged.
+- Testbench: new `pmos` category, 7 cases (2 smoke): labels and CSV names, bands refused, golden
+  L = 100 nm figures of merit, exact mirror of the n-MOSFET, --vt-target 0.3, hole mu_eff.
 
 ## [mosfet-v0.3.0] - 2026-12-22
 Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
