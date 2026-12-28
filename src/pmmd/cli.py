@@ -535,8 +535,9 @@ RUN = {}
 ARGV: list[str] = []
 
 
-def write_doping(d: pathlib.Path, a) -> None:
-    """doping.csv (vertical cut at the channel centre, lateral cut at the surface) and doping.png."""
+def write_doping(d: pathlib.Path, a, show: bool = True) -> None:
+    """doping.csv (vertical cut at the channel centre, lateral cut at the surface) and doping.png;
+    with ``show`` False the plot is saved but never opened by --show."""
     from .solvers.poisson2d_bulk import MOS2D
     try:
         m = MOS2D(**device_kwargs(a), hc=GRIDS[a.grid])
@@ -603,12 +604,13 @@ def write_doping(d: pathlib.Path, a) -> None:
     ax[2].set_title(f"(d) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
                     f"$L_{{met}}$ = {lmet * 1e7:.1f} nm", fontsize=6)
     fig.tight_layout(); save_fig(fig, d / "doping.png")
-    if not SHOW.get("backend"):      # with --show the figure stays open and gets its own window
+    if not show or not SHOW.get("backend"):      # with --show the figure stays open in its own window
         plt.close(fig)
 
 
-def start_log(d: pathlib.Path, cmd: str, a) -> None:
-    """Start the run log: logs/pmmd/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log."""
+def start_log(d: pathlib.Path, cmd: str, a, doping: bool = True) -> None:
+    """Start the run log: logs/pmmd/<cmd>_<time>_<id>.log (+ .jsonl) and <results>/run.log;
+    with ``doping``, doping.csv and doping.png of the device."""
     from . import logs
     details = {"device": describe(a), "output": str(d)}
     path = logs.enable(cmd.replace(" ", "_"), level=a.log_level, base=a.log_dir, subdir="pmmd",
@@ -616,7 +618,8 @@ def start_log(d: pathlib.Path, cmd: str, a) -> None:
     logs.add_file(d / "run.log")
     logs.set_output(d)
     RUN.update(log=path, out=d)
-    write_doping(d, a)
+    if doping:
+        write_doping(d, a)
 
 
 def write_csv(path: pathlib.Path, header: list[str], rows) -> None:
@@ -818,6 +821,148 @@ def cmd_idvd(a) -> int:
         ax.set_xlabel("$V_{DS}$ (V)"); ax.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); ax.legend(title="$V_{GS}$")
         ax.set_title(f"L = {a.L * 1e7:g} nm", fontsize=8)
         fig.tight_layout(); save_fig(fig, d / "idvd.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def _grid(vdd: float, step: float) -> np.ndarray:
+    """0 .. V_DD in steps of ``step`` (V_DD always included)."""
+    v = voltages(f"0:{vdd}:{step}")
+    return v if abs(v[-1] - vdd) < 1e-9 else np.append(v, vdd)
+
+
+def iv_table(a, vg, vd) -> np.ndarray:
+    """I (uA/um) on the grid vg x vd with one device, walked in a zig-zag (V_D up at one V_G, down
+    at the next), so every bias step is small and starts from the last solution."""
+    d = make_device(a)
+    i = np.empty((len(vg), len(vd)))
+    for k, g in enumerate(vg):
+        for j in (range(len(vd)) if k % 2 == 0 else range(len(vd) - 1, -1, -1)):
+            i[k, j] = solve_point(d, g, vd[j])
+    return i
+
+
+INVERTER_FIXED = ("--type", "--gate", "--phi-m", "--mu0", "--vsat", "--ecrit", "--body-type")
+
+
+def cmd_inverter(a) -> int:
+    """CMOS inverter: I-V tables of the n- and p-MOSFET, then V_out(V_in) from I_n = I_p."""
+    import copy
+    from . import inverter as inv
+    given = [o for o in INVERTER_FIXED if any(t == o or t.startswith(o + "=") for t in ARGV)]
+    if given:
+        raise ValueError(f"inverter: {', '.join(given)} cannot be used; each device takes the defaults of its "
+                         "type (electrons / holes, n+ / p+ poly) and the gates are set by --vt-target "
+                         "(default 0.3 V for both) or --default-gates")
+    ratios = inv.parse_ratios(a.wp_wn)
+    vdd = a.vdd
+    if not 0.1 <= vdd <= 3.0:
+        raise ValueError(f"--vdd must be within 0.1..3 V, got {vdd:g}")
+    d = out_dir(a, "inverter"); start_log(d, "inverter", a, doping=False)
+    devs = {}
+    for t in ("n", "p"):
+        b = copy.copy(a)
+        b.polarity, b.mu0, b.vsat, b.ecrit, b.body_type = t, None, "auto", None, None
+        b.von, b.vds_sat = vdd, vdd
+        resolve_type(b)
+        devs[t] = b
+    say(f"CMOS inverter  |  V_DD = {vdd:g} V  |  {describe(devs['n'])}")
+    if a.tables:
+        src = pathlib.Path(a.tables)
+        tabs = {t: inv.read_table(src / f"{'n' if t == 'n' else 'p'}mos_table.csv") for t in ("n", "p")}
+        say(f"  I-V tables from {src} (no new simulation; device options are not used)")
+        gates = {t: None for t in ("n", "p")}
+    else:
+        gates = {}
+        for t in ("n", "p"):
+            name = "n-MOSFET" if t == "n" else "p-MOSFET"
+            if not a.default_gates:
+                say(f"  {name}: V_t matching")
+                devs[t] = tune_work_function(devs[t], a.vt_target)
+            gates[t] = phi_m_of(devs[t])
+            (d / f"{t}mos").mkdir(exist_ok=True)
+            write_doping(d / f"{t}mos", devs[t], show=False)      # saved, not opened by --show
+        vg, vd = _grid(vdd, a.table_vg_step), _grid(vdd, a.table_vd_step)
+        t0 = time.perf_counter()
+        par = a.jobs > 1 and "fork" in __import__("multiprocessing").get_all_start_methods()
+        say(f"  I-V tables: {len(vg)} x {len(vd)} points per device"
+            + (", both devices at once (2 processes)" if par else "") + " ...")
+        if par:
+            import multiprocessing
+            with multiprocessing.get_context("fork").Pool(2) as pool:
+                arrays = pool.starmap(iv_table, [(devs[t], vg, vd) for t in ("n", "p")])
+        else:
+            arrays = [iv_table(devs[t], vg, vd) for t in ("n", "p")]
+        tabs = {}
+        for t, i in zip(("n", "p"), arrays, strict=True):
+            i[:, 0] = 0.0                                   # V_D = 0: no current (round-off)
+            tabs[t] = inv.Table(vg, vd, np.maximum(i, 0.0))
+            inv.write_table(d / f"{t}mos_table.csv", tabs[t], p_type=t == "p")
+        say(f"  tables done in {time.perf_counter() - t0:.0f} s (saved: reuse them with --tables {d})")
+    tn, tp = tabs["n"], tabs["p"]
+    r_sym = inv.symmetric_ratio(tn, tp, vdd)
+    vin = _grid(vdd, a.vin_step)
+    results = []
+    for r in ratios:
+        rr = r_sym if r == "auto" else float(r)
+        vi, vo, isc = inv.vtc(tn, tp, vdd, rr, vin)
+        m = inv.metrics(vi, vo, isc, vdd, vm=inv.switching_point(tn, tp, vdd, rr))
+        m.update(wp_wn=rr, auto=r == "auto", vout=vo, gain=np.gradient(vo, vi), isc=isc * a.wn)
+        m["isc_max"] *= a.wn
+        results.append(m)
+    from .logs import event
+    for m in results:
+        event(LOG, logging.INFO, "inverter", vdd=vdd, wp_wn=round(m["wp_wn"], 4), vm=round(m["vm"], 4),
+              vil=m["vil"], vih=m["vih"], nml=m["nml"], nmh=m["nmh"], gain_max=round(m["gain_max"], 3),
+              isc_max_uA=float(f"{m['isc_max']:.4g}"))
+    hdr = ["VIN_V"]
+    cols = [vin]
+    for m in results:
+        tag = "auto" if m["auto"] else f"{m['wp_wn']:.3g}"
+        hdr += [f"VOUT_V_wpwn_{tag}", f"gain_wpwn_{tag}", f"ISC_uA_wpwn_{tag}"]
+        cols += [m["vout"], m["gain"], m["isc"]]
+    write_csv(d / "inverter.csv", hdr, list(zip(*cols, strict=True)))
+    keys = [("wp_wn", "W_p/W_n", ""), ("vm", "V_M", "V"), ("vil", "V_IL", "V"), ("vih", "V_IH", "V"),
+            ("voh", "V_OH", "V"), ("vol", "V_OL", "V"), ("nml", "NM_L", "V"), ("nmh", "NM_H", "V"),
+            ("gain_max", "peak gain |dV_out/dV_in|", ""), ("isc_max", "peak short-circuit current", "uA")]
+    write_csv(d / "inverter_summary.csv",
+              ["quantity", "unit"] + ["wpwn_auto" if m["auto"] else f"wpwn_{m['wp_wn']:.4g}" for m in results],
+              [[k, u] + [m[k] for m in results] for k, _, u in keys])
+    say()
+    if gates["n"] is not None:
+        say(f"  gates: n-MOSFET phi_m = {gates['n']:.3f} eV, p-MOSFET phi_m = {gates['p']:.3f} eV"
+            + ("" if a.default_gates else f" (|V_t,lin| = {a.vt_target:g} V for both)"))
+    say(f"  W_p/W_n for V_M = V_DD/2: {r_sym:.3f}   (W_n = {a.wn:g} um)")
+    say()
+    say(table(["quantity"] + [f"W_p/W_n = {m['wp_wn']:.3g}" + (" (auto)" if m["auto"] else "") for m in results],
+              [[f"{lab} ({u})" if u else lab] + [m[k] for m in results] for k, lab, u in keys[1:]],
+              ["{}"] + ["{:.4g}"] * len(results)))
+    if any(not np.isfinite(m["nml"]) for m in results):
+        say("  warning: the gain never reaches 1 for some W_p/W_n: no regenerative region, no noise margins "
+            "(V_DD too low against V_t?)")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.36))
+        for m in results:
+            lab = f"{m['wp_wn']:.3g}" + (" (auto)" if m["auto"] else "")
+            ln, = ax[0].plot(vin, m["vout"], label=lab)
+            ax[0].plot([m["vm"]], [m["vm"]], "o", ms=3, color=ln.get_color())
+            if np.isfinite(m["vil"]):
+                ax[0].plot([m["vil"], m["vih"]], [m["voh"], m["vol"]], "x", ms=4, color=ln.get_color())
+            ax[1].plot(vin, -m["gain"], color=ln.get_color())
+            ax[2].plot(vin, m["isc"], color=ln.get_color())
+        ax[0].plot([0, vdd], [0, vdd], color="0.6", lw=0.5, ls=":")
+        ax[0].set_xlabel("$V_{in}$ (V)"); ax[0].set_ylabel("$V_{out}$ (V)")
+        ax[0].legend(title="$W_p/W_n$", fontsize=5, title_fontsize=5)
+        ax[0].set_title("(a) VTC: o $V_M$, x $V_{IL}$ / $V_{IH}$", fontsize=6)
+        ax[1].set_xlabel("$V_{in}$ (V)"); ax[1].set_ylabel(r"$-dV_{out}/dV_{in}$")
+        ax[1].axhline(1, color="0.6", lw=0.5, ls=":"); ax[1].set_title("(b) gain", fontsize=6)
+        ax[2].set_xlabel("$V_{in}$ (V)"); ax[2].set_ylabel(r"$I_{sc}$ ($\mu$A)")
+        ax[2].set_title(f"(c) short-circuit current, $W_n$ = {a.wn:g} $\\mu$m", fontsize=6)
+        for x in ax:
+            x.set_xlim(0, vdd)
+        fig.suptitle(f"CMOS inverter, L = {a.L * 1e7:g} nm, $V_{{DD}}$ = {vdd:g} V", fontsize=8)
+        fig.tight_layout(); save_fig(fig, d / "inverter.png")
     say(); say(f"results: {d}")
     return 0
 
@@ -2618,6 +2763,30 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--log-dir", default=None, help="folder for run logs (default: $PMMD_LOG_DIR or ./logs)")
     o.add_argument("--log-level", choices=("INFO", "DEBUG"), default="INFO")
     s.set_defaults(func=cmd_ade)
+
+    s = sub.add_parser("inverter", help="CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, "
+                                        "short-circuit current, W_p/W_n sizing")
+    add_device_args(s); fom_args(s)
+    g = s.add_argument_group("inverter")
+    g.add_argument("--vdd", type=float, default=1.0, help="supply voltage V_DD (default 1.0)")
+    g.add_argument("--wp-wn", default="auto",
+                   help="W_p/W_n: one value, a comma list (one curve each), or 'auto' for V_M = V_DD/2 "
+                        "(default auto); e.g. auto,1,3")
+    g.add_argument("--wn", type=positive, default=1.0, help="n-MOSFET width W_n in um, for the current (default 1)")
+    g.add_argument("--default-gates", action="store_true",
+                   help="n+ poly and p+ poly gates as they are, without V_t matching")
+    g.add_argument("--table-vg-step", type=positive, default=0.05,
+                   help="gate-voltage step of the I-V tables (default 0.05; the gate step matters most)")
+    g.add_argument("--table-vd-step", type=positive, default=0.1,
+                   help="drain-voltage step of the I-V tables (default 0.1)")
+    g.add_argument("--vin-step", type=positive, default=0.005, help="V_in step of the VTC (default 0.005)")
+    g.add_argument("-j", "--jobs", type=int, default=2,
+                   help="processes for the two I-V tables: 2 (default) builds them at the same time, 1 one "
+                        "after the other")
+    g.add_argument("--tables", type=pathlib.Path, default=None, metavar="DIR",
+                   help="reuse nmos_table.csv and pmos_table.csv of an earlier inverter run (no simulation): "
+                        "fast W_p/W_n or V_DD studies")
+    s.set_defaults(func=cmd_inverter, vt_target=0.3)
 
     s = sub.add_parser("mueff", help="effective mobility versus effective field (linear region)")
     add_device_args(s)

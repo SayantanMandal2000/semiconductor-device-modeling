@@ -421,6 +421,81 @@ edges) stop with a message; the doping plots and `doping.csv` already show the r
 fitted to the universal curve, not to a given technology: set `--mu0`, `--vsat` and `--ecrit`
 for one.
 
+### CMOS inverter: `pmmd inverter`
+
+`pmmd inverter` builds a CMOS inverter from an n- and a p-MOSFET with the same geometry
+(`--L`, gate stack, `--Na` for the body of both, mobility model, grid) and gives its voltage
+transfer curve (VTC), switching threshold, gain, noise margins and short-circuit current.
+
+```bash
+pmmd inverter --L 100nm --wp-wn auto,1,3
+```
+```
+  gates: n-MOSFET phi_m = 4.217 eV, p-MOSFET phi_m = 5.035 eV (|V_t,lin| = 0.3 V for both)
+  W_p/W_n for V_M = V_DD/2: 1.692   (W_n = 1 um)
+
+                       quantity  W_p/W_n = 1.69 (auto)  W_p/W_n = 1  W_p/W_n = 3
+--------------------------------------------------------------------------------
+                        V_M (V)                    0.5       0.4817       0.5202
+                       V_IL (V)                 0.4552       0.4347        0.477
+                       V_IH (V)                 0.5421       0.5224       0.5644
+                       V_OH (V)                  0.966       0.9677       0.9654
+                       V_OL (V)                 0.0349      0.03468      0.03418
+                       NM_L (V)                 0.4203          0.4       0.4429
+                       NM_H (V)                 0.4239       0.4453        0.401
+       peak gain |dV_out/dV_in|                  36.32        36.68         36.4
+peak short-circuit current (uA)                   22.8         16.9         30.6
+```
+
+**How it works.**
+1. **V_t matching.** Both gates are tuned so that |V_t,lin| = `--vt-target` (default 0.3 V):
+   here φ_m = 4.22 eV (n) and 5.04 eV (p). `--default-gates` keeps n⁺ and p⁺ poly instead.
+2. **I–V tables.** Each device is simulated once on a grid V_G, V_D ∈ [0, V_DD]
+   (`--table-vg-step` 0.05 V, `--table-vd-step` 0.1 V: 21 × 11 points; for the p-MOSFET these
+   are V_SG, V_SD and I_SD). One device walks the grid in a zig-zag, and the two tables are built
+   at the same time (`-j 2`, the default): about 8 minutes on two cores at L = 100 nm.
+3. **The VTC.** For each V_in the output is the V_out where the currents are equal (Kirchhoff's
+   current law at the output, no load):
+   W_n I_n(V_GS = V_in, V_DS = V_out) = W_p I_p(V_SG = V_DD − V_in, V_SD = V_DD − V_out).
+   Between grid points the current is interpolated with monotone cubics, along V_G in log I (so the
+   subthreshold exponential is kept) and along V_D in I. The gate step matters most: a 0.2 V
+   step that misses V_DD/2 moves W_p/W_n by 4 %, a 0.1 V drain step moves the noise margins by
+   less than 5 mV.
+
+**What it reports** (`inverter_summary.csv`, one column per W_p/W_n; `inverter.csv`: V_out,
+gain and I_sc along V_in):
+
+| quantity | meaning |
+|---|---|
+| V_M | switching threshold, V_out = V_in |
+| V_IL, V_IH | input voltages where the gain is −1 |
+| V_OH, V_OL | outputs at V_IL and V_IH |
+| NM_L = V_IL − V_OL, NM_H = V_OH − V_IH | noise margins |
+| peak gain | max −dV_out/dV_in (at V_M) |
+| I_sc | current through both devices, peak near V_M (µA for `--wn`, default 1 µm) |
+
+`inverter.png`: (a) VTC with V_M (o) and V_IL/V_IH (x), (b) gain, (c) short-circuit current.
+
+**Sizing.** `--wp-wn auto` is the W_p/W_n that puts V_M at V_DD/2, here 1.69: at the same
+|V_t| and with both devices in saturation at V_DD/2, the hole current is 1.69 times lower. With
+W_p = W_n, V_M falls to 0.48 V and NM_L < NM_H; at W_p/W_n = 3 it is the other way round.
+`--wp-wn` takes a list (one curve each), and a new ratio needs no new simulation:
+
+```bash
+pmmd inverter --tables sim-results/inverter_<time> --wp-wn 1,1.5,2,2.5,3     # seconds
+```
+`--tables` reuses `nmos_table.csv` and `pmos_table.csv` of a run (only W_p/W_n, `--wn` and
+`--vin-step` change; a different V_DD needs tables that reach it).
+
+**Options.** `--vdd` (default 1 V), `--wp-wn`, `--wn`, `--vt-target`, `--default-gates`,
+`--table-vg-step`, `--table-vd-step`, `--vin-step` (0.005 V), `-j`, `--tables`, and every device
+option shared by both devices. Options that set one device only (`--type`, `--gate`, `--phi-m`,
+`--mu0`, `--vsat`, `--ecrit`, `--body-type`) are refused: each device takes the defaults of its
+type. `nmos/` and `pmos/` hold the doping of each device.
+
+**Limits.** DC only (no load capacitance, no delay yet); the two devices share one geometry and
+body doping level; no body effect (both sources at their body).
+
 ## 4. Doping
 
 Doping is a list of profiles. Each profile is one type (`n` donor or `p` acceptor);
@@ -1108,6 +1183,7 @@ there the design variables are explicit options and so win over the type's optio
 | `plot` | redraw or overlay saved runs from their CSV files (no simulation) | plot_*.png | 2 s |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, SS, I_on, I_off; which parameter matters | variation.png, samples.csv, sensitivity.csv | 1 extract per sample |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
+| `inverter` | CMOS inverter: VTC, V_M, gain, noise margins, I_sc, W_p/W_n for V_M = V_DD/2 (`--tables` reuses the I-V tables) | inverter.png, inverter.csv, inverter_summary.csv, nmos/pmos_table.csv | 8 min (seconds with `--tables`) |
 | `mueff` | effective mobility versus effective field | mueff.csv/png | 30 s |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T | ac.csv/png | 40 s |
 | `rsd` | source/drain resistance (L-array) | rsd.csv/png | 40 s |

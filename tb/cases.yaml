@@ -3,7 +3,7 @@
 # Each case runs `pmmd <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos
+#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos | inverter
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -4082,3 +4082,88 @@ cases:
       column: mu_eff_cm2_per_Vs
       min: 45
       max: 95
+- id: inverter_cli_rejects
+  tags:
+  - smoke
+  - inverter
+  description: 'inverter: single-device options (--type, --gate, --mu0) are rejected with a clear message'
+  args:
+  - inverter
+  - --gate
+  - TiN
+  checks:
+  - exit_code: 2
+  - stderr_contains: cannot be used
+- id: inverter_L100
+  tags:
+  - regression
+  - inverter
+  description: 'CMOS inverter, L = 100 nm, V_DD = 1 V, |V_t| = 0.3 V both: auto W_p/W_n puts V_M at V_DD/2; noise margins, gain'
+  args:
+  - inverter
+  - --L
+  - 100nm
+  - --table-vg-step
+  - '0.125'
+  - --table-vd-step
+  - '0.25'
+  - --vin-step
+  - '0.01'
+  - --wp-wn
+  - auto,1
+  checks:
+  - exit_code: 0
+  - files:
+    - inverter.csv
+    - inverter_summary.csv
+    - nmos_table.csv
+    - pmos_table.csv
+    - inverter.png
+  - stdout_contains: W_p/W_n for V_M = V_DD/2
+  - csv_value:
+      file: inverter_summary.csv
+      column: wpwn_auto
+      row: 0
+      expected: 1.692
+      rel: 0.03
+  - csv_value:
+      file: inverter_summary.csv
+      column: wpwn_auto
+      row: 1
+      expected: 0.5
+      abs: 0.002
+  - csv_value:
+      file: inverter_summary.csv
+      column: wpwn_auto
+      row: 6
+      expected: 0.399
+      abs: 0.02
+  - csv_value:
+      file: inverter_summary.csv
+      column: wpwn_auto
+      row: 7
+      expected: 0.401
+      abs: 0.02
+  - csv_value:
+      file: inverter_summary.csv
+      column: wpwn_1
+      row: 1
+      expected: 0.481
+      abs: 0.01
+  - csv_range:
+      file: inverter.csv
+      column: VOUT_V_wpwn_auto
+      min: 0
+      max: 1
+  - csv_value:
+      file: inverter.csv
+      column: VOUT_V_wpwn_auto
+      row: 0
+      expected: 1.0
+      abs: 0.005
+  - csv_value:
+      file: inverter.csv
+      column: VOUT_V_wpwn_auto
+      row: -1
+      expected: 0.0
+      abs: 0.005

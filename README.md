@@ -57,6 +57,7 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
+| `inverter` | CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, short-circuit current, W_p/W_n sizing |
 | `mueff` | effective mobility versus effective field |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |

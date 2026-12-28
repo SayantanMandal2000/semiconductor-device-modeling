@@ -32,6 +32,21 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Testbench: new `pmos` category, 7 cases (2 smoke): labels and CSV names, bands refused, golden
   L = 100 nm figures of merit, exact mirror of the n-MOSFET, --vt-target 0.3, hole mu_eff.
 
+### Added: CMOS inverter (`pmmd inverter`)
+- New command: an n- and a p-MOSFET of the same geometry, V_t matched (`--vt-target`, default
+  0.3 V for both; `--default-gates` for n+/p+ poly), simulated once on I-V tables over
+  [0, V_DD] (21 x 11 points by default; one device per table in a zig-zag; both tables at once
+  with `-j 2`), then the VTC from W_n I_n = W_p I_p at the output (`pmmd.inverter`: monotone
+  cubic interpolation, log I along V_G).
+- Reports V_M, V_IL, V_IH, V_OH, V_OL, NM_L, NM_H, peak gain and the short-circuit current
+  (inverter_summary.csv, inverter.csv, inverter.png); `--wp-wn` takes values, lists and `auto`
+  (W_p/W_n for V_M = V_DD/2); `--tables DIR` reuses saved tables for new ratios in seconds.
+- L = 100 nm, V_DD = 1 V: W_p/W_n = 1.69 for V_M = 0.5 V, NM_L 0.420 V, NM_H 0.424 V, gain 36.
+- With `--show` only inverter.png opens; the doping plots of the two devices are saved in
+  nmos/ and pmos/ but not shown.
+- `tests/test_inverter.py` (square-law tables: symmetry, sizing, errors, CLI with --tables; a
+  slow real run); testbench `inverter` category (2 cases); guide section 3 "CMOS inverter".
+
 ## [mosfet-v0.3.0] - 2026-12-22
 Branch `mosfet`. Package version 0.3.0 (the package version now follows the mosfet release
 tags; it was 1.0.0 on this branch, as on `main`, where the course package stays 1.0.0).
