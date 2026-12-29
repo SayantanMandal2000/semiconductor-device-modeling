@@ -4,6 +4,7 @@
 [![branch](https://img.shields.io/badge/branch-mosfet-blue)](https://github.com/SayantanMandal2000/semiconductor-device-modeling/tree/mosfet)
 [![guide](https://img.shields.io/badge/guide-pmmd-orange)](SIMULATOR_GUIDE.md)
 [![license](https://img.shields.io/badge/code-MIT-green)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/pmmd)](https://pypi.org/project/pmmd/)
 
 > **This is the `mosfet` branch:** an extended study of MOSFET physics and modeling,
 > developed separately from the course material. The complete MEL G631 course repository
@@ -57,6 +58,7 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
+| `cv` | C-V of the MOS gate (QS and HF), CET, V_FB, Q_f, doping profile, D_it; calibration to measured C-V |
 | `inverter` | CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, short-circuit current, W_p/W_n sizing |
 | `mueff` | effective mobility versus effective field |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
@@ -93,14 +95,16 @@ Every new model is validated against the 2D simulator.
 ## Install without cloning
 
 ```bash
-pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
+pip install pmmd                 # from PyPI (mosfet-v0.4.0 and later)
+pipx install pmmd                # or: the command in its own environment, no venv to manage
 pmmd --version
 pmmd extract --L 60nm
 ```
 
-No venv to manage: `pipx` keeps its own. Fixed releases (wheel on the GitHub Release), `uv`,
-plain `pip --user`, PyPI, making a release and troubleshooting:
-[docs/INSTALL_AND_RELEASE.md](docs/INSTALL_AND_RELEASE.md).
+The newest code on the branch: `pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"`.
+conda: `pip install pmmd` inside a conda environment now; `conda install -c conda-forge pmmd`
+once the recipe in [conda/](conda/README.md) is accepted. Fixed wheels, `uv`, making a release
+and troubleshooting: [docs/INSTALL_AND_RELEASE.md](docs/INSTALL_AND_RELEASE.md).
 
 ## Quick start (development)
 

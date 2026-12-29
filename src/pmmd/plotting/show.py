@@ -84,6 +84,21 @@ def open_file(path: str | os.PathLike) -> bool:
     return False
 
 
+SCREEN_WIDTH_PX = 1250          # the width a shown figure opens at (the saved files are not changed)
+
+
+def screen_size(fig, width_px: float | None = None) -> float:
+    """Scale a figure for the screen: the figures are sized for a paper column (3.5-7 in at the
+    style's dpi), which makes 6-8 pt text unreadable in a large or maximized window. Raising the
+    figure's dpi enlarges the window and every text and line together. Call after saving (the
+    files keep their own dpi). Returns the dpi used; PMMD_SHOW_WIDTH (pixels) overrides the width."""
+    import os
+    w = float(os.environ.get("PMMD_SHOW_WIDTH", width_px or SCREEN_WIDTH_PX))
+    dpi = max(100.0, min(260.0, w / max(fig.get_size_inches()[0], 1.0)))
+    fig.set_dpi(dpi)
+    return dpi
+
+
 def show(files, backend: str | None, say=print) -> str:
     """Show the open matplotlib figures in windows (blocks until they are closed), or open
     ``files`` in the system viewer. Returns how they were shown: window | viewer | none."""
@@ -95,6 +110,8 @@ def show(files, backend: str | None, say=print) -> str:
             pl = "s" if n > 1 else ""
             gif = " (animations play in their window)" if any(f.suffix == ".gif" for f in files) else ""
             say(f"showing {n} figure{pl} ({backend}){gif}; close the window{pl} to finish")
+            for num in plt.get_fignums():
+                screen_size(plt.figure(num))
             try:
                 plt.show()
                 return "window"

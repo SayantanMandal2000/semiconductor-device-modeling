@@ -55,7 +55,10 @@ import sys
 import time
 from .plotting.save import save as save_fig
 
-COMMANDS = ("doping", "idvg", "idvd", "extract", "design", "sweep", "profile", "maps", "mueff", "ac")
+COMMANDS = ("doping", "idvg", "idvd", "extract", "design", "sweep", "profile", "maps", "mueff", "ac", "cv")
+CV_COLUMNS = (("EOT / CET", "CET (nm)"), ("doping N in depletion (Mott-Schottky)", "N (cm^-3)"),
+              ("V_FB (flat-band capacitance)", "V_FB (V)"), ("Q_f from V_FB", "Q_f (cm^-2)"),
+              ("V_t (psi_s = 2 phi_F)", "V_t (V)"), ("D_it (high-low, mid-depletion)", "D_it (cm^-2 eV^-1)"))
 RESERVED = {"out", "show", "no_plot", "log_dir"}           # set by batch itself
 FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm", "V_t,max-gm (V)"),
                ("ss_lin", "SS (mV/dec)"), ("ss_sat", "SS,sat (mV/dec)"), ("dibl", "DIBL (mV/V)"),
@@ -219,6 +222,14 @@ def summarize(results: list[dict], out: pathlib.Path) -> tuple[list[str], list[l
                 vals[f"{h[0]} values"] = float(len(data))
                 for j, col in enumerate(h[1:], 1):
                     vals[f"{col} @ {h[0].split(' ')[0]} = {data[-1][0]}"] = float(data[-1][j])
+        elif (d / "cv_extract.csv").exists():            # pmmd cv: values read from the simulated C-V
+            _, fr = _read_csv(d / "cv_extract.csv")
+            fq = {row[0]: row[3] for row in fr if len(row) > 3}
+            for k, label in CV_COLUMNS:
+                try:
+                    vals[label] = float(fq[k])
+                except (KeyError, ValueError):
+                    pass
         elif (d / "figures_of_merit.csv").exists():
             _, fr = _read_csv(d / "figures_of_merit.csv")
             fq = {row[0]: float(row[1]) for row in fr if len(row) > 1 and row[1]}
@@ -408,7 +419,35 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
             plt.close(fig)
     files += _fom_bars(plt, ieee, ok, out, color, keep_open)
     files += _sweep_overlay(plt, ieee, ok, out, color, keep_open)
+    files += _cv_overlay(plt, ieee, ok, out, color, keep_open)
     return files
+
+
+def _cv_overlay(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:
+    """pmmd cv decks: the QS and HF C-V of every variant in one figure (cv_compare.png)."""
+    import numpy as np
+    from .cli import save_fig
+    have = [n for n in ok if (out / n / "cv.csv").exists()]
+    if not have:
+        return []
+    fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.36))
+    unit = "fF/um2"
+    for k, name in enumerate(have):
+        h, rows = _read_csv(out / name / "cv.csv")
+        data = np.array([[float(v) for v in r] for r in rows])
+        unit = "uF/cm2" if "uF_per_cm2" in h[1] else "fF/um2"
+        ax[0].plot(data[:, 0], data[:, 1], color=color(k), label=name)
+        ax[1].plot(data[:, 0], data[:, 2], color=color(k))
+    lab = r"$C$ (fF/$\mu$m$^2$)" if unit == "fF/um2" else r"$C$ ($\mu$F/cm$^2$)"
+    for a_, t in zip(ax, ("(a) quasi-static", "(b) high frequency"), strict=True):
+        a_.set(xlabel="$V_G$ (V)", ylabel=lab)
+        a_.set_title(t, fontsize=6)
+    ax[0].legend(fontsize=5)
+    fig.tight_layout()
+    save_fig(fig, out / "cv_compare.png")
+    if not keep_open:
+        plt.close(fig)
+    return [out / "cv_compare.png"]
 
 
 def _fom_bars(plt, ieee, ok, out, color, keep_open) -> list[pathlib.Path]:

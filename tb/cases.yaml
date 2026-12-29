@@ -3,7 +3,7 @@
 # Each case runs `pmmd <args>` in its own output folder and applies its checks.
 # Tags select subsets:  smoke (seconds, every push) | regression (minutes, full sign-off)
 # Category tags:        cli | device | physics | numerics | consistency | mobility | solver |
-#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos | inverter
+#                       smallsignal | body | workflow | ade | compact | ac | doping | pmos | inverter | cv
 #                       (e.g. `--tag physics` or `--tag device,numerics`)
 #
 # Check types
@@ -4167,3 +4167,156 @@ cases:
       row: -1
       expected: 0.0
       abs: 0.005
+- id: cv_ideal
+  tags:
+  - smoke
+  - cv
+  description: 'C-V of an ideal MOS capacitor (5 nm SiO2, p 1e17, n+ poly): V_FB = phi_ms, Mott-Schottky N, V_t, QS back to C_ox, HF plateau'
+  args:
+  - cv
+  - --tox
+  - 5nm
+  - --Na
+  - 1e17
+  checks:
+  - exit_code: 0
+  - files:
+    - cv.csv
+    - cv_extract.csv
+    - cv_doping_profile.csv
+    - cv.png
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 5
+      expected: -0.9767
+      abs: 0.003
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 4
+      expected: 1.0e+17
+      rel: 0.02
+  - csv_value:
+      file: cv_extract.csv
+      column: model
+      row: 7
+      expected: 0.0976
+      abs: 0.003
+  - csv_value:
+      file: cv.csv
+      column: C_QS_over_Cox
+      row: 0
+      min: 0.95
+      max: 1.0
+  - csv_value:
+      file: cv.csv
+      column: C_HF_over_Cox
+      row: -1
+      min: 0.10
+      max: 0.14
+- id: cv_interface_traps
+  tags:
+  - regression
+  - cv
+  description: 'C-V with D_it = 2e11: the high-low method recovers it; the stretch-out raises the Mott-Schottky N slightly'
+  args:
+  - cv
+  - --tox
+  - 10nm
+  - --Na
+  - 1e16
+  - --dit
+  - 2e11
+  - --vg=-3:3:0.01
+  checks:
+  - exit_code: 0
+  - file_contains:
+      file: cv_dit.csv
+      text: Dit_cm2_per_eV
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 8
+      expected: 2.0e+11
+      rel: 0.03
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 4
+      min: 1.0e+16
+      max: 1.15e+16
+- id: cv_pmos_gate
+  tags:
+  - smoke
+  - cv
+  description: 'C-V of the p-MOSFET gate (n body, p+ poly): real V_G, accumulation at positive V_G, V_FB mirrored'
+  args:
+  - cv
+  - --type
+  - p
+  checks:
+  - exit_code: 0
+  - stdout_contains: n-type body
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 5
+      expected: 1.036
+      abs: 0.003
+- id: cv_fit_needs_data
+  tags:
+  - smoke
+  - cv
+  description: 'C-V: --fit without --measured stops with a message'
+  args:
+  - cv
+  - --fit
+  - eot
+  checks:
+  - exit_code: 2
+  - stderr_contains: needs a measured curve
+- id: cv_variants
+  tags:
+  - smoke
+  - cv
+  description: 'C-V of several variants in one run: CET orders thin < thick, the common --Na reaches every variant, high-k stack in a variant'
+  args:
+  - cv
+  - --Na
+  - 5e17
+  - --variant
+  - 'SiO2 2 nm: --tox 2nm'
+  - --variant
+  - 'SiO2 4 nm: --tox 4nm'
+  - --variant
+  - 'HfO2: --gate-stack SiO2:0.5nm,HfO2:2nm'
+  checks:
+  - exit_code: 0
+  - files:
+    - cv_compare.csv
+    - cv_compare.png
+    - variant_03/cv.csv
+  - stdout_contains: C-V of 3 variants
+  - csv_value:
+      file: cv_compare.csv
+      column: CET (nm)
+      row: 0
+      expected: 2.06
+      abs: 0.03
+  - csv_value:
+      file: cv_compare.csv
+      column: CET (nm)
+      row: 1
+      expected: 4.11
+      abs: 0.05
+  - csv_value:
+      file: cv_compare.csv
+      column: CET (nm)
+      row: 2
+      max: 1.0
+  - csv_range:
+      file: cv_compare.csv
+      column: N (M-S) (cm^-3)
+      min: 4.9e+17
+      max: 5.1e+17

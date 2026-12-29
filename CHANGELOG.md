@@ -4,6 +4,63 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 - Migrate notebooks to `import pmmd` instead of redefining models inline.
 
+Towards mosfet-v0.4.0 (not released yet: the heading `## [mosfet-v0.4.0] - <date>` is set on
+release day).
+
+First release on PyPI: `pip install pmmd` (and `pipx install pmmd`); conda through pip in a conda
+environment, conda-forge recipe in `conda/recipe/`.
+
+Highlights: p-MOSFETs (`--type p`, hole mobility fitted to the universal curve), the CMOS
+inverter (`pmmd inverter`: VTC, V_M, noise margins, gain, short-circuit current, W_p/W_n
+sizing), C-V of the gate with calibration to measured data (`pmmd cv`), n and p runs overlaid
+by `pmmd plot`.
+
+### Added: C-V of the MOS gate (`pmmd cv`)
+- 1D MOS-capacitor solver (`pmmd.cv`) on the vertical cut at the channel centre: the device's
+  gate stack, doping (implants, anneals, SIMS files), phi_m, Q_f, D_it, T, n or p body; Poisson
+  with Boltzmann carriers, Newton on a graded grid to 4 depletion widths; ~1 s per curve.
+- Quasi-static and high-frequency C = dQ_G/dV_G from the linearized equations (HF: minority
+  carriers and traps frozen). Checked against theory: V_FB = phi_ms, QS back to C_ox, HF plateau,
+  V_FB shift -q Q_f / C_ox, n body the exact mirror of p.
+- Standard extraction for simulated and measured curves: CET, Mott-Schottky N and the profile
+  N(W) (Savitzky-Golay slope, not within 2 Debye lengths), V_FB by the flat-band capacitance,
+  Q_f, V_t, D_it by the high-low method with the Berglund surface potential. Recovers N within
+  1 %, V_FB within 2 mV, Q_f within 1 %, D_it within 2 % of the device.
+- Calibration: `--measured FILE` (fF/um2, uF/cm2, F/cm2, F or pF with `--area`; HF or QS;
+  `--measured-qs` for high-low on data) and `--fit eot,phi_m,qf,na,dit`: least squares, seconds;
+  recovers EOT, phi_m and doping of a synthetic wafer from 0.3-0.5 % noise.
+- Files: cv.csv, cv_extract.csv (model / simulated / measured), cv_doping_profile.csv,
+  cv_dit.csv, cv_fit.csv, cv_fit_curve.csv, cv.png (C-V, Mott-Schottky, profile, D_it).
+- Real V_G for `--type p` (no source-referenced relabelling); `--vg` takes negative ranges.
+- Many variants in one run: `--variant "LABEL: OPTIONS"` (repeatable) and `--sweep NAME=V1,V2,...`;
+  common options apply to all; one overlay figure (cv_compare.png, one colour per variant), one
+  table (cv_compare.csv), each curve in variant_NN/. Eight variants in about 3 s.
+- With `--show` only the C-V figure opens (the doping plot is saved, not shown).
+- Comparison table: changes against the first variant (dCET, dV_FB, dV_t, to 1 mV / 1 pm), and a `*`
+  on Q_f values that are not a fixed charge (non-uniform doping, traps) with the reason
+  (`Q_f_note` in cv_compare.csv); V_FB and V_t marked on each curve in cv_compare.png.
+- `--unit uF/cm2` (default fF/um2) for every C in tables, CSV files and plots.
+- Comparison figure: the first variant is the reference (thick, on top), each variant has a colour
+  and a line style, panel (d) is the change of C/C_ox against the reference (small shifts visible),
+  the title lists the common settings; without `--vg` the range is V_FB - 1 V .. V_t + 1 V of all
+  variants; the table shows the key columns (`--wide`: all).
+- CET of a simulated curve is read at V_FB -/+ 2 V (accumulation), so it no longer depends on the
+  `--vg` range (a measured curve still uses its C_max).
+- Batch decks take `command: cv`: C-V values in the summary, the curves overlaid in cv_compare.png.
+- Every command: a figure opened by `--show` is scaled for the screen (about 1250 px wide, text and
+  lines scaled together; `PMMD_SHOW_WIDTH`), so it stays readable in a large or maximized window;
+  the saved files keep their paper size.
+- `tests/test_cv.py` (13 tests); testbench `cv` category (5 cases); guide section 5.13.
+
+### Added: PyPI and conda packaging
+- `pyproject.toml`: simulator description, PyPI page from `docs/PYPI.md` (absolute links: the
+  relative links of README.md do not work on pypi.org), maintainer, keywords, classifiers, project
+  URLs (guide, changelog, source, issues).
+- `conda/recipe/meta.yaml`: conda-forge recipe (noarch python, built from the PyPI sdist; tests
+  `pmmd --version`, `pmmd decks`, `import pmmd`), and the steps to submit it.
+- docs/INSTALL_AND_RELEASE.md: `pip install pmmd`, conda (pip inside a conda environment now,
+  `conda install -c conda-forge pmmd` once the recipe is accepted), switching on PyPI.
+
 ### Added: p-MOSFET (`--type p`)
 - `--type p`: n-type body, p+ source/drain, holes in the channel, p+ poly gate (5.17 eV) by default.
   Works in idvg, idvd, extract, design, sweep, compare, batch, variation, ac, rsd, vsfit, mueff

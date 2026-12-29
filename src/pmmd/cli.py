@@ -1335,6 +1335,416 @@ def cmd_profile(a) -> int:
     return 0
 
 
+def _fmt_si(v, unit):
+    """A C-V table value; charges and trap densities below 1e9 are numerically zero."""
+    if v is None or not np.isfinite(v):
+        return "-"
+    if unit in ("cm^-2", "cm^-2 eV^-1") and abs(v) < 1e9:
+        return "0" if v == 0 else "< 1e9"
+    return f"{v:.4g}"
+
+
+def cmd_cv(a) -> int:
+    """C-V of the MOS gate (1D cut at the channel centre): QS and HF curves, extraction, calibration."""
+    from . import cv
+    from .solvers import MOS2D
+    resolve_type(a)
+    if a.fit and not a.measured:
+        raise ValueError("--fit needs a measured curve (--measured FILE)")
+    if a.measured_qs and not a.measured:
+        raise ValueError("--measured-qs goes with an HF --measured curve")
+    for f in (a.measured, a.measured_qs):
+        if f is not None and not f.is_file():
+            raise ValueError(f"measured C-V file not found: {f}")
+    if a.variant or a.sweep:
+        return _cv_compare(a)
+    uf, ul, utex, ucol = cv_unit(a)
+    d = out_dir(a, "cv"); start_log(d, "cv", a, doping=False)
+    write_doping(d, a, show=False)                 # saved; --show opens only the C-V figure
+    m = MOS2D(**device_kwargs(a), hc=GRIDS[a.grid])
+    cap = cv.MOSCap.from_device(m)
+    vg = voltages(a.vg)
+    if len(vg) < 20:
+        raise ValueError("--vg needs at least 20 points for the C-V extraction")
+    r = cap.sweep(vg)
+    p_body = cap.p_body
+    say(f"C-V  |  {describe(a)}")
+    say(f"  {'p' if p_body else 'n'}-type body under the gate (MOS capacitor: V_G against the body, "
+        f"accumulation at {'negative' if p_body else 'positive'} V_G); {len(cap.y)} nodes to "
+        f"{cap.y[-1] * 1e7:.0f} nm")
+    ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=p_body,
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg)
+    ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
+    # exact reference values of the model
+    psi_t = -cap.psi_b                                     # threshold: psi_s = 2 phi_F (mirror of the body)
+    o = np.argsort(r["psi_s"])                             # psi_s rises with V_G for both body types
+    inside = r["psi_s"].min() <= psi_t <= r["psi_s"].max()
+    vt_exact = float(np.interp(psi_t, r["psi_s"][o], vg[o])) if inside else float("nan")
+    w0, w1 = ext["ms_w"]                                   # the depth the Mott-Schottky fit sees
+    sel = (cap.y >= w0) & (cap.y <= w1)
+    n_dep_model = float(np.mean(np.abs(cap.net[sel]))) if sel.any() else cap.n_body
+    w_full = cap.y <= max(w1, 1e-7)
+    nonuniform = np.ptp(np.abs(cap.net[w_full])) > 0.05 * cap.n_body
+    model = dict(c_ox=cap.cox, eot=cap.eot, n_body=n_dep_model, v_fb=cap.v_fb(), qf=cap.qf, dit=cap.dit,
+                 v_t=vt_exact, phi_ms=cap.phi_ms())
+    meas = None
+    fitres = None
+    if a.measured:
+        vm, cm = cv.read_measured(a.measured, a.c_unit, a.area)
+        o = np.argsort(vm)
+        vm, cm = vm[o], cm[o]
+        cq = None
+        if a.measured_qs:
+            vq, cq_raw = cv.read_measured(a.measured_qs, a.c_unit, a.area)
+            cq = np.interp(vm, *_sorted(vq, cq_raw))
+        mex = cv.extract(vm, cm if a.measured_freq == "hf" else cm, cq if a.measured_freq == "hf" else None,
+                         cox=None, phi_m=cap.phi_m, p_body=p_body, vt=cap.vt, ni=cap.ni, eg=cap.eg)
+        meas = dict(v=vm, c=cm, cq=cq, ext=mex)
+        say(f"  measured: {a.measured} ({len(vm)} points, {a.measured_freq.upper()}"
+            + (f"; QS from {a.measured_qs}" if a.measured_qs else "") + ")")
+        if a.fit:
+            params = [x.strip() for x in a.fit.split(",") if x.strip()]
+            t0 = time.perf_counter()
+            fcap, vals, rms = cv.fit(cap, vm, cm, params, freq=a.measured_freq)
+            fr = fcap.sweep(vg)
+            fitres = dict(cap=fcap, vals=vals, rms=rms, r=fr)
+            say(f"  calibration ({', '.join(params)}): RMS error {100 * rms:.2f} % of C_max "
+                f"in {time.perf_counter() - t0:.1f} s")
+    # ------------------------------------------------------------------ files
+    write_csv(d / "cv.csv", ["VG_V", f"C_QS_{ucol}", f"C_HF_{ucol}", "C_QS_over_Cox", "C_HF_over_Cox",
+                             "psi_s_V", "QG_uC_per_cm2"],
+              [[v, cq / uf, ch / uf, cq / cap.cox, ch / cap.cox, ps, qg * 1e6]
+               for v, cq, ch, ps, qg in zip(vg, r["c_qs"], r["c_hf"], r["psi_s"], r["q_g"], strict=True)])
+    write_csv(d / "cv_doping_profile.csv", ["W_nm", "N_from_CV_cm3", "N_model_cm3"],
+              [[w * 1e7, n, float(np.interp(w, cap.y, np.abs(cap.net)))]
+               for w, n in zip(ext["profile_w"], ext["profile_n"], strict=True)])
+    if "dit" in ext:
+        write_csv(d / "cv_dit.csv", ["VG_V", "psi_s_V", "Dit_cm2_per_eV"],
+                  list(zip(ext["dit_v"], ext["dit_psi_s"], ext["dit"], strict=True)))
+    rows = [
+        ("C_ox (gate stack)", ul, model["c_ox"] / uf, None, None),
+        ("C_max", ul, None, ext["c_max"] / uf, meas and meas["ext"]["c_max"] / uf),
+        ("EOT / CET", "nm", model["eot"] * 1e7, ext["cet"] * 1e7, meas and meas["ext"]["cet"] * 1e7),
+        ("C_min (HF)", ul, None, ext["c_min_hf"] / uf,
+         meas and meas["ext"]["c_min_hf"] / uf),
+        ("doping N in depletion (Mott-Schottky)", "cm^-3", model["n_body"], ext["n_dep"],
+         meas and meas["ext"]["n_dep"]),
+        ("V_FB (flat-band capacitance)", "V", model["v_fb"], ext["v_fb"], meas and meas["ext"]["v_fb"]),
+        ("Q_f from V_FB", "cm^-2", model["qf"], ext.get("qf"), meas and meas["ext"].get("qf")),
+        ("V_t (psi_s = 2 phi_F)", "V", model["v_t"], ext["v_t"], meas and meas["ext"]["v_t"]),
+        ("D_it (high-low, mid-depletion)", "cm^-2 eV^-1", model["dit"], ext.get("dit_mid"),
+         meas and meas["ext"].get("dit_mid")),
+    ]
+    write_csv(d / "cv_extract.csv", ["quantity", "unit", "model", "from_simulated_CV", "from_measured_CV"],
+              [[q, u, *("nan" if v is None else v for v in (x, y, z))] for q, u, x, y, z in rows])
+    if fitres:
+        write_csv(d / "cv_fit.csv", ["parameter", "start", "fitted", "unit"],
+                  [[k, {"eot": cap.eot * 1e7, "phi_m": cap.phi_m, "qf": cap.qf, "dit": cap.dit, "na": cap.n_body}[k],
+                    {"eot": v * 1e7 if k == "eot" else v, "na": (v or 1) * cap.n_body}.get(k, v),
+                    {"eot": "nm", "phi_m": "eV", "qf": "cm^-2", "dit": "cm^-2 eV^-1", "na": "cm^-3"}[k]]
+                   for k, v in fitres["vals"].items()]
+                  + [["rms_error_of_Cmax", "", fitres["rms"], ""]])
+        write_csv(d / "cv_fit_curve.csv", ["VG_V", f"C_QS_{ucol}", f"C_HF_{ucol}"],
+                  [[v, cq / uf, ch / uf]
+                   for v, cq, ch in zip(vg, fitres["r"]["c_qs"], fitres["r"]["c_hf"], strict=True)])
+    from .logs import event
+    event(LOG, logging.INFO, "cv", cox_fF_um2=round(cap.cox / uf, 5), cet_nm=round(ext["cet"] * 1e7, 4),
+          n_dep=float(f"{ext['n_dep']:.4g}"), v_fb=round(ext["v_fb"], 4), v_t=round(ext["v_t"], 4),
+          fitted=None if not fitres else {k: float(f"{v:.5g}") for k, v in fitres["vals"].items()})
+    # ------------------------------------------------------------------ console
+    say()
+    say(table(["quantity", "unit", "model (input)", "from simulated C-V"] + (["from measured C-V"] if meas else []),
+              [[q, u, _fmt_si(x, u), _fmt_si(y, u)] + ([_fmt_si(z, u)] if meas else []) for q, u, x, y, z in rows],
+              ["{}"] * (4 + bool(meas))))
+    if cap.dit > 0:
+        say(f"  note: with D_it the V_FB method gives Q_f + the trap charge at flat band "
+            f"({-cap.dit * cap.psi_b:.3g} cm^-2 here); Mott-Schottky N is raised by the stretch-out")
+    if nonuniform:
+        say(f"  note: non-uniform doping: Mott-Schottky gives the average over {w0 * 1e7:.0f}-{w1 * 1e7:.0f} nm "
+            "(the model column is that average); N(W) in cv_doping_profile.csv")
+    if cap.eot < 2e-7:
+        say(f"  note: at EOT {cap.eot * 1e7:.2f} nm, 1 mV of V_FB is {cap.cox * 1e-3 / 1.602176634e-19:.2g} cm^-2 "
+            "of Q_f: Q_f from V_FB needs an accurate phi_m and doping")
+    say("  note: classical model (no quantum confinement): real CET is ~0.3-0.5 nm above EOT")
+    if fitres:
+        say()
+        say(table(["fitted parameter", "start", "fitted"],
+                  [[k, _fit_show(k, {"eot": cap.eot, "phi_m": cap.phi_m, "qf": cap.qf, "dit": cap.dit,
+                                     "na": 1.0}[k], cap), _fit_show(k, v, cap)]
+                   for k, v in fitres["vals"].items()], ["{}", "{}", "{}"]))
+    # ------------------------------------------------------------------ plot
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(2, 2, figsize=ieee.figsize(2, 0.75))
+        ax = ax.ravel()
+        cox = cap.cox
+        ax[0].plot(vg, r["c_qs"] / cox, label="QS (low frequency)")
+        ax[0].plot(vg, r["c_hf"] / cox, label="HF")
+        if meas:
+            ax[0].plot(meas["v"], meas["c"] / cox, "o", ms=2, mfc="none", label=f"measured ({a.measured_freq.upper()})")
+        if fitres:
+            key = "c_hf" if a.measured_freq == "hf" else "c_qs"
+            ax[0].plot(vg, fitres["r"][key] / cox, "--", lw=0.8, label="fitted model")
+        for v, lab in ((ext["v_fb"], "$V_{FB}$"), (ext["v_t"], "$V_t$")):
+            ax[0].axvline(v, color="0.6", lw=0.5, ls=":")
+            ax[0].text(v, 1.02, lab, fontsize=5, ha="center")
+        ax[0].set_xlabel("$V_G$ (V)"); ax[0].set_ylabel("$C / C_{ox}$"); ax[0].set_ylim(0, 1.1)
+        ax[0].legend(fontsize=5); ax[0].set_title("(a) C-V", fontsize=6)
+        ax[1].plot(vg, 1 / (r["c_hf"] / uf) ** 2, label="HF")
+        fv = np.linspace(ext["ms_v"].min() - 0.3, ext["ms_v"].max() + 0.3, 20)
+        ax[1].plot(fv, np.polyval(ext["ms_fit"], fv) * uf ** 2, "--", lw=0.8,
+                   label=f"fit: N = {ext['n_dep']:.3g} cm$^{{-3}}$")
+        if meas:
+            ax[1].plot(meas["v"], 1 / (meas["c"] / uf) ** 2, "o", ms=2, mfc="none", label="measured")
+        ax[1].set_xlabel("$V_G$ (V)"); ax[1].set_ylabel(f"$1/C^2$ (1/({utex})$^2$)")
+        ax[1].legend(fontsize=5); ax[1].set_title("(b) Mott-Schottky", fontsize=6)
+        ax[2].semilogy(cap.y * 1e7, np.abs(cap.net), color="0.5", lw=0.8, label="device doping")
+        ax[2].semilogy(ext["profile_w"] * 1e7, ext["profile_n"], "o", ms=2, label="from C-V")
+        if meas:
+            ax[2].semilogy(meas["ext"]["profile_w"] * 1e7, meas["ext"]["profile_n"], "s", ms=2, mfc="none",
+                           label="from measured C-V")
+        wmax = max(ext["profile_w"].max() * 1e7 * 1.5, 5)
+        ax[2].set_xlim(0, wmax); ax[2].set_xlabel("depth W (nm)"); ax[2].set_ylabel("N (cm$^{-3}$)")
+        ax[2].legend(fontsize=5); ax[2].set_title("(c) doping profile", fontsize=6)
+        if "dit" in ext and (cap.dit > 0 or (meas and meas["cq"] is not None)):
+            ax[3].plot(ext["dit_psi_s"], ext["dit"], "o", ms=2, label="high-low")
+            if cap.dit > 0:
+                ax[3].axhline(cap.dit, color="0.5", lw=0.8, label="device $D_{it}$")
+            if meas and "dit" in meas["ext"]:
+                ax[3].plot(meas["ext"]["dit_psi_s"], meas["ext"]["dit"], "s", ms=2, mfc="none", label="measured")
+            ax[3].set_xlabel(r"$\psi_s$ = $E_F - E_i$ at the surface (eV)")
+            ax[3].set_ylabel(r"$D_{it}$ (cm$^{-2}$eV$^{-1}$)"); ax[3].legend(fontsize=5)
+            ax[3].set_ylim(0, 2 * max(cap.dit, float(np.nanmedian(ext["dit"])), 1e10))
+            ax[3].ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
+            ax[3].set_title("(d) interface traps", fontsize=6)
+        else:
+            ax[3].plot(vg, r["psi_s"])
+            for lv in (cap.psi_b, -cap.psi_b):
+                ax[3].axhline(lv, color="0.6", lw=0.5, ls=":")
+            ax[3].set_xlabel("$V_G$ (V)"); ax[3].set_ylabel(r"$\psi_s$ (V)")
+            ax[3].set_title(r"(d) surface potential (dotted: flat band, 2$\phi_F$)", fontsize=6)
+        fig.suptitle(f"MOS C-V, {stack_text(gate_layers(a))}, T = {a.T:g} K", fontsize=8)
+        fig.tight_layout(); save_fig(fig, d / "cv.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+CV_UNITS = {"fF/um2": (1e-7, "fF/um2", r"fF/$\mu$m$^2$", "fF_per_um2"),
+            "uF/cm2": (1e-6, "uF/cm2", r"$\mu$F/cm$^2$", "uF_per_cm2")}
+
+
+def cv_unit(a):
+    """(F/cm^2 per unit, unit text, TeX label, CSV column suffix) of --unit."""
+    return CV_UNITS[getattr(a, "unit", "fF/um2")]
+
+
+CV_VARIANT_OPTS = ("--variant", "--sweep")
+
+
+def _cv_variants(a) -> list[tuple[str, list[str]]]:
+    """(label, extra option tokens) of every --variant "label: options" and --sweep name=v1,v2,..."""
+    import shlex
+    out = []
+    for text in a.variant or []:
+        label, sep, rest = text.partition(":")
+        if not sep or label.strip().startswith("-"):
+            label, rest = text.strip(), text
+        toks = shlex.split(rest)
+        if not toks:
+            raise ValueError(f"--variant '{text}': no options (e.g. --variant \"thick: --tox 4nm\")")
+        out.append((label.strip(), toks))
+    for text in a.sweep or []:
+        name, sep, values = text.partition("=")
+        if not sep or not values.strip():
+            raise ValueError(f"--sweep '{text}': use NAME=V1,V2,... (e.g. --sweep tox=2nm,3nm,4nm)")
+        opt = "--" + name.strip().lstrip("-").replace("_", "-")
+        for v in values.split(","):
+            out.append((f"{name.strip()} = {v.strip()}", [opt, v.strip()]))
+    if len(out) < 1:
+        raise ValueError("no variants")
+    return out
+
+
+def _cv_core(b):
+    """(cap, sweep result, extraction, exact V_t) of one device's C-V."""
+    from . import cv
+    from .solvers import MOS2D
+    m = MOS2D(**device_kwargs(b), hc=GRIDS[b.grid])
+    cap = cv.MOSCap.from_device(m)
+    vg = voltages(b.vg)
+    r = cap.sweep(vg)
+    ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=cap.p_body,
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg)
+    o = np.argsort(r["psi_s"])
+    inside = r["psi_s"].min() <= -cap.psi_b <= r["psi_s"].max()
+    vt_exact = float(np.interp(-cap.psi_b, r["psi_s"][o], vg[o])) if inside else float("nan")
+    ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
+    w1 = ext["ms_w"][1]
+    ext["nonuniform"] = bool(np.ptp(np.abs(cap.net[cap.y <= max(w1, 1e-7)])) > 0.05 * cap.n_body)
+    return cap, r, ext, vt_exact
+
+
+def _cv_compare(a) -> int:
+    """Several C-V variants in one run: every curve overlaid, one comparison table."""
+    import copy
+    from . import doping_lib
+    if a.measured or a.fit:
+        raise ValueError("--variant / --sweep compare simulated C-V; use --measured / --fit without them")
+    variants = _cv_variants(a)
+    uf, ul, utex, ucol = cv_unit(a)
+    base = []                                      # the command line without the variant options
+    skip = False
+    for t in ARGV:
+        if skip:
+            skip = False
+            continue
+        if t in CV_VARIANT_OPTS:
+            skip = True
+            continue
+        if any(t.startswith(o + "=") for o in CV_VARIANT_OPTS):
+            continue
+        base.append(t)
+    parser = build_parser()
+    d = out_dir(a, "cv"); start_log(d, "cv", a, doping=False)
+    say(f"C-V of {len(variants)} variants  |  common: {describe(a)}")
+    devs = []
+    for label, toks in variants:
+        joined = _join_negative_values(base + toks)
+        try:
+            b = parser.parse_args(joined)
+        except SystemExit:
+            raise ValueError(f"variant '{label}': cannot read its options {' '.join(toks)}") from None
+        if getattr(b, "doping_type", None):
+            doping_lib.apply(b, joined, parser)
+        resolve_type(b)
+        devs.append(b)
+    vg_given = any(t == "--vg" or t.startswith("--vg=") for t in base + [x for _, tk in variants for x in tk])
+    if not vg_given:                        # automatic range: V_FB - 1 V .. V_t + 1 V over all variants
+        marks = []
+        for b in devs:
+            c = copy.copy(b)
+            c.vg = "-3:3:0.05"
+            _, _, e0, vt0 = _cv_core(c)
+            marks += [v for v in (e0["v_fb"], vt0) if np.isfinite(v)]
+        lo = max(-5.0, np.floor((min(marks) - 1.0) * 10) / 10)
+        hi = min(5.0, np.ceil((max(marks) + 1.0) * 10) / 10)
+        for b in devs:
+            b.vg = f"{lo:g}:{hi:g}:0.01"
+        say(f"  V_G range {lo:g} .. {hi:g} V (V_FB - 1 V to V_t + 1 V of all variants; --vg sets another)")
+    runs = []
+    for k, ((label, toks), b) in enumerate(zip(variants, devs, strict=True)):
+        cap, r, ext, vt_exact = _cv_core(b)
+        runs.append(dict(label=label, cap=cap, r=r, ext=ext, vt=vt_exact, args=b))
+        sub = d / f"variant_{k + 1:02d}"
+        sub.mkdir(exist_ok=True)
+        write_csv(sub / "cv.csv", ["VG_V", f"C_QS_{ucol}", f"C_HF_{ucol}", "psi_s_V"],
+                  [[v, q / uf, h / uf, ps]
+                   for v, q, h, ps in zip(r["vg"], r["c_qs"], r["c_hf"], r["psi_s"], strict=True)])
+        (sub / "variant.txt").write_text(f"{label}\n{' '.join(toks)}\n", encoding="utf-8")
+    ref = runs[0]
+    keys = [("C_ox", ul, lambda x: x["cap"].cox / uf),
+            ("CET", "nm", lambda x: x["ext"]["cet"] * 1e7),
+            ("C_min HF", ul, lambda x: x["ext"]["c_min_hf"] / uf),
+            ("N (M-S)", "cm^-3", lambda x: x["ext"]["n_dep"]),
+            ("V_FB", "V", lambda x: x["ext"]["v_fb"]),
+            ("Q_f", "cm^-2", lambda x: x["ext"].get("qf", float("nan"))),
+            ("V_t", "V", lambda x: x["vt"]),
+            ("D_it", "cm^-2 eV^-1", lambda x: x["ext"].get("dit_mid", float("nan"))),
+            ("dCET", "nm", lambda x: (x["ext"]["cet"] - ref["ext"]["cet"]) * 1e7),
+            ("dV_FB", "V", lambda x: x["ext"]["v_fb"] - ref["ext"]["v_fb"]),
+            ("dV_t", "V", lambda x: x["vt"] - ref["vt"])]
+
+    def qf_note(x) -> str:
+        """Why the V_FB method's Q_f of a variant is not (only) a fixed oxide charge."""
+        why = []
+        if x["cap"].dit > 0:
+            why.append("trap charge at flat band")
+        if x["ext"]["nonuniform"]:
+            why.append("non-uniform doping")
+        return ", ".join(why)
+
+    def cell(x, k, u, f) -> str:
+        v = _fmt_si(f(x), u)
+        if k in ("dCET", "dV_FB", "dV_t"):             # to 1 mV / 1 pm: below that is numerical noise
+            v = "0" if x is ref or abs(f(x)) < 5e-4 else f"{f(x):+.3f}"
+        return v + ("*" if k == "Q_f" and qf_note(x) else "")
+    write_csv(d / "cv_compare.csv", ["variant", "options"] + [f"{k} ({u})" for k, u, _ in keys] + ["Q_f_note"],
+              [[x["label"], " ".join(variants[i][1])] + [f(x) for _, _, f in keys] + [qf_note(x)]
+               for i, x in enumerate(runs)])
+    shown = keys if a.wide else [kk for kk in keys if kk[0] in ("CET", "V_FB", "V_t", "Q_f", "D_it",
+                                                                 "dCET", "dV_FB", "dV_t")]
+    say()
+    say(table(["variant"] + [f"{k} ({u})" for k, u, _ in shown],
+              [[x["label"]] + [cell(x, k, u, f) for k, u, f in shown] for x in runs], ["{}"] * (1 + len(shown))))
+    if not a.wide:
+        say("  key columns; --wide adds C_ox, C_min and N (all are in cv_compare.csv)")
+    say(f"  from the simulated C-V by the standard methods; V_t from psi_s = 2 phi_F; d = change against "
+        f"'{ref['label']}'")
+    if any(qf_note(x) for x in runs):
+        say("  * not a fixed oxide charge: " + "; ".join(f"{x['label']}: {qf_note(x)}" for x in runs if qf_note(x))
+            + " (the V_FB method assumes neither)")
+    if not a.no_plot:
+        plt, ieee = figure()
+        fig, ax = plt.subplots(2, 2, figsize=ieee.figsize(2, 0.75))
+        ax = ax.ravel()
+        cmap = plt.get_cmap("tab10" if len(runs) <= 10 else "tab20")
+        styles = ["-", "--", "-.", (0, (1, 1)), (0, (5, 1, 1, 1, 1, 1))]
+        rr = ref["r"]
+        for k, x in enumerate(runs):                # a colour and a line style per variant
+            r, col = x["r"], cmap(k % cmap.N)
+            is_ref = k == 0
+            st = dict(color=col, ls="-" if is_ref else styles[(k - 1) % len(styles)],
+                      lw=1.8 if is_ref else 0.9, zorder=5 if is_ref else 3)   # the reference: thick, on top
+            ax[0].plot(r["vg"], r["c_qs"] / uf, label=x["label"] + (" (reference)" if is_ref else ""), **st)
+            ax[1].plot(r["vg"], r["c_hf"] / uf, **st)
+            ax[2].plot(r["vg"], r["c_qs"] / x["cap"].cox, color=col, ls="-", lw=st["lw"], zorder=st["zorder"])
+            ax[2].plot(r["vg"], r["c_hf"] / x["cap"].cox, color=col, ls="--", lw=0.6, zorder=st["zorder"])
+            if not is_ref:                          # what changes against the reference
+                same = len(r["vg"]) == len(rr["vg"]) and np.allclose(r["vg"], rr["vg"])
+                cq = r["c_qs"] if same else np.interp(rr["vg"], r["vg"], r["c_qs"])
+                # normalized: a thinner or high-k oxide does not swamp the small shifts (Q_f, D_it)
+                ax[3].plot(rr["vg"], cq / x["cap"].cox - rr["c_qs"] / ref["cap"].cox, **st)
+            cn = r["c_qs"] / x["cap"].cox
+            for v, mk in ((x["ext"]["v_fb"], "o"), (x["vt"], "s")):
+                if np.isfinite(v) and r["vg"][0] <= v <= r["vg"][-1]:
+                    ax[2].plot([v], [np.interp(v, r["vg"], cn)], mk, ms=3, mfc="none", color=col)
+        ax[0].set_title("(a) quasi-static C-V", fontsize=6); ax[1].set_title("(b) high-frequency C-V", fontsize=6)
+        ax[2].set_title(r"(c) normalized: QS solid, HF dashed; circles $V_{FB}$, squares $V_t$", fontsize=6)
+        ax[3].axhline(0, color=cmap(0), lw=1.8, zorder=5)
+        ax[3].set_title(f"(d) change of $C/C_{{ox}}$ (QS) against '{ref['label']}'", fontsize=6)
+        for i in (0, 1):
+            ax[i].set_ylabel(f"$C$ ({utex})")
+        ax[2].set_ylabel("$C / C_{ox}$"); ax[2].set_ylim(0, 1.05)
+        ax[3].set_ylabel(r"$\Delta (C / C_{ox})$")
+        for x_ in ax:
+            x_.set_xlabel("$V_G$ (V)")
+        h, lab = ax[0].get_legend_handles_labels()
+        pt = polarity_of(a) == "p"
+        common = (f"common: {stack_text(gate_layers(a))}, {'n' if pt else 'p'} body {a.Na:.2g} cm$^{{-3}}$, "
+                  f"$\\phi_m$ = {phi_m_of(a):.2f} eV, T = {a.T:g} K (unless a variant changes them)")
+        fig.suptitle(f"MOS C-V, {len(runs)} variants\n{common}", fontsize=8)
+        fig.tight_layout(rect=(0, 0.07 + 0.025 * ((len(runs) - 1) // 4), 1, 1))
+        fig.legend(h, lab, loc="lower center", ncol=min(len(runs), 4), fontsize=6, frameon=False)
+        save_fig(fig, d / "cv_compare.png")
+    say(); say(f"results: {d}")
+    return 0
+
+
+def _sorted(x, y):
+    o = np.argsort(x)
+    return np.asarray(x)[o], np.asarray(y)[o]
+
+
+def _fit_show(k, v, cap) -> str:
+    if k == "eot":
+        return f"{v * 1e7:.4g} nm"
+    if k == "na":
+        return f"{v * cap.n_body:.4g} cm^-3 (x{v:.3g})"
+    if k == "phi_m":
+        return f"{v:.4g} eV"
+    return f"{v:.4g} " + ("cm^-2" if k == "qf" else "cm^-2 eV^-1")
+
+
 def cmd_mueff(a) -> int:
     d = out_dir(a, "mueff"); start_log(d, "mueff", a)
     say(f"effective mobility at V_DS = {a.vds:g} V  |  {describe(a)}")
@@ -2788,6 +3198,37 @@ def build_parser() -> argparse.ArgumentParser:
                         "fast W_p/W_n or V_DD studies")
     s.set_defaults(func=cmd_inverter, vt_target=0.3)
 
+    s = sub.add_parser("cv", help="C-V of the MOS gate: QS and HF curves, CET/EOT, V_FB, Q_f, doping profile, "
+                                  "D_it (high-low), V_t; calibration to measured C-V")
+    add_device_args(s)
+    g = s.add_argument_group("C-V")
+    g.add_argument("--vg", default="-3:3:0.02", help="gate voltages V_G against the body (default -3:3:0.02)")
+    g.add_argument("--measured", type=pathlib.Path, default=None, metavar="FILE",
+                   help="measured C-V: two columns V_G, C (CSV or spaces; header optional)")
+    g.add_argument("--measured-freq", choices=("hf", "qs"), default="hf",
+                   help="what the measured curve is: hf (100 kHz - 1 MHz, default) or qs (quasi-static)")
+    g.add_argument("--measured-qs", type=pathlib.Path, default=None, metavar="FILE",
+                   help="also a measured quasi-static curve (with an HF --measured): D_it by the high-low method")
+    g.add_argument("--c-unit", default="fF/um2",
+                   help="unit of the measured C: fF/um2 (default), uF/cm2, F/cm2, F or pF (F, pF need --area)")
+    g.add_argument("--area", type=positive, default=None, help="gate area of the measured capacitor, um^2")
+    g.add_argument("--wide", action="store_true",
+                   help="with --variant / --sweep: print every column of the comparison (default: key columns)")
+    g.add_argument("--unit", choices=tuple(CV_UNITS), default="fF/um2",
+                   help="unit of C in the tables, CSV files and plots: fF/um2 (default) or uF/cm2 "
+                        "(1 fF/um2 = 0.1 uF/cm2)")
+    g.add_argument("--variant", action="append", default=None, metavar='"LABEL: OPTIONS"',
+                   help="compare variants in one run, repeatable: each is a label and the options that change, "
+                        "e.g. --variant \"HfO2: --gate-stack SiO2:0.5nm,HfO2:2nm\" --variant \"Q_f: --qf 5e11\"; "
+                        "the other options on the command line apply to every variant")
+    g.add_argument("--sweep", action="append", default=None, metavar="NAME=V1,V2,...",
+                   help="one option over several values, repeatable: e.g. --sweep tox=2nm,3nm,4nm "
+                        "(NAME is the option without --)")
+    g.add_argument("--fit", default=None, metavar="LIST",
+                   help="calibrate the model to --measured: comma list of eot, phi_m, qf, na, dit "
+                        "(phi_m and qf exclude each other), e.g. eot,phi_m,na")
+    s.set_defaults(func=cmd_cv, real_voltages=True)
+
     s = sub.add_parser("mueff", help="effective mobility versus effective field (linear region)")
     add_device_args(s)
     s.add_argument("--vgs", type=voltages, default=voltages("0.5:1.5:0.1"), help="V_GS values (default 0.5:1.5:0.1)")
@@ -2804,7 +3245,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 VALUE_OPTIONS = {"--vgs", "--vds", "--values", "--vg-min", "--von", "--vds-lin", "--vds-sat", "--vbs", "--vov",
-                 "--vgs-out", "--vg-max", "--ov", "--phi-m", "--qf"}
+                 "--vgs-out", "--vg-max", "--ov", "--phi-m", "--qf", "--vg"}
 
 
 def _join_negative_values(argv: list[str]) -> list[str]:
@@ -2851,7 +3292,8 @@ def main(argv: list[str] | None = None) -> int:
             doping_lib.apply(args, joined, parser)
         resolve_type(args)
         from . import polarity as pol
-        pol.ACTIVE["p"] = hasattr(args, "mobility") and polarity_of(args) == "p"
+        pol.ACTIVE["p"] = (hasattr(args, "mobility") and polarity_of(args) == "p"
+                           and not getattr(args, "real_voltages", False))   # cv: real V_G
         if pol.ACTIVE["p"]:
             print(pol.NOTE, flush=True)
         rc = args.func(args)

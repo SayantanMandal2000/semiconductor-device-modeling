@@ -3,7 +3,7 @@
 #   pmmd batch decks/doping_variants.yaml -j 2 --show
 #   pmmd batch decks/doping_variants.yaml --check      # check the deck, run nothing
 #
-# command:  any device command: doping | idvg | idvd | extract | profile | maps | mueff | ac
+# command:  any device command: doping | idvg | idvd | extract | profile | maps | mueff | ac | cv
 # common:   options shared by every variant (pmmd option names without the dashes:
 #           sd_sigma -> --sd-sigma, phi_m -> --phi-m)
 # variants: name -> its own options, merged over common; 'dope' takes one profile or a

@@ -1,0 +1,64 @@
+# conda-forge recipe for pmmd (submit to github.com/conda-forge/staged-recipes, see conda/README.md).
+# Built from the PyPI source package, so publish the version on PyPI first, then set sha256:
+#   curl -sL https://pypi.org/packages/source/p/pmmd/pmmd-0.4.0.tar.gz | sha256sum
+{% set name = "pmmd" %}
+{% set version = "0.4.0" %}
+{% set python_min = "3.10" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000   # replace after PyPI upload
+
+build:
+  noarch: python
+  number: 0
+  script: {{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  entry_points:
+    - pmmd = pmmd.cli:main
+    - pmmd-sim = pmmd.cli:legacy_main
+
+requirements:
+  host:
+    - python {{ python_min }}
+    - setuptools >=68
+    - wheel
+    - pip
+  run:
+    - python >={{ python_min }}
+    - numpy >=1.26
+    - scipy >=1.11
+    - matplotlib-base >=3.8
+    - pyyaml >=6
+
+test:
+  requires:
+    - python {{ python_min }}
+    - pip
+  imports:
+    - pmmd
+    - pmmd.solvers
+  commands:
+    - pip check
+    - pmmd --version
+    - pmmd decks
+
+about:
+  home: https://github.com/SayantanMandal2000/semiconductor-device-modeling/tree/mosfet
+  summary: 2D drift-diffusion MOSFET simulator (n/p-MOSFETs, gate stacks, extraction, CMOS inverter)
+  description: |
+    pmmd simulates planar bulk MOSFETs in 2D (Poisson + drift-diffusion, Scharfetter-Gummel):
+    n- and p-MOSFETs, SiO2 / high-k gate stacks, implant and anneal doping, mobility models,
+    compact-model extraction (V_t, SS, DIBL, I_on, I_off), Monte Carlo process variation and a
+    CMOS inverter (VTC, noise margins, W_p/W_n sizing), all from the `pmmd` command.
+  license: MIT
+  license_file: LICENSE
+  doc_url: https://github.com/SayantanMandal2000/semiconductor-device-modeling/blob/mosfet/SIMULATOR_GUIDE.md
+  dev_url: https://github.com/SayantanMandal2000/semiconductor-device-modeling
+
+extra:
+  recipe-maintainers:
+    - SayantanMandal2000

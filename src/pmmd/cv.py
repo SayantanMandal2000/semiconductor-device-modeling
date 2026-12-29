@@ -1,0 +1,402 @@
+"""C-V of the MOS gate: a 1D MOS-capacitor solver, standard extraction, and calibration to data.
+
+Structure: the vertical cut of the device at the channel centre (gate stack -> silicon -> body
+contact), with the same doping (implants, anneals, SIMS files), work function, fixed charge Q_f,
+interface traps D_it and temperature as the 2D simulator. The silicon is solved in 1D in
+equilibrium (body grounded, no current) with Boltzmann statistics:
+
+    d/dy (eps_Si dpsi/dy) = -q (p - n + N_D - N_A),   n = n_i e^(psi/V_T),  p = n_i e^(-psi/V_T)
+    surface:  -eps_Si psi'(0) = C_ox (psi_G - psi_s) + q Q_f - q D_it psi_s     (D_it neutral at midgap)
+    gate:     psi_G = V_G - (phi_m - chi - E_g/2);   body: psi = V_T asinh(N/2 n_i) (neutral)
+
+Capacitance C = dQ_G/dV_G from the linearized equations at each bias (exact small signal, no
+finite differences):
+    quasi-static (QS, "low frequency"): every charge follows: majority, minority and traps
+    high frequency (HF):  the minority carriers and the traps are frozen, the majority carriers
+                          and the depletion edge follow (the 100 kHz - 1 MHz measurement)
+
+Extraction (industry-standard, applied to simulated and to measured curves alike):
+    CET = eps_SiO2 / C_max            capacitance-equivalent thickness (accumulation)
+    N(W) from Mott-Schottky           N = 2 / (q eps_Si |d(1/C_HF^2)/dV|),  W = eps_Si (1/C - 1/C_ox)
+    V_FB  flat-band capacitance       C_FB = (1/C_ox + L_D / eps_Si)^-1, L_D = sqrt(eps_Si V_T / q N)
+    Q_f = C_ox (phi_ms - V_FB) / q
+    V_t = V_FB + 2 phi_F + sqrt(4 q eps_Si N phi_F) / C_ox            (p body; signs flip for n)
+    D_it, high-low method:  q D_it = [1/C_QS - 1/C_ox]^-1 - [1/C_HF - 1/C_ox]^-1
+                            psi_s(V) by the Berglund integral  int (1 - C_QS / C_ox) dV
+
+Calibration: least-squares fit of EOT, phi_m, Q_f, a doping scale and D_it to a measured curve.
+
+Not included (yet): quantum confinement (the electrical oxide is ~0.3-0.5 nm thicker in
+inversion and accumulation in real devices), poly depletion, gate leakage, deep depletion.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+
+from .constants import CHI_SI, EPS0, EPS_SI, Q
+
+K_SIO2 = 3.9
+FF_PER_UM2 = 1e-7            # 1 fF/um^2 = 1e-7 F/cm^2
+
+
+@dataclass
+class MOSCap:
+    """1D MOS capacitor. y (cm, from the silicon surface down), net = N_D - N_A (cm^-3) on y;
+    cox F/cm^2, phi_m eV, qf cm^-2, dit cm^-2 eV^-1, vt V, ni cm^-3, eg eV."""
+    y: np.ndarray
+    net: np.ndarray
+    cox: float
+    phi_m: float
+    qf: float = 0.0
+    dit: float = 0.0
+    vt: float = 0.025852
+    ni: float = 1e10
+    eg: float = 1.12
+    eot: float = field(default=None)
+
+    def __post_init__(self):
+        self.y, self.net = np.asarray(self.y, float), np.asarray(self.net, float)
+        if self.eot is None:
+            self.eot = K_SIO2 * EPS0 / self.cox
+        if not self.cox > 0 or not self.dit >= 0:
+            raise ValueError("C_ox must be > 0 and D_it >= 0")
+        nb = self.net[-1]
+        if abs(nb) < 10 * self.ni:
+            raise ValueError(f"the body doping at the bottom of the cut ({nb:.3g} cm^-3) is too low for a C-V")
+        self.p_body = nb < 0                                   # p-type body: holes are the majority
+        self.h = np.diff(self.y)
+        self.dv = np.empty_like(self.y)
+        self.dv[0] = self.h[0] / 2
+        self.dv[1:-1] = (self.h[:-1] + self.h[1:]) / 2
+        self.dv[-1] = self.h[-1] / 2
+        self.psi_b = self.vt * np.arcsinh(nb / (2 * self.ni))
+        self.phi_gate = self.phi_m - CHI_SI - self.eg / 2      # psi_G = V_G - phi_gate
+
+    @classmethod
+    def from_device(cls, m, depth: float | None = None) -> MOSCap:
+        """The vertical cut at the channel centre of a MOS2D device (real, not mirrored, values),
+        extended with the bottom doping down to ``depth`` (default: 4 maximum depletion widths)."""
+        i = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd))))
+        j0 = m.j0
+        y0 = m.y[j0:] - m.y[j0]
+        net = m.net[i, j0:] * (-1.0 if getattr(m, "polarity", "n") == "p" else 1.0)
+        return cls.from_profile(y0, net, cox=m.cox, phi_m=m.phi_m_real, qf=m.qf_real, dit=m.dit,
+                                vt=m.vt, ni=m.ni, eg=m.eg, eot=m.eot, depth=depth)
+
+    @classmethod
+    def from_profile(cls, y0, net0, cox, phi_m, qf=0.0, dit=0.0, vt=0.025852, ni=1e10, eg=1.12,
+                     eot=None, depth=None) -> MOSCap:
+        y0, net0 = np.asarray(y0, float), np.asarray(net0, float)
+        nb = abs(net0[-1])
+        wmax = np.sqrt(4 * EPS_SI * vt * np.log(max(nb, 10 * ni) / ni) / (Q * max(nb, 10 * ni)))
+        depth = max(y0[-1], 4 * wmax, 30e-7) if depth is None else depth
+        y = _grid(depth)
+        net = np.interp(y, y0, net0, right=net0[-1])
+        return cls(y, net, cox, phi_m, qf, dit, vt, ni, eg, eot)
+
+    # ---------------------------------------------------------------- equilibrium solution
+    def _carriers(self, psi):
+        u = np.clip(psi / self.vt, -80, 80)
+        return self.ni * np.exp(u), self.ni * np.exp(-u)           # n, p
+
+    def _system(self, psi, vg, frozen: bool = False):
+        """Residual F and the bands of the Jacobian (solve_banded layout) for nodes 0..N-2."""
+        n, p = self._carriers(psi)
+        eps, h, dv = EPS_SI, self.h, self.dv
+        rho = p - n + self.net
+        psig = vg - self.phi_gate
+        F = np.zeros(len(psi) - 1)
+        F[0] = -eps * (psi[1] - psi[0]) / h[0] - self.cox * (psig - psi[0]) \
+            - Q * (self.qf - self.dit * psi[0]) - Q * rho[0] * dv[0]
+        F[1:] = (-eps * (psi[2:] - psi[1:-1]) / h[1:] + eps * (psi[1:-1] - psi[:-2]) / h[:-1]
+                 - Q * rho[1:-1] * dv[1:-1])
+        if frozen:                                  # HF: minority carriers and traps do not follow
+            drho = -p / self.vt if self.p_body else -n / self.vt
+            dit = 0.0
+        else:
+            drho = -(p + n) / self.vt
+            dit = self.dit
+        main = np.empty(len(psi) - 1)
+        main[0] = eps / h[0] + self.cox + Q * dit - Q * dv[0] * drho[0]
+        main[1:] = eps / h[1:] + eps / h[:-1] - Q * dv[1:-1] * drho[1:-1]
+        ab = np.zeros((3, len(main)))
+        ab[1] = main
+        ab[0, 1:] = -eps / h[0:len(main) - 1]                      # upper: dF_i/dpsi_{i+1}
+        ab[2, :-1] = -eps / h[0:len(main) - 1]                     # lower: dF_{i+1}/dpsi_i
+        return F, ab
+
+    def solve(self, vg: float, psi=None, tol: float = 1e-11, max_iter: int = 200) -> np.ndarray:
+        from scipy.linalg import solve_banded
+        psi = np.full(len(self.y), self.psi_b) if psi is None else np.array(psi, float)
+        psi[-1] = self.psi_b
+        for _ in range(max_iter):
+            F, ab = self._system(psi, vg)
+            d = -solve_banded((1, 1), ab, F)
+            big = np.max(np.abs(d))
+            if big > 0.25:
+                d *= 0.25 / big
+            psi[:-1] += d
+            if big < tol:
+                return psi
+        raise RuntimeError(f"C-V: Poisson did not converge at V_G = {vg:g} V")
+
+    def capacitance(self, psi, vg: float) -> tuple[float, float]:
+        """(C_QS, C_HF) in F/cm^2 at the solution psi."""
+        from scipy.linalg import solve_banded
+        out = []
+        for frozen in (False, True):
+            _, ab = self._system(psi, vg, frozen=frozen)
+            rhs = np.zeros(ab.shape[1])
+            rhs[0] = self.cox                       # J dpsi = C_ox e_0 dV_G
+            x = solve_banded((1, 1), ab, rhs)
+            out.append(self.cox * (1.0 - x[0]))
+        return out[0], out[1]
+
+    def sweep(self, vg) -> dict:
+        """C-V along vg (any order; solved from the flat-band end outwards for robustness)."""
+        vg = np.asarray(vg, float)
+        order = np.argsort(np.abs(vg - self.v_fb()))
+        res = {k: np.empty(len(vg)) for k in ("c_qs", "c_hf", "psi_s", "q_g", "n_s", "p_s")}
+        sol: dict[int, np.ndarray] = {}
+        for k in order:
+            # start from the solved bias nearest to this one
+            near = min(sol, key=lambda j: abs(vg[j] - vg[k])) if sol else None
+            psi = self.solve(vg[k], None if near is None else sol[near])
+            sol[k] = psi
+            res["c_qs"][k], res["c_hf"][k] = self.capacitance(psi, vg[k])
+            n, p = self._carriers(psi[:1])
+            res["psi_s"][k], res["n_s"][k], res["p_s"][k] = psi[0], n[0], p[0]
+            res["q_g"][k] = self.cox * (vg[k] - self.phi_gate - psi[0])
+        res["vg"] = vg
+        return res
+
+    # ---------------------------------------------------------------- exact reference values
+    def v_fb(self) -> float:
+        """Flat band (psi_s = psi_b): V_G = phi_gate + psi_b - q (Q_f - D_it psi_b) / C_ox."""
+        return self.phi_gate + self.psi_b - Q * (self.qf - self.dit * self.psi_b) / self.cox
+
+    @property
+    def n_body(self) -> float:
+        return abs(self.net[-1])
+
+    def phi_f(self) -> float:
+        return self.vt * np.log(self.n_body / self.ni)
+
+    def phi_ms(self) -> float:
+        """phi_m - phi_s (V), phi_s the silicon work function of the body."""
+        phis = CHI_SI + self.eg / 2 + (self.phi_f() if self.p_body else -self.phi_f())
+        return self.phi_m - phis
+
+    CET_OVERDRIVE = 2.0          # V into accumulation past flat band, where CET is read
+
+    def cet(self) -> float:
+        """Capacitance-equivalent thickness eps_SiO2 / C at V_FB -/+ 2 V (accumulation), so that it
+        does not depend on the V_G range of a sweep (cm)."""
+        vg = self.v_fb() + (-1.0 if self.p_body else 1.0) * self.CET_OVERDRIVE
+        psi = None
+        for v in np.linspace(self.v_fb(), vg, 9):       # a short ramp from flat band for the solver
+            psi = self.solve(v, psi)
+        return K_SIO2 * EPS0 / self.capacitance(psi, vg)[0]
+
+    def scaled(self, eot=None, phi_m=None, qf=None, dit=None, n_scale=None) -> MOSCap:
+        """A copy with new EOT (C_ox), phi_m, Q_f, D_it or doping scaled by n_scale (calibration)."""
+        kw = {}
+        if eot is not None:
+            kw.update(cox=K_SIO2 * EPS0 / eot, eot=eot)
+        if phi_m is not None:
+            kw["phi_m"] = phi_m
+        if qf is not None:
+            kw["qf"] = qf
+        if dit is not None:
+            kw["dit"] = max(dit, 0.0)
+        if n_scale is not None:
+            kw["net"] = self.net * n_scale
+        return replace(self, **kw)
+
+
+def _grid(depth: float) -> np.ndarray:
+    """Geometric grid from 0.01 nm at the surface, at most 2 nm per step (and depth/150)."""
+    hmax = min(2e-7, depth / 150)
+    y, h = [0.0], 1e-9
+    while y[-1] < depth:
+        y.append(y[-1] + h)
+        h = min(h * 1.06, hmax)
+    y[-1] = depth
+    return np.array(y)
+
+
+# ==================================================================== extraction from curves
+def extract(vg, c_hf, c_qs=None, cox: float | None = None, phi_m: float | None = None,
+            p_body: bool = True, vt: float = 0.025852, ni: float = 1e10, eg: float = 1.12) -> dict:
+    """Standard parameters from C-V curves (F/cm^2). Works for simulated and measured data.
+
+    cox: if None, C_max is used as C_ox (as on a measurement without a known stack).
+    phi_m: gate work function, for Q_f; p_body: the body type (accumulation at negative V_G)."""
+    vg, c = np.asarray(vg, float), np.asarray(c_hf, float)
+    o = np.argsort(vg)
+    vg, c = vg[o], c[o]
+    cq = None if c_qs is None else np.asarray(c_qs, float)[o]
+    s = 1.0 if p_body else -1.0                        # depletion grows with s * V_G
+    c_max = float(c.max())
+    c_ox = c_max if cox is None else float(cox)
+    out = dict(c_max=c_max, cet=K_SIO2 * EPS0 / c_max, c_ox=c_ox)
+    # depletion: the accumulation side of the HF minimum, from 3 % to 30 % of the drop above C_min
+    # (closer to flat band the Debye tail and closer to inversion the minority charge bend 1/C^2)
+    c_min = float(c.min())
+    out["c_min_hf"] = c_min
+    lo, hi = c_min + 0.03 * (c_max - c_min), c_min + 0.30 * (c_max - c_min)
+    k_min = int(np.argmin(c))
+    side = np.arange(len(vg))
+    side = side[side <= k_min] if p_body else side[side >= k_min]
+    dep = side[(c[side] > lo) & (c[side] < hi)]
+    if len(dep) < 4:
+        raise ValueError("C-V: too few points in depletion for the extraction (use a finer --vg step "
+                         "or a wider range)")
+    # doping profile N(W) over the wider depletion range (3 % .. 60 % of the drop)
+    prof = side[(c[side] > lo) & (c[side] < c_min + 0.60 * (c_max - c_min))]
+    slope = _slope(vg[prof], 1.0 / c[prof] ** 2)
+    n_prof = 2.0 / (Q * EPS_SI * np.abs(slope))
+    w_prof = EPS_SI * (1.0 / c[prof] - 1.0 / c_ox)
+    mid = dep[len(dep) // 4: max(len(dep) // 4 + 2, 3 * len(dep) // 4)]
+    fit = np.polyfit(vg[mid], 1.0 / c[mid] ** 2, 1)
+    n_dep = float(2.0 / (Q * EPS_SI * abs(fit[0])))
+    # within ~2 Debye lengths of the surface the depletion approximation fails: no profile there
+    keep = w_prof >= 2 * np.sqrt(EPS_SI * vt / (Q * n_dep))
+    out.update(n_dep=n_dep, profile_w=w_prof[keep], profile_n=n_prof[keep], ms_fit=fit, ms_v=vg[mid])
+    w_mid = EPS_SI * (1.0 / c[mid] - 1.0 / c_ox)
+    out["ms_w"] = (float(w_mid.min()), float(w_mid.max()))           # depth range of the fit
+    # flat band by the flat-band capacitance
+    ld = np.sqrt(EPS_SI * vt / (Q * n_dep))
+    c_fb = 1.0 / (1.0 / c_ox + ld / EPS_SI)
+    k = side[np.argmin(np.abs(c[side] - c_fb))]
+    j = min(max(k, 1), len(vg) - 2)
+    seg = np.array([j - 1, j, j + 1])
+    v_fb = float(np.interp(c_fb, *(_monotone(c[seg], vg[seg]))))
+    phi_f = vt * np.log(n_dep / ni)
+    v_t = v_fb + s * (2 * phi_f + np.sqrt(4 * Q * EPS_SI * n_dep * phi_f) / c_ox)
+    out.update(c_fb=c_fb, v_fb=v_fb, phi_f=phi_f, v_t=float(v_t))
+    if phi_m is not None:
+        phis = CHI_SI + eg / 2 + s * phi_f
+        out["phi_ms"] = phi_m - phis
+        out["qf"] = float(c_ox * (out["phi_ms"] - v_fb) / Q)
+    if cq is not None:
+        dep_q = dep
+        with np.errstate(divide="ignore", invalid="ignore"):
+            c_it = 1.0 / (1.0 / cq[dep_q] - 1.0 / c_ox) - 1.0 / (1.0 / c[dep_q] - 1.0 / c_ox)
+        # surface potential by the Berglund integral, referred to flat band
+        integ = np.concatenate([[0.0], np.cumsum(0.5 * (2 - (cq[1:] + cq[:-1]) / c_ox) * np.diff(vg))])
+        psi_rel = integ - np.interp(v_fb, vg, integ)
+        psi_b = -s * phi_f
+        out.update(dit_v=vg[dep_q], dit=c_it / Q, dit_psi_s=psi_b + psi_rel[dep_q],
+                   dit_mid=float(np.median(c_it[len(dep_q) // 4: max(len(dep_q) // 4 + 1, 3 * len(dep_q) // 4)]) / Q))
+    return out
+
+
+def _slope(x, y, window: int = 9):
+    """dy/dx, smoothed by a Savitzky-Golay fit (quadratic over ``window`` points) when the spacing
+    is uniform and there are enough points: measured curves are noisy, and a derivative amplifies
+    noise. Otherwise central differences."""
+    from scipy.signal import savgol_filter
+    dx = np.diff(x)
+    if len(x) >= window + 2 and np.allclose(dx, dx[0], rtol=1e-3):
+        return savgol_filter(y, window, 2, deriv=1, delta=float(dx[0]))
+    return np.gradient(y, x)
+
+
+def _monotone(x, y):
+    """(x, y) sorted by x for np.interp."""
+    o = np.argsort(x)
+    return x[o], y[o]
+
+
+# ==================================================================== calibration
+FIT_PARAMS = ("eot", "phi_m", "qf", "na", "dit")
+
+
+def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
+    """Least-squares fit of the listed parameters so that the model C-V matches the measured one.
+    Returns (fitted MOSCap, dict of values, relative RMS error)."""
+    from scipy.optimize import least_squares
+    params = list(params)
+    bad = [p for p in params if p not in FIT_PARAMS]
+    if bad:
+        raise ValueError(f"--fit: unknown parameter(s) {', '.join(bad)}; choose from {', '.join(FIT_PARAMS)}")
+    if "phi_m" in params and "qf" in params:
+        raise ValueError("--fit: phi_m and qf both only shift V_FB; fit one of them")
+    vg_meas, c_meas = np.asarray(vg_meas, float), np.asarray(c_meas, float)
+    scale = float(np.max(c_meas))
+    x0, lo, hi = [], [], []
+    for p in params:
+        if p == "eot":
+            x0.append(np.log(cap.eot)); lo.append(np.log(cap.eot / 5)); hi.append(np.log(cap.eot * 5))
+        elif p == "phi_m":
+            x0.append(cap.phi_m); lo.append(3.0); hi.append(6.0)
+        elif p == "qf":
+            x0.append(cap.qf / 1e11); lo.append(-1e3); hi.append(1e3)
+        elif p == "na":
+            x0.append(0.0); lo.append(np.log(1e-2)); hi.append(np.log(1e2))
+        elif p == "dit":
+            x0.append(max(cap.dit, 1e9) / 1e11); lo.append(0.0); hi.append(1e3)
+
+    def build(x):
+        kw = {}
+        for p, v in zip(params, x, strict=True):
+            if p == "eot":
+                kw["eot"] = float(np.exp(v))
+            elif p == "phi_m":
+                kw["phi_m"] = float(v)
+            elif p == "qf":
+                kw["qf"] = float(v) * 1e11
+            elif p == "na":
+                kw["n_scale"] = float(np.exp(v))
+            elif p == "dit":
+                kw["dit"] = float(v) * 1e11
+        return cap.scaled(**kw), kw
+
+    def resid(x):
+        m, _ = build(x)
+        r = m.sweep(vg_meas)
+        return (r["c_hf" if freq == "hf" else "c_qs"] - c_meas) / scale
+
+    sol = least_squares(resid, np.array(x0, float), bounds=(lo, hi), x_scale="jac", xtol=1e-10, ftol=1e-10)
+    m, kw = build(sol.x)
+    vals = {}
+    for p in params:
+        vals[p] = {"eot": m.eot, "phi_m": m.phi_m, "qf": m.qf, "dit": m.dit,
+                   "na": float(np.exp(sol.x[params.index("na")])) if p == "na" else None}[p]
+    rms = float(np.sqrt(np.mean(sol.fun ** 2)))
+    return m, vals, rms
+
+
+def read_measured(path, unit: str = "fF/um2", area_um2: float | None = None):
+    """(V_G, C in F/cm^2) from a CSV/TXT with two columns (header optional). unit: fF/um2,
+    uF/cm2, F/cm2, F, pF (F and pF need area_um2)."""
+    import csv
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        sample = f.read(2048)
+        f.seek(0)
+        delim = "," if "," in sample else None
+        for r in (csv.reader(f) if delim else (line.split() for line in f)):
+            if len(r) < 2:
+                continue
+            try:
+                rows.append((float(r[0]), float(r[1])))
+            except ValueError:
+                continue                                   # header or comment
+    if len(rows) < 5:
+        raise ValueError(f"{path}: need at least 5 rows of V, C")
+    v, c = np.array(rows).T
+    factor = {"ff/um2": FF_PER_UM2, "uf/cm2": 1e-6, "f/cm2": 1.0}
+    u = unit.lower()
+    if u in factor:
+        c = c * factor[u]
+    elif u in ("f", "pf"):
+        if not area_um2:
+            raise ValueError(f"--c-unit {unit} needs --area (gate area in um^2)")
+        c = c * (1.0 if u == "f" else 1e-12) / (area_um2 * 1e-8)
+    else:
+        raise ValueError(f"--c-unit must be fF/um2, uF/cm2, F/cm2, F or pF, got {unit}")
+    return v, c

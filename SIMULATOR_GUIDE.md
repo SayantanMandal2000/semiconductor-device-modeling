@@ -1183,6 +1183,7 @@ there the design variables are explicit options and so win over the type's optio
 | `plot` | redraw or overlay saved runs from their CSV files (no simulation) | plot_*.png | 2 s |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, SS, I_on, I_off; which parameter matters | variation.png, samples.csv, sensitivity.csv | 1 extract per sample |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
+| `cv` | C-V of the gate: QS and HF curves, CET, V_FB, Q_f, doping profile, D_it, V_t; calibration to measured C-V (`--measured --fit`) | cv.png, cv.csv, cv_extract.csv, cv_doping_profile.csv | 1-3 s |
 | `inverter` | CMOS inverter: VTC, V_M, gain, noise margins, I_sc, W_p/W_n for V_M = V_DD/2 (`--tables` reuses the I-V tables) | inverter.png, inverter.csv, inverter_summary.csv, nmos/pmos_table.csv | 8 min (seconds with `--tables`) |
 | `mueff` | effective mobility versus effective field | mueff.csv/png | 30 s |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T | ac.csv/png | 40 s |
@@ -1491,7 +1492,7 @@ Write the variants once in a YAML deck and run them all with one command:
 
 ```yaml
 # decks/doping_variants.yaml
-command: extract                 # doping | idvg | idvd | extract | profile | maps | mueff | ac
+command: extract                 # doping | idvg | idvd | extract | profile | maps | mueff | ac | cv
 common:                          # options shared by every variant
   L: 100nm
   grid: fast
@@ -1634,6 +1635,152 @@ a run that hangs. If a ±1σ run fails, that parameter has no sensitivity
 variation of the given parameters; random dopant fluctuation within one device (Pelgrom
 A_VT/√(WL)) is not simulated, but its σ can be given as a φ_m or Na spread.
 
+### 5.13 `cv`: C-V of the MOS gate
+
+`pmmd cv` gives the capacitance–voltage curve of the gate (V_G against the body), the curve fabs
+measure on every gate stack, and extracts the standard parameters from it. It takes the device
+options: gate stack (`--tox`, `--gate-stack`, `--gate`, `--phi-m`), doping (`--Na`, `--dope`,
+`--doping-type`, SIMS files), `--qf`, `--dit`, `--T` and `--type p` (n body, real V_G).
+
+```bash
+pmmd cv                                   # default device: 2 nm SiO2, p 1e18, n+ poly
+pmmd cv --gate-stack SiO2:0.5nm,HfO2:2nm --gate TiN --dope implant:B:15keV:9e12 --qf 3e11 --dit 2e11
+```
+```
+                             quantity         unit  model (input)  from simulated C-V
+-------------------------------------------------------------------------------------
+                    C_ox (gate stack)       fF/um2          17.27                   -
+                                C_max       fF/um2              -               16.78
+                            EOT / CET           nm              2               2.058
+                           C_min (HF)       fF/um2              -               2.417
+doping N in depletion (Mott-Schottky)        cm^-3          1e+18           9.998e+17
+         V_FB (flat-band capacitance)            V         -1.036              -1.036
+                        Q_f from V_FB        cm^-2              0               < 1e9
+                V_t (psi_s = 2 phi_F)            V          0.242              0.2419
+       D_it (high-low, mid-depletion)  cm^-2 eV^-1              0               < 1e9
+```
+The "model" column is what the device is; the next column is what the standard methods read
+from its simulated C–V. They agree, which validates both the solver and the extraction; on a
+measured curve the same methods give the "from measured C-V" column.
+
+**How it is solved.** The vertical cut at the channel centre (stack, silicon, body contact) is
+solved in 1D in equilibrium (Poisson with Boltzmann electrons and holes, Q_f and D_it at the
+interface, ~200–300 nodes down to 4 depletion widths), so a whole curve takes about a second.
+The capacitance C = dQ_G/dV_G comes from the linearized equations at each bias (exact, no finite
+differences):
+
+| curve | what follows the small signal | measured as |
+|---|---|---|
+| **QS** (quasi-static, low frequency) | majority and minority carriers, interface traps | quasi-static C–V (QSCV) |
+| **HF** (high frequency) | majority carriers and the depletion edge; minority carriers and traps frozen | 100 kHz – 1 MHz C–V |
+
+**Extraction** (the industry-standard methods, `cv_extract.csv`):
+
+| quantity | method |
+|---|---|
+| CET | ε_SiO₂ / C in accumulation, read at V_FB − 2 V (+2 V for an n body) so it does not depend on the `--vg` range; a measured curve uses its C_max; EOT is the stack value |
+| N, N(W) | Mott–Schottky: N = 2 / (q ε_Si \|d(1/C_HF²)/dV\|), W = ε_Si (1/C − 1/C_ox); `cv_doping_profile.csv`, not within 2 Debye lengths of the surface |
+| V_FB | flat-band capacitance C_FB = (1/C_ox + L_D/ε_Si)⁻¹ |
+| Q_f | C_ox (φ_ms − V_FB) / q, with φ_m of the gate |
+| V_t | V_FB + 2φ_F + √(4qε_Si N φ_F)/C_ox (signs flip for an n body); the model column is ψ_s = 2φ_F |
+| D_it | high–low: q D_it = (1/C_QS − 1/C_ox)⁻¹ − (1/C_HF − 1/C_ox)⁻¹, against ψ_s from the Berglund integral; `cv_dit.csv` |
+
+Notes the table prints when they apply: with D_it, the V_FB method gives Q_f plus the trap charge
+at flat band, and Mott–Schottky N is raised by the stretch-out; with non-uniform doping (implants)
+Mott–Schottky gives the average over the depleted depth, and the model column is that average;
+at thin EOT, 1 mV of V_FB is ~2.5×10¹⁰ cm⁻² of Q_f.
+
+**Your measured C–V and calibration.** Give the measured curve (two columns, V_G and C; CSV or
+spaces; header optional), its unit, and the parameters to fit:
+
+```bash
+pmmd cv --tox 2nm --Na 1e18 --measured wafer_hf.csv --c-unit pF --area 1e4 --fit eot,phi_m,na
+```
+```
+  calibration (eot, phi_m, na): RMS error 0.29 % of C_max in 1.8 s
+fitted parameter             start                    fitted
+------------------------------------------------------------
+             eot              2 nm                    2.3 nm
+           phi_m           4.05 eV                  4.149 eV
+              na  1e+18 cm^-3 (x1)  6.016e+17 cm^-3 (x0.602)
+```
+- `--c-unit`: fF/um2 (default), uF/cm2, F/cm2, or F / pF with `--area` (µm²).
+- `--measured-freq hf|qs`: what the curve is (default hf).
+- `--measured-qs FILE`: also a quasi-static curve, for D_it of the measured device by high–low.
+- `--fit`: any of eot, phi_m, qf, na (a scale of the doping profile), dit; phi_m and qf both only
+  shift V_FB, so fit one of them. Least squares on the curve, a few seconds.
+- The fitted values are what to give the other commands (`--eot`, `--phi-m`, `--Na`, `--dit`)
+  to simulate your real device: this is the first step of calibrating TCAD to silicon.
+
+Files: `cv.csv` (V_G, C_QS, C_HF in fF/µm² and over C_ox, ψ_s, Q_G), `cv_extract.csv`,
+`cv_doping_profile.csv`, `cv_dit.csv`, `cv_fit.csv` and `cv_fit_curve.csv` with `--fit`, and
+`cv.png`: (a) C–V with V_FB and V_t, measured and fitted; (b) Mott–Schottky; (c) doping profile
+from C–V against the device; (d) D_it or the surface potential.
+
+**Many variants in one run.** `--variant "LABEL: OPTIONS"` (repeatable) runs one C–V per variant
+with the options that change; every other option on the command line applies to all of them.
+`--sweep NAME=V1,V2,...` is the short form for one option. All curves go on one figure and one
+table; each variant's curve (with ψ_s) is in `variant_NN/cv.csv`. About a third of a second per
+variant.
+
+- **The first variant is the reference:** drawn thick and on top, and the d columns and panel (d)
+  are changes against it. Put the baseline first.
+- **`cv_compare.png`:** (a) QS and (b) HF C–V, (c) C/C_ox with each variant's V_FB (circle) and V_t
+  (square), (d) the change of C/C_ox against the reference, where small effects (Q_f, D_it) show
+  as clear peaks and dips (normalized, so a thinner or high-k oxide does not swamp them). Every
+  variant has its own colour and line style; the title lists the common settings.
+- **V_G range:** without `--vg`, V_FB − 1 V to V_t + 1 V of all variants (the plot centres on what
+  changes); `--vg` sets another.
+- **Table:** the key columns (CET, V_FB, Q_f, V_t, D_it and the changes); `--wide` adds C_ox,
+  C_min and N; `cv_compare.csv` always has all of them.
+
+```bash
+pmmd cv --variant "SiO2 2 nm: --tox 2nm" --variant "SiO2 4 nm: --tox 4nm" \
+        --variant "HfO2 stack: --gate-stack SiO2:0.5nm,HfO2:2nm" --variant "TiN gate: --gate TiN" \
+        --variant "N 3e17: --Na 3e17" --variant "implant: --dope implant:B:15keV:9e12" \
+        --variant "Q_f 5e11: --qf 5e11" --variant "D_it 3e11: --dit 3e11" --show
+pmmd cv --sweep tox=2nm,3nm,4nm,5nm
+pmmd cv --gate TiN --sweep qf=0,2e11,5e11,1e12          # common TiN gate, four fixed charges
+```
+```
+   variant  C_ox (fF/um2)  CET (nm)  ...  V_FB (V)  Q_f (cm^-2)  V_t (V)  D_it (cm^-2 eV^-1)  dCET (nm)  dV_FB (V)  dV_t (V)
+ SiO2 2 nm          17.27     2.058  ...    -1.036        < 1e9    0.242               < 1e9          0          0         0
+ SiO2 4 nm          8.633     4.112  ...    -1.036        < 1e9   0.5678               < 1e9     +2.054          0    +0.326
+HfO2 stack          40.41    0.8797  ...    -1.036        < 1e9  0.05543               < 1e9     -1.178          0    -0.187
+  TiN gate          17.27     2.043  ...   -0.4362        < 1e9    0.842               < 1e9     -0.014     +0.600    +0.600
+    N 3e17          17.27     2.058  ...    -1.005        < 1e9  0.05759               < 1e9          0     +0.031    -0.184
+   implant          17.27     2.057  ...     -1.07   2.284e+11*   0.2995               < 1e9          0     -0.034    +0.058
+  Q_f 5e11          17.27     2.059  ...    -1.083    4.998e+11   0.1956               < 1e9     +0.001     -0.046    -0.046
+ D_it 3e11          17.27     2.058  ...    -1.052   1.595e+11*   0.2553               3e+11     +0.001     -0.015    +0.013
+  * not a fixed oxide charge: implant: non-uniform doping; D_it 3e11: trap charge at flat band
+```
+The d columns are the changes against the first variant (to 1 mV and 1 pm; smaller is numerical
+noise and prints 0): a TiN gate moves V_FB and V_t by +0.600 V, Q_f = 5e11 moves both by −46 mV.
+A `*` marks a Q_f that the V_FB method cannot read as a fixed oxide charge, with the reason
+(non-uniform doping: φ_ms is taken at the Mott–Schottky N; D_it: the trapped charge at flat band
+is added); `cv_compare.csv` has it in `Q_f_note`. In `cv_compare.png`, panel (c) marks each
+variant's V_FB (circle) and V_t (square) on its curve.
+
+The same study as a batch deck (`command: cv`; the summary has CET, N, V_FB, Q_f, V_t, D_it and
+`cv_compare.png` overlays the QS and HF curves):
+```yaml
+command: cv
+common: {gate: TiN}
+variants:
+  base: {}
+  thick: {tox: 4nm}
+  high_k: {gate_stack: "SiO2:0.5nm,HfO2:2nm"}
+  qf: {qf: 5e11}
+```
+
+**Units.** `--unit uF/cm2` gives C in µF/cm² (1 fF/µm² = 0.1 µF/cm²) in the tables, the CSV
+columns (`C_QS_uF_per_cm2`) and the plots; the default is fF/µm². `--measured` and `--fit` work on one device
+at a time, not with `--variant` / `--sweep`.
+
+**Limits.** Classical (no quantum confinement: real CET is ~0.3–0.5 nm above EOT, so a fit of a
+thin stack gives a slightly thick EOT), no poly depletion, no gate leakage (very leaky thin
+stacks distort measured C–V), no deep depletion, a uniform D_it neutral at midgap.
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a
@@ -1720,7 +1867,7 @@ flowchart LR
 ```
 pmmd run 1e46bf19
 command     pmmd idvg --L 100nm --vgs 0:1:0.25 --vds 0.05,1.0 --out r/idvg
-packages    pmmd 0.3.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
+packages    pmmd 0.4.0 | numpy 2.5.3 | scipy 1.18.1 | matplotlib 3.11.2
 device      L = 100 nm, t_ox = 2 nm, N_a = 1e+18 cm^-3, x_j = 20 nm, ...
 ...  INFO  run=1e46bf19 dd2d  bias_point  vgs=0.5 vds=0.05 vbs=0 id_uA_um=56.3926 ... gummel=...
 SUMMARY     status=ok  exit_code=0  wall=14.3s
@@ -1742,6 +1889,10 @@ pmmd idvg --no-show               # turn it off for one run
 The windows support zoom, pan and save. Close them to end the command. If no window can
 open (WSL without a display), the PNGs open in the system image viewer instead.
 `--show` cannot be combined with `--no-plot`.
+
+The saved files are sized for a paper column; a shown window opens about 1250 pixels wide with
+text and lines scaled up to match, so it stays readable when enlarged or maximized (the files
+are not changed). `export PMMD_SHOW_WIDTH=1600` sets another width, e.g. for a large screen.
 
 ### Figure formats
 

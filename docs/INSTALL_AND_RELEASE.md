@@ -18,14 +18,16 @@ environment, and how a release reaches GitHub Releases and PyPI.
 ## 1. The short version
 
 ```bash
-pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"
+pipx install pmmd                # from PyPI (mosfet-v0.4.0 and later); or: pip install pmmd
 pmmd --version
 pmmd extract --L 60nm
 pmmd compare --types baseline,punch_stop -j 2
 ```
 
 No clone, no venv to create or activate. `pipx` keeps the tool in its own private environment
-and puts the `pmmd` command on your PATH.
+and puts the `pmmd` command on your PATH. The newest code on the branch, before it is released:
+`pipx install "git+https://github.com/SayantanMandal2000/semiconductor-device-modeling.git@mosfet"`.
+With conda, see [3.6](#36-conda).
 
 ---
 
@@ -64,7 +66,8 @@ never into the installation.
 | **pipx** (recommended) | `pipx install "git+https://github.com/...git@mosfet"` | no | using the command |
 | **uv** | `uv tool install "git+https://github.com/...git@mosfet"` | no | same, faster |
 | **release wheel** | `pipx install https://github.com/.../releases/download/mosfet-vX.Y.Z/pmmd-X.Y.Z-py3-none-any.whl` | no | a fixed, tested version |
-| **PyPI** (once on) | `pipx install pmmd` | no | the usual Python way |
+| **PyPI** | `pipx install pmmd` or `pip install pmmd` | no (pipx) | the usual Python way |
+| **conda** | `pip install pmmd` in a conda env; later `conda install -c conda-forge pmmd` | yes | conda users |
 | **pip --user** | `pip install --user "git+https://...git@mosfet"` | no | Windows / macOS without pipx |
 | **venv + pip** | `pip install "git+https://...git@mosfet"` inside a venv | yes | using the Python API in your own scripts |
 | **clone + editable** | `pip install -e ".[dev]"` | yes | developing pmmd itself |
@@ -134,6 +137,20 @@ python -c "from pmmd.solvers import DD2D; d = DD2D(L=100e-7); d.solve_dd(1.0, 1.
 ```
 
 ---
+
+### 3.6 conda
+
+`pmmd` is on PyPI; inside a conda environment, take the dependencies from conda and pmmd from pip:
+
+```bash
+conda create -n pmmd -c conda-forge python=3.12 numpy scipy matplotlib pyyaml
+conda activate pmmd
+pip install pmmd
+```
+
+A conda-forge package (`conda install -c conda-forge pmmd`) needs the recipe in
+[`conda/recipe/meta.yaml`](../conda/recipe/meta.yaml) accepted by conda-forge once; the steps are
+in [`conda/README.md`](../conda/README.md).
 
 ## 4. Example decks after a pip install
 
@@ -212,8 +229,8 @@ flowchart LR
 
 1. **Version.** In `src/pmmd/__init__.py` set `__version__ = "X.Y.Z"`. The wheel takes its
    version from there, and the workflow stops if the tag `mosfet-vX.Y.Z` and the version
-   differ. (mosfet-v0.3.0 has `__version__ = "0.3.0"`; the next release sets e.g. "0.4.0"
-   and tags `mosfet-v0.4.0`.)
+   differ. (mosfet-v0.4.0 has `__version__ = "0.4.0"`; the next release sets e.g. "0.5.0"
+   and tags `mosfet-v0.5.0`.)
 2. **Changelog.** Move the `[Unreleased]` notes under a `[X.Y.Z]` heading with the date.
 3. **Check.** `bash scripts/premerge.sh`, then push and get the change merged on `mosfet`.
 4. **Optional dry run.** GitHub, *Actions > release > Run workflow* on `mosfet`: builds and
@@ -256,19 +273,24 @@ The GitHub Release and PyPI jobs run only after **all** install checks pass.
 
 Off by default. When you want `pip install pmmd` to work:
 
-1. **Name.** Search pypi.org for `pmmd`. If it is taken, change only `name = "..."` in
-   `pyproject.toml` (for example `pmmd-sim` or `pmmd-device`); the import (`import pmmd`) and the
-   command (`pmmd`) stay the same. Update the `url:` in the `pypi` job of `release.yml` too.
-2. **Trusted publisher on PyPI** (no password or token is stored in GitHub): pypi.org > your
-   account > *Publishing* > *Add a new pending publisher*:
-   owner `SayantanMandal2000`, repository `semiconductor-device-modeling`,
-   workflow `release.yml`, environment `pypi`.
+1. **Name.** `pmmd` was free on PyPI on 2026-12-28. If it is taken by then, change only
+   `name = "..."` in `pyproject.toml` (for example `pmmd-sim` or `pmmd-device`); the import
+   (`import pmmd`) and the command (`pmmd`) stay the same. Update the `url:` in the `pypi` job of
+   `release.yml` too.
+2. **Trusted publisher on PyPI** (no password or token is stored in GitHub): create an account on
+   pypi.org (with two-factor authentication), then *Your account > Publishing > Add a new pending
+   publisher*: PyPI project name `pmmd`, owner `SayantanMandal2000`, repository
+   `semiconductor-device-modeling`, workflow `release.yml`, environment `pypi`. A pending
+   publisher reserves nothing; the project is created by the first upload.
 3. **GitHub environment:** repository *Settings > Environments > New environment* named `pypi`
    (optionally add yourself as required reviewer, so every upload waits for your click).
 4. **Switch:** *Settings > Secrets and variables > Actions > Variables > New variable*
    `PUBLISH_PYPI` = `true`.
 5. The next tag publishes. Test first on TestPyPI if you like, with the same steps on
    test.pypi.org and `repository-url: https://test.pypi.org/legacy/` in the publish step.
+6. **Check:** https://pypi.org/project/pmmd/ shows the version and the page from `docs/PYPI.md`;
+   then `pipx install pmmd` (or `pip install pmmd`) and `pmmd --version`.
+7. **conda-forge** (optional, after the first PyPI upload): [`conda/README.md`](../conda/README.md).
 
 ---
 
