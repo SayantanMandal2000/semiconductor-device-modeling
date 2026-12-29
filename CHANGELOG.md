@@ -16,6 +16,13 @@ sizing), C-V of the gate with calibration to measured data (`pmmd cv`), n and p 
 by `pmmd plot`.
 
 ### Added: C-V of the MOS gate (`pmmd cv`)
+- Poly-gate depletion: `--poly-doping N` for an n+ / p+ poly gate (the default gates); the 1D
+  solver also solves the poly, so C drops in inversion with V_FB unchanged. Metal gates (TiN, W,
+  Al, numeric phi_m) stay ideal and are the default behaviour: without the option nothing changes;
+  a metal gate with the option is refused. New T_inv (inversion CET at V_t + 1 V) in
+  cv_extract.csv, the comparison (T_inv, dT_inv) and batch summaries; poly-aware V_FB and V_t
+  extraction; `--fit poly`. 1e20 on 2 nm SiO2 adds 0.40 nm to T_inv; checked against the
+  depletion approximation and the p+/n mirror.
 - 1D MOS-capacitor solver (`pmmd.cv`) on the vertical cut at the channel centre: the device's
   gate stack, doping (implants, anneals, SIMS files), phi_m, Q_f, D_it, T, n or p body; Poisson
   with Boltzmann carriers, Newton on a graded grid to 4 depletion widths; ~1 s per curve.

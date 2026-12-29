@@ -1777,8 +1777,43 @@ variants:
 columns (`C_QS_uF_per_cm2`) and the plots; the default is fF/µm². `--measured` and `--fit` work on one device
 at a time, not with `--variant` / `--sweep`.
 
+**Metal or poly gate.** By default every gate is an ideal metal: all its charge sits at the
+oxide, so C returns to C_ox in inversion. A real poly-silicon gate is a doped semiconductor: in
+inversion its side of the oxide depletes too (a few nm), which puts a small capacitor in series
+and lowers C in inversion. `--poly-doping N` (cm⁻³) turns this on for an n+ or p+ poly gate (the
+default gate is one: n+ poly for nMOS, p+ poly for `--type p`; or `--gate n+poly|p+poly`). The
+1D solver then also solves Poisson inside the poly (20 nm, carriers referred to the gate
+contact), so V_FB does not move and the effect is exact, not a fitted series capacitor. A metal
+gate (`--gate TiN`, `W`, `Al`, or a numeric `--phi-m`) with `--poly-doping` stops with a message:
+metals do not deplete. Leave `--poly-doping` out and nothing changes.
+
+```bash
+pmmd cv --poly-doping 1e20                              # n+ poly gate with depletion
+pmmd cv --type p --poly-doping 1e20                     # p+ poly on the p-MOSFET
+pmmd cv --poly-doping 1e20 --variant "n+ poly 1e20: --gate n+poly" \
+        --variant "n+ poly 2e19: --poly-doping 2e19" --variant "TiN metal: --gate TiN"
+pmmd cv --sweep poly_doping=1e19,2e19,5e19,1e20         # how much doping the poly needs
+```
+```
+  gate: n+ poly, 1e+20 cm^-3, solved with poly depletion
+  ...
+     T_inv (inversion CET, V_t + 1 V)           nm              -               2.495
+  poly depletion: T_inv 2.495 nm against 2.094 nm for a metal gate (+0.40 nm; C in inversion 16.0 % lower), 129 mV lost in the poly at V_t + 1 V
+```
+- **T_inv** (inversion CET, ε_SiO₂ / C_QS at V_t + 1 V) is the number industry quotes for a gate
+  stack: it includes poly depletion (and, later, the quantum correction). It is a new row of
+  `cv_extract.csv` and a column of the comparison (`T_inv`, `dT_inv`; key columns when a poly
+  gate is in the run). In accumulation the poly accumulates, so CET there changes by only ~0.05 nm.
+- The extraction knows the poly: V_FB adds the poly Debye length to C_FB, V_t adds the poly
+  depletion voltage Q_dep² / (2 q ε N_poly).
+- On 2 nm SiO₂ and N_a = 1e18: 1e20 adds 0.40 nm to T_inv, 2e19 adds 1.6 nm and moves V_t by
+  +46 mV. Checked against the depletion approximation V_poly = Q_G² / (2 q ε N_poly).
+- `--fit poly` (with a starting `--poly-doping`) fits the poly doping to a measured inversion
+  C–V, e.g. `--fit eot,poly`.
+
 **Limits.** Classical (no quantum confinement: real CET is ~0.3–0.5 nm above EOT, so a fit of a
-thin stack gives a slightly thick EOT), no poly depletion, no gate leakage (very leaky thin
+thin stack gives a slightly thick EOT), poly depletion only in `cv` (not yet in the 2D I–V
+commands), uniform poly doping, no gate leakage (very leaky thin
 stacks distort measured C–V), no deep depletion, a uniform D_it neutral at midgap.
 
 ## 6. ADE-style session

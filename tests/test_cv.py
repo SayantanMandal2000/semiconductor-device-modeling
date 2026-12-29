@@ -251,3 +251,81 @@ def test_cet_independent_of_range_and_auto_range(tmp_path, capsys):
     assert v[0] == pytest.approx(-2.1) and v[-1] == pytest.approx(1.9)
     assert cli.main(["cv", "--sweep", "gate=n+poly,TiN", "--wide", "--out", str(tmp_path / "w"), "--no-plot"]) == 0
     assert "N (M-S)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- poly-gate depletion
+def poly_cap(n, **kw):
+    kw.setdefault("phi_m", 4.05)
+    return cv.MOSCap.from_profile([0, 1e-5], [-1e18] * 2, cox=3.9 * EPS0 / 2e-7, poly_n=n, **kw)
+
+
+def test_metal_gate_is_the_default_and_unchanged():
+    """No poly doping: one gate contact node, C = C_ox (dpsi_gate - dpsi_s) is the old metal formula."""
+    m = poly_cap(0.0)
+    assert m.s == 1 and m.n_nodes == len(m.y) + 1 and not m.is_poly.any()
+    r = m.sweep(np.array([-2.0, 0.0, 1.5]))
+    assert np.all(r["v_poly"] == pytest.approx(0.0, abs=1e-12))
+    assert r["c_qs"][0] / m.cox == pytest.approx(0.94, abs=0.01)        # accumulation: C_ox in series with L_D
+
+
+def test_poly_depletion_matches_the_depletion_approximation(check):
+    """In inversion the poly depletes: V_poly ~ Q_G^2 / (2 q eps N_poly) (the solver also has the poly
+    Debye tail, a few 10 mV more), T_inv rises ~0.4 nm at 1e20 on 2 nm SiO2; V_FB does not move."""
+    m = poly_cap(0.0)
+    for n, dt_lo, dt_hi in ((1e20, 0.3, 0.5), (2e19, 1.3, 1.8)):
+        p = poly_cap(n)
+        assert p.v_fb() == pytest.approx(m.v_fb())
+        r = p.sweep(np.array([1.5]))
+        approx = r["q_g"][0] ** 2 / (2 * Q * EPS_SI * n)
+        check(f"V_poly at N_poly {n:g}", r["v_poly"][0], approx, rel=0.25)
+        dt = (p.tinv(0.27) - m.tinv(0.27)) * 1e7
+        assert dt_lo < dt < dt_hi, dt
+    # in accumulation the poly accumulates too: only a small series Debye capacitance
+    acc = poly_cap(1e20).sweep(np.array([-2.0]))["c_qs"][0] / m.sweep(np.array([-2.0]))["c_qs"][0]
+    assert 0.94 < acc < 0.99
+
+
+def test_p_poly_on_n_body_is_the_mirror(check):
+    a = cv.MOSCap.from_profile([0, 1e-5], [1e18] * 2, cox=3.9 * EPS0 / 2e-7, phi_m=5.17, poly_n=1e20, poly_type="p")
+    b = poly_cap(1e20, phi_m=2 * 4.05 + 1.12 - 5.17)
+    vg = np.linspace(-2, 2, 21)
+    ra, rb = a.sweep(-vg), b.sweep(vg)
+    assert np.max(np.abs(ra["c_qs"] - rb["c_qs"])) / a.cox < 1e-9
+    assert np.max(np.abs(ra["c_hf"] - rb["c_hf"])) / a.cox < 1e-9
+
+
+def test_poly_aware_extraction_and_fit(check):
+    """V_FB from the flat-band capacitance with the poly Debye length in series stays exact, and
+    --fit poly recovers the poly doping from the inversion capacitance."""
+    p = poly_cap(3e19)
+    vg = np.arange(-2.0, 2.0001, 0.02)
+    r = p.sweep(vg)
+    ex = cv.extract(vg, r["c_hf"], r["c_qs"], cox=p.cox, phi_m=p.phi_m, poly_n=p.poly_n)
+    check("V_FB with a poly gate", ex["v_fb"], p.v_fb(), abs=0.005)
+    start = poly_cap(1e20)
+    with pytest.raises(ValueError, match="needs a poly gate"):
+        cv.fit(poly_cap(0.0), vg, r["c_qs"], ["poly"], freq="qs")
+    fcap, vals, rms = cv.fit(start, vg, r["c_qs"], ["poly"], freq="qs")
+    check("fitted poly doping", vals["poly"], 3e19, rel=0.02)
+    assert rms < 1e-3
+
+
+def test_cli_poly_doping(tmp_path, capsys):
+    out = tmp_path / "poly"
+    assert cli.main(["cv", "--poly-doping", "1e20", "--out", str(out), "--no-plot"]) == 0
+    text = capsys.readouterr().out
+    assert "gate: n+ poly, 1e+20 cm^-3" in text and "poly depletion: T_inv" in text
+    ex = {r[0]: r for r in csv.reader(open(out / "cv_extract.csv", encoding="utf-8"))}
+    assert float(ex["T_inv (inversion CET, V_t + 1 V)"][3]) > float(ex["EOT / CET"][3]) + 0.2
+    # a metal gate does not deplete: --poly-doping with it is an error
+    assert cli.main(["cv", "--gate", "TiN", "--poly-doping", "1e20", "--out", str(tmp_path / "x")]) == 2
+    assert "needs a poly gate" in capsys.readouterr().err and not (tmp_path / "x").exists()
+    # metal and poly side by side (the variant with a metal gate ignores the common --poly-doping)
+    out = tmp_path / "cmp"
+    assert cli.main(["cv", "--poly-doping", "1e20", "--variant", "poly: --gate n+poly", "--variant", "TiN: --gate TiN",
+                     "--out", str(out), "--no-plot"]) == 0
+    text = capsys.readouterr().out
+    assert "T_inv (nm)" in text and "dT_inv (nm)" in text
+    rows = list(csv.reader(open(out / "cv_compare.csv", encoding="utf-8")))
+    k = rows[0].index("T_inv (nm)")
+    assert float(rows[1][k]) > float(rows[2][k]) + 0.2

@@ -1358,22 +1358,28 @@ def cmd_cv(a) -> int:
             raise ValueError(f"measured C-V file not found: {f}")
     if a.variant or a.sweep:
         return _cv_compare(a)
+    poly_gate(a)                                       # a metal gate with --poly-doping: stop before any output
     uf, ul, utex, ucol = cv_unit(a)
     d = out_dir(a, "cv"); start_log(d, "cv", a, doping=False)
     write_doping(d, a, show=False)                 # saved; --show opens only the C-V figure
     m = MOS2D(**device_kwargs(a), hc=GRIDS[a.grid])
-    cap = cv.MOSCap.from_device(m)
+    pn, pt = poly_gate(a)
+    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt)
     vg = voltages(a.vg)
     if len(vg) < 20:
         raise ValueError("--vg needs at least 20 points for the C-V extraction")
     r = cap.sweep(vg)
     p_body = cap.p_body
     say(f"C-V  |  {describe(a)}")
+    say(f"  gate: {pt}+ poly, {pn:.3g} cm^-3, solved with poly depletion" if pn else
+        f"  gate: metal (ideal conductor, phi_m = {cap.phi_m:.3f} eV)"
+        + ("; --poly-doping N for a depleting n+/p+ poly gate" if abs(cap.phi_m - GATES['n+poly']) < 1e-6
+           or abs(cap.phi_m - GATES['p+poly']) < 1e-6 else ""))
     say(f"  {'p' if p_body else 'n'}-type body under the gate (MOS capacitor: V_G against the body, "
         f"accumulation at {'negative' if p_body else 'positive'} V_G); {len(cap.y)} nodes to "
         f"{cap.y[-1] * 1e7:.0f} nm")
     ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=p_body,
-                     vt=cap.vt, ni=cap.ni, eg=cap.eg)
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n)
     ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
     # exact reference values of the model
     psi_t = -cap.psi_b                                     # threshold: psi_s = 2 phi_F (mirror of the body)
@@ -1387,6 +1393,8 @@ def cmd_cv(a) -> int:
     nonuniform = np.ptp(np.abs(cap.net[w_full])) > 0.05 * cap.n_body
     model = dict(c_ox=cap.cox, eot=cap.eot, n_body=n_dep_model, v_fb=cap.v_fb(), qf=cap.qf, dit=cap.dit,
                  v_t=vt_exact, phi_ms=cap.phi_ms())
+    ext["tinv"] = cap.tinv(vt_exact) if np.isfinite(vt_exact) else float("nan")
+    metal = cv.replace(cap, poly_n=0.0) if pn else None
     meas = None
     fitres = None
     if a.measured:
@@ -1398,7 +1406,8 @@ def cmd_cv(a) -> int:
             vq, cq_raw = cv.read_measured(a.measured_qs, a.c_unit, a.area)
             cq = np.interp(vm, *_sorted(vq, cq_raw))
         mex = cv.extract(vm, cm if a.measured_freq == "hf" else cm, cq if a.measured_freq == "hf" else None,
-                         cox=None, phi_m=cap.phi_m, p_body=p_body, vt=cap.vt, ni=cap.ni, eg=cap.eg)
+                         cox=None, phi_m=cap.phi_m, p_body=p_body, vt=cap.vt, ni=cap.ni, eg=cap.eg,
+                         poly_n=cap.poly_n)
         meas = dict(v=vm, c=cm, cq=cq, ext=mex)
         say(f"  measured: {a.measured} ({len(vm)} points, {a.measured_freq.upper()}"
             + (f"; QS from {a.measured_qs}" if a.measured_qs else "") + ")")
@@ -1434,14 +1443,17 @@ def cmd_cv(a) -> int:
         ("V_t (psi_s = 2 phi_F)", "V", model["v_t"], ext["v_t"], meas and meas["ext"]["v_t"]),
         ("D_it (high-low, mid-depletion)", "cm^-2 eV^-1", model["dit"], ext.get("dit_mid"),
          meas and meas["ext"].get("dit_mid")),
+        ("T_inv (inversion CET, V_t + 1 V)", "nm", None, ext["tinv"] * 1e7, None),
     ]
     write_csv(d / "cv_extract.csv", ["quantity", "unit", "model", "from_simulated_CV", "from_measured_CV"],
               [[q, u, *("nan" if v is None else v for v in (x, y, z))] for q, u, x, y, z in rows])
     if fitres:
         write_csv(d / "cv_fit.csv", ["parameter", "start", "fitted", "unit"],
-                  [[k, {"eot": cap.eot * 1e7, "phi_m": cap.phi_m, "qf": cap.qf, "dit": cap.dit, "na": cap.n_body}[k],
+                  [[k, {"eot": cap.eot * 1e7, "phi_m": cap.phi_m, "qf": cap.qf, "dit": cap.dit, "na": cap.n_body,
+                       "poly": cap.poly_n}[k],
                     {"eot": v * 1e7 if k == "eot" else v, "na": (v or 1) * cap.n_body}.get(k, v),
-                    {"eot": "nm", "phi_m": "eV", "qf": "cm^-2", "dit": "cm^-2 eV^-1", "na": "cm^-3"}[k]]
+                    {"eot": "nm", "phi_m": "eV", "qf": "cm^-2", "dit": "cm^-2 eV^-1", "na": "cm^-3",
+                     "poly": "cm^-3"}[k]]
                    for k, v in fitres["vals"].items()]
                   + [["rms_error_of_Cmax", "", fitres["rms"], ""]])
         write_csv(d / "cv_fit_curve.csv", ["VG_V", f"C_QS_{ucol}", f"C_HF_{ucol}"],
@@ -1456,6 +1468,13 @@ def cmd_cv(a) -> int:
     say(table(["quantity", "unit", "model (input)", "from simulated C-V"] + (["from measured C-V"] if meas else []),
               [[q, u, _fmt_si(x, u), _fmt_si(y, u)] + ([_fmt_si(z, u)] if meas else []) for q, u, x, y, z in rows],
               ["{}"] * (4 + bool(meas))))
+    if pn and np.isfinite(vt_exact):
+        tm = metal.tinv(vt_exact)
+        vinv = vt_exact + (1.0 if p_body else -1.0)
+        rv = cap.sweep(np.array([vinv]))
+        say(f"  poly depletion: T_inv {ext['tinv'] * 1e7:.3f} nm against {tm * 1e7:.3f} nm for a metal gate "
+            f"(+{(ext['tinv'] - tm) * 1e7:.2f} nm; C in inversion {100 * (1 - tm / ext['tinv']):.1f} % lower), "
+            f"{1e3 * abs(rv['v_poly'][0]):.0f} mV lost in the poly at V_t + 1 V")
     if cap.dit > 0:
         say(f"  note: with D_it the V_FB method gives Q_f + the trap charge at flat band "
             f"({-cap.dit * cap.psi_b:.3g} cm^-2 here); Mott-Schottky N is raised by the stretch-out")
@@ -1470,7 +1489,7 @@ def cmd_cv(a) -> int:
         say()
         say(table(["fitted parameter", "start", "fitted"],
                   [[k, _fit_show(k, {"eot": cap.eot, "phi_m": cap.phi_m, "qf": cap.qf, "dit": cap.dit,
-                                     "na": 1.0}[k], cap), _fit_show(k, v, cap)]
+                                     "na": 1.0, "poly": cap.poly_n}[k], cap), _fit_show(k, v, cap)]
                    for k, v in fitres["vals"].items()], ["{}", "{}", "{}"]))
     # ------------------------------------------------------------------ plot
     if not a.no_plot:
@@ -1565,20 +1584,39 @@ def _cv_variants(a) -> list[tuple[str, list[str]]]:
     return out
 
 
+def poly_gate(a, strict: bool = True) -> tuple[float, str]:
+    """(poly doping, "n" or "p") for --poly-doping with an n+ poly (4.05 eV) or p+ poly (5.17 eV)
+    gate; (0, "n") for a metal gate. strict: a metal gate with --poly-doping is an error (else it
+    is ignored: a variant that sets a metal gate under a common --poly-doping)."""
+    n = getattr(a, "poly_doping", None)
+    if not n:
+        return 0.0, "n"
+    pm = phi_m_of(a)
+    for name, t in (("n+poly", "n"), ("p+poly", "p")):
+        if abs(pm - GATES[name]) < 1e-6:
+            return float(n), t
+    if strict:
+        raise ValueError(f"--poly-doping needs a poly gate (n+poly 4.05 eV or p+poly 5.17 eV); this gate is a "
+                         f"metal ({pm:.2f} eV), which does not deplete: leave --poly-doping out")
+    return 0.0, "n"
+
+
 def _cv_core(b):
     """(cap, sweep result, extraction, exact V_t) of one device's C-V."""
     from . import cv
     from .solvers import MOS2D
     m = MOS2D(**device_kwargs(b), hc=GRIDS[b.grid])
-    cap = cv.MOSCap.from_device(m)
+    pn, pt = poly_gate(b, strict=False)
+    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt)
     vg = voltages(b.vg)
     r = cap.sweep(vg)
     ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=cap.p_body,
-                     vt=cap.vt, ni=cap.ni, eg=cap.eg)
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n)
     o = np.argsort(r["psi_s"])
     inside = r["psi_s"].min() <= -cap.psi_b <= r["psi_s"].max()
     vt_exact = float(np.interp(-cap.psi_b, r["psi_s"][o], vg[o])) if inside else float("nan")
     ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
+    ext["tinv"] = cap.tinv(vt_exact) if np.isfinite(vt_exact) else float("nan")
     w1 = ext["ms_w"][1]
     ext["nonuniform"] = bool(np.ptp(np.abs(cap.net[cap.y <= max(w1, 1e-7)])) > 0.05 * cap.n_body)
     return cap, r, ext, vt_exact
@@ -1650,9 +1688,12 @@ def _cv_compare(a) -> int:
             ("Q_f", "cm^-2", lambda x: x["ext"].get("qf", float("nan"))),
             ("V_t", "V", lambda x: x["vt"]),
             ("D_it", "cm^-2 eV^-1", lambda x: x["ext"].get("dit_mid", float("nan"))),
+            ("T_inv", "nm", lambda x: x["ext"]["tinv"] * 1e7),
             ("dCET", "nm", lambda x: (x["ext"]["cet"] - ref["ext"]["cet"]) * 1e7),
             ("dV_FB", "V", lambda x: x["ext"]["v_fb"] - ref["ext"]["v_fb"]),
-            ("dV_t", "V", lambda x: x["vt"] - ref["vt"])]
+            ("dV_t", "V", lambda x: x["vt"] - ref["vt"]),
+            ("dT_inv", "nm", lambda x: (x["ext"]["tinv"] - ref["ext"]["tinv"]) * 1e7)]
+    poly = any(x["cap"].poly_n for x in runs)          # T_inv is a key column when a gate depletes
 
     def qf_note(x) -> str:
         """Why the V_FB method's Q_f of a variant is not (only) a fixed oxide charge."""
@@ -1665,19 +1706,21 @@ def _cv_compare(a) -> int:
 
     def cell(x, k, u, f) -> str:
         v = _fmt_si(f(x), u)
-        if k in ("dCET", "dV_FB", "dV_t"):             # to 1 mV / 1 pm: below that is numerical noise
+        if k in ("dCET", "dV_FB", "dV_t", "dT_inv"):             # to 1 mV / 1 pm: below that is numerical noise
             v = "0" if x is ref or abs(f(x)) < 5e-4 else f"{f(x):+.3f}"
         return v + ("*" if k == "Q_f" and qf_note(x) else "")
     write_csv(d / "cv_compare.csv", ["variant", "options"] + [f"{k} ({u})" for k, u, _ in keys] + ["Q_f_note"],
               [[x["label"], " ".join(variants[i][1])] + [f(x) for _, _, f in keys] + [qf_note(x)]
                for i, x in enumerate(runs)])
-    shown = keys if a.wide else [kk for kk in keys if kk[0] in ("CET", "V_FB", "V_t", "Q_f", "D_it",
-                                                                 "dCET", "dV_FB", "dV_t")]
+    key_cols = ("CET", "V_FB", "V_t", "Q_f", "D_it", "dCET", "dV_FB", "dV_t") \
+        + (("T_inv", "dT_inv") if poly else ())
+    shown = keys if a.wide else [kk for kk in keys if kk[0] in key_cols]
     say()
     say(table(["variant"] + [f"{k} ({u})" for k, u, _ in shown],
               [[x["label"]] + [cell(x, k, u, f) for k, u, f in shown] for x in runs], ["{}"] * (1 + len(shown))))
     if not a.wide:
-        say("  key columns; --wide adds C_ox, C_min and N (all are in cv_compare.csv)")
+        say("  key columns; --wide adds C_ox, C_min, N" + ("" if poly else " and T_inv")
+            + " (all are in cv_compare.csv)")
     say(f"  from the simulated C-V by the standard methods; V_t from psi_s = 2 phi_F; d = change against "
         f"'{ref['label']}'")
     if any(qf_note(x) for x in runs):
@@ -1721,7 +1764,9 @@ def _cv_compare(a) -> int:
         h, lab = ax[0].get_legend_handles_labels()
         pt = polarity_of(a) == "p"
         common = (f"common: {stack_text(gate_layers(a))}, {'n' if pt else 'p'} body {a.Na:.2g} cm$^{{-3}}$, "
-                  f"$\\phi_m$ = {phi_m_of(a):.2f} eV, T = {a.T:g} K (unless a variant changes them)")
+                  f"$\\phi_m$ = {phi_m_of(a):.2f} eV"
+                  + (f", poly gate {a.poly_doping:.2g} cm$^{{-3}}$" if getattr(a, "poly_doping", None) else "")
+                  + f", T = {a.T:g} K (unless a variant changes them)")
         fig.suptitle(f"MOS C-V, {len(runs)} variants\n{common}", fontsize=8)
         fig.tight_layout(rect=(0, 0.07 + 0.025 * ((len(runs) - 1) // 4), 1, 1))
         fig.legend(h, lab, loc="lower center", ncol=min(len(runs), 4), fontsize=6, frameon=False)
@@ -1742,6 +1787,8 @@ def _fit_show(k, v, cap) -> str:
         return f"{v * cap.n_body:.4g} cm^-3 (x{v:.3g})"
     if k == "phi_m":
         return f"{v:.4g} eV"
+    if k == "poly":
+        return f"{v:.4g} cm^-3"
     return f"{v:.4g} " + ("cm^-2" if k == "qf" else "cm^-2 eV^-1")
 
 
@@ -3212,6 +3259,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--c-unit", default="fF/um2",
                    help="unit of the measured C: fF/um2 (default), uF/cm2, F/cm2, F or pF (F, pF need --area)")
     g.add_argument("--area", type=positive, default=None, help="gate area of the measured capacitor, um^2")
+    g.add_argument("--poly-doping", type=float, default=None, metavar="N",
+                   help="poly-silicon gate doping, cm^-3 (e.g. 1e20): the n+ or p+ poly gate is solved with "
+                        "poly depletion; without it every gate is an ideal metal (default). Needs an n+poly / "
+                        "p+poly gate (the default gate is one)")
     g.add_argument("--wide", action="store_true",
                    help="with --variant / --sweep: print every column of the comparison (default: key columns)")
     g.add_argument("--unit", choices=tuple(CV_UNITS), default="fF/um2",
@@ -3225,8 +3276,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="one option over several values, repeatable: e.g. --sweep tox=2nm,3nm,4nm "
                         "(NAME is the option without --)")
     g.add_argument("--fit", default=None, metavar="LIST",
-                   help="calibrate the model to --measured: comma list of eot, phi_m, qf, na, dit "
-                        "(phi_m and qf exclude each other), e.g. eot,phi_m,na")
+                   help="calibrate the model to --measured: comma list of eot, phi_m, qf, na, dit, poly "
+                        "(phi_m and qf exclude each other; poly needs --poly-doping as the start), e.g. eot,phi_m,na")
     s.set_defaults(func=cmd_cv, real_voltages=True)
 
     s = sub.add_parser("mueff", help="effective mobility versus effective field (linear region)")

@@ -19,6 +19,7 @@ Extraction (industry-standard, applied to simulated and to measured curves alike
     CET = eps_SiO2 / C_max            capacitance-equivalent thickness (accumulation)
     N(W) from Mott-Schottky           N = 2 / (q eps_Si |d(1/C_HF^2)/dV|),  W = eps_Si (1/C - 1/C_ox)
     V_FB  flat-band capacitance       C_FB = (1/C_ox + L_D / eps_Si)^-1, L_D = sqrt(eps_Si V_T / q N)
+                                      (a poly gate adds its own L_D in series)
     Q_f = C_ox (phi_ms - V_FB) / q
     V_t = V_FB + 2 phi_F + sqrt(4 q eps_Si N phi_F) / C_ox            (p body; signs flip for n)
     D_it, high-low method:  q D_it = [1/C_QS - 1/C_ox]^-1 - [1/C_HF - 1/C_ox]^-1
@@ -44,7 +45,13 @@ FF_PER_UM2 = 1e-7            # 1 fF/um^2 = 1e-7 F/cm^2
 @dataclass
 class MOSCap:
     """1D MOS capacitor. y (cm, from the silicon surface down), net = N_D - N_A (cm^-3) on y;
-    cox F/cm^2, phi_m eV, qf cm^-2, dit cm^-2 eV^-1, vt V, ni cm^-3, eg eV."""
+    cox F/cm^2, phi_m eV, qf cm^-2, dit cm^-2 eV^-1, vt V, ni cm^-3, eg eV.
+
+    Gate: a metal contact (poly_n = 0, the default) or a poly-silicon gate of doping poly_n
+    (cm^-3) and type poly_type ("n" for n+ poly, "p" for p+ poly), t_poly thick, solved with the
+    same Poisson equation, so that it depletes in inversion (poly depletion). phi_m is the work
+    function of the neutral gate in both cases (n+ poly 4.05, p+ poly 5.17 eV): poly depletion
+    changes C, not the flat band."""
     y: np.ndarray
     net: np.ndarray
     cox: float
@@ -55,6 +62,9 @@ class MOSCap:
     ni: float = 1e10
     eg: float = 1.12
     eot: float = field(default=None)
+    poly_n: float = 0.0
+    poly_type: str = "n"
+    t_poly: float = 20e-7
 
     def __post_init__(self):
         self.y, self.net = np.asarray(self.y, float), np.asarray(self.net, float)
@@ -62,20 +72,41 @@ class MOSCap:
             self.eot = K_SIO2 * EPS0 / self.cox
         if not self.cox > 0 or not self.dit >= 0:
             raise ValueError("C_ox must be > 0 and D_it >= 0")
+        if self.poly_n and not self.poly_n >= 1e17:
+            raise ValueError(f"poly-gate doping must be >= 1e17 cm^-3 (degenerate poly ~1e20), got {self.poly_n:g}")
+        if self.poly_type not in ("n", "p"):
+            raise ValueError("poly_type must be 'n' or 'p'")
         nb = self.net[-1]
         if abs(nb) < 10 * self.ni:
             raise ValueError(f"the body doping at the bottom of the cut ({nb:.3g} cm^-3) is too low for a C-V")
         self.p_body = nb < 0                                   # p-type body: holes are the majority
-        self.h = np.diff(self.y)
-        self.dv = np.empty_like(self.y)
-        self.dv[0] = self.h[0] / 2
-        self.dv[1:-1] = (self.h[:-1] + self.h[1:]) / 2
-        self.dv[-1] = self.h[-1] / 2
         self.psi_b = self.vt * np.arcsinh(nb / (2 * self.ni))
         self.phi_gate = self.phi_m - CHI_SI - self.eg / 2      # psi_G = V_G - phi_gate
+        # nodes from the gate contact down: [gate contact, poly nodes..., silicon nodes...]
+        hs = np.diff(self.y)
+        if self.poly_n:
+            d = _grid(self.t_poly)                             # distance from the poly/oxide interface
+            ypoly = -d[::-1]                                   # gate contact at -t_poly .. interface at 0
+            hp = np.diff(ypoly)
+            npoly = len(ypoly)
+        else:
+            hp, npoly = np.array([]), 1                        # a metal gate: one contact node
+        self.s = npoly                                         # index of the silicon surface node
+        self.n_nodes = npoly + len(self.y)
+        g = np.concatenate([EPS_SI / hp, [self.cox], EPS_SI / hs])     # link conductance i -- i+1
+        self.g = g
+        dv = np.zeros(self.n_nodes)
+        if self.poly_n:
+            dv[1:npoly - 1] = (hp[:-1] + hp[1:]) / 2
+            dv[npoly - 1] = hp[-1] / 2                         # poly half cell at the oxide
+        dv[self.s] = hs[0] / 2
+        dv[self.s + 1:-1] = (hs[:-1] + hs[1:]) / 2
+        self.dv = dv
+        self.is_poly = np.zeros(self.n_nodes, bool)
+        self.is_poly[1:npoly] = bool(self.poly_n)
 
     @classmethod
-    def from_device(cls, m, depth: float | None = None) -> MOSCap:
+    def from_device(cls, m, depth: float | None = None, poly_n: float = 0.0, poly_type: str = "n") -> MOSCap:
         """The vertical cut at the channel centre of a MOS2D device (real, not mirrored, values),
         extended with the bottom doping down to ``depth`` (default: 4 maximum depletion widths)."""
         i = int(np.argmin(np.abs(m.x - 0.5 * (m.xs + m.xd))))
@@ -83,92 +114,129 @@ class MOSCap:
         y0 = m.y[j0:] - m.y[j0]
         net = m.net[i, j0:] * (-1.0 if getattr(m, "polarity", "n") == "p" else 1.0)
         return cls.from_profile(y0, net, cox=m.cox, phi_m=m.phi_m_real, qf=m.qf_real, dit=m.dit,
-                                vt=m.vt, ni=m.ni, eg=m.eg, eot=m.eot, depth=depth)
+                                vt=m.vt, ni=m.ni, eg=m.eg, eot=m.eot, depth=depth,
+                                poly_n=poly_n, poly_type=poly_type)
 
     @classmethod
     def from_profile(cls, y0, net0, cox, phi_m, qf=0.0, dit=0.0, vt=0.025852, ni=1e10, eg=1.12,
-                     eot=None, depth=None) -> MOSCap:
+                     eot=None, depth=None, poly_n=0.0, poly_type="n") -> MOSCap:
         y0, net0 = np.asarray(y0, float), np.asarray(net0, float)
         nb = abs(net0[-1])
         wmax = np.sqrt(4 * EPS_SI * vt * np.log(max(nb, 10 * ni) / ni) / (Q * max(nb, 10 * ni)))
         depth = max(y0[-1], 4 * wmax, 30e-7) if depth is None else depth
         y = _grid(depth)
         net = np.interp(y, y0, net0, right=net0[-1])
-        return cls(y, net, cox, phi_m, qf, dit, vt, ni, eg, eot)
+        return cls(y, net, cox, phi_m, qf, dit, vt, ni, eg, eot, poly_n=poly_n, poly_type=poly_type)
 
     # ---------------------------------------------------------------- equilibrium solution
     def _carriers(self, psi):
+        """Silicon (body) electrons and holes at the potentials psi."""
         u = np.clip(psi / self.vt, -80, 80)
         return self.ni * np.exp(u), self.ni * np.exp(-u)           # n, p
 
+    def _charge(self, psi, vg):
+        """rho (cm^-3), its QS derivative and its HF (majority only) derivative at every node."""
+        n, p = np.zeros(self.n_nodes), np.zeros(self.n_nodes)
+        sl = slice(self.s, None)
+        n[sl], p[sl] = self._carriers(psi[sl])
+        rho = np.zeros(self.n_nodes)
+        rho[sl] = p[sl] - n[sl] + self.net
+        hf = np.zeros(self.n_nodes)
+        hf[sl] = -(p[sl] if self.p_body else n[sl]) / self.vt
+        if self.poly_n:                       # poly: neutral at the gate contact potential
+            k = self.is_poly
+            u = np.clip((psi[k] - (vg - self.phi_gate)) / self.vt, -80, 80)
+            maj, mino = self.poly_n * np.exp(u if self.poly_type == "n" else -u), \
+                self.ni ** 2 / self.poly_n * np.exp(-u if self.poly_type == "n" else u)
+            if self.poly_type == "n":
+                n[k], p[k] = maj, mino
+                rho[k] = p[k] - n[k] + self.poly_n
+                hf[k] = -n[k] / self.vt
+            else:
+                p[k], n[k] = maj, mino
+                rho[k] = p[k] - n[k] - self.poly_n
+                hf[k] = -p[k] / self.vt
+        qs = -(p + n) / self.vt
+        return rho, qs, hf, n, p
+
     def _system(self, psi, vg, frozen: bool = False):
-        """Residual F and the bands of the Jacobian (solve_banded layout) for nodes 0..N-2."""
-        n, p = self._carriers(psi)
-        eps, h, dv = EPS_SI, self.h, self.dv
-        rho = p - n + self.net
-        psig = vg - self.phi_gate
-        F = np.zeros(len(psi) - 1)
-        F[0] = -eps * (psi[1] - psi[0]) / h[0] - self.cox * (psig - psi[0]) \
-            - Q * (self.qf - self.dit * psi[0]) - Q * rho[0] * dv[0]
-        F[1:] = (-eps * (psi[2:] - psi[1:-1]) / h[1:] + eps * (psi[1:-1] - psi[:-2]) / h[:-1]
-                 - Q * rho[1:-1] * dv[1:-1])
-        if frozen:                                  # HF: minority carriers and traps do not follow
-            drho = -p / self.vt if self.p_body else -n / self.vt
-            dit = 0.0
-        else:
-            drho = -(p + n) / self.vt
-            dit = self.dit
-        main = np.empty(len(psi) - 1)
-        main[0] = eps / h[0] + self.cox + Q * dit - Q * dv[0] * drho[0]
-        main[1:] = eps / h[1:] + eps / h[:-1] - Q * dv[1:-1] * drho[1:-1]
-        ab = np.zeros((3, len(main)))
+        """Residual F and the bands of the Jacobian (solve_banded layout) on every node; the gate
+        contact (node 0) and the body contact (last node) are Dirichlet rows."""
+        rho, qs, hf, _, _ = self._charge(psi, vg)
+        drho = hf if frozen else qs
+        g, dv, s = self.g, self.dv, self.s
+        F = np.zeros(self.n_nodes)
+        F[1:-1] = (g[:-1] * (psi[1:-1] - psi[:-2]) + g[1:] * (psi[1:-1] - psi[2:]) - Q * rho[1:-1] * dv[1:-1])
+        F[s] -= Q * (self.qf - self.dit * psi[s])
+        F[0] = psi[0] - (vg - self.phi_gate)
+        F[-1] = psi[-1] - self.psi_b
+        main = np.ones(self.n_nodes)
+        main[1:-1] = g[:-1] + g[1:] - Q * dv[1:-1] * drho[1:-1]
+        main[s] += 0.0 if frozen else Q * self.dit
+        ab = np.zeros((3, self.n_nodes))
         ab[1] = main
-        ab[0, 1:] = -eps / h[0:len(main) - 1]                      # upper: dF_i/dpsi_{i+1}
-        ab[2, :-1] = -eps / h[0:len(main) - 1]                     # lower: dF_{i+1}/dpsi_i
-        return F, ab
+        ab[0, 2:] = -g[1:]                    # dF_i/dpsi_{i+1}, rows 1..N-2
+        ab[2, :-2] = -g[:-1]                  # dF_i/dpsi_{i-1}, rows 1..N-2
+        return F, ab, drho
+
+    def _guess(self, vg):
+        psi = np.full(self.n_nodes, self.psi_b)
+        psi[:self.s] = vg - self.phi_gate
+        return psi
 
     def solve(self, vg: float, psi=None, tol: float = 1e-11, max_iter: int = 200) -> np.ndarray:
+        """Potentials at every node (gate contact, poly, silicon); psi[self.s] is the surface."""
         from scipy.linalg import solve_banded
-        psi = np.full(len(self.y), self.psi_b) if psi is None else np.array(psi, float)
-        psi[-1] = self.psi_b
+        psi = self._guess(vg) if psi is None else np.array(psi, float)
+        psi[0], psi[-1] = vg - self.phi_gate, self.psi_b          # the two contacts, exactly
         for _ in range(max_iter):
-            F, ab = self._system(psi, vg)
+            F, ab, _ = self._system(psi, vg)
             d = -solve_banded((1, 1), ab, F)
-            big = np.max(np.abs(d))
+            big = np.max(np.abs(d[1:-1])) if self.n_nodes > 2 else 0.0
             if big > 0.25:
                 d *= 0.25 / big
-            psi[:-1] += d
+            psi += d
             if big < tol:
                 return psi
         raise RuntimeError(f"C-V: Poisson did not converge at V_G = {vg:g} V")
 
     def capacitance(self, psi, vg: float) -> tuple[float, float]:
-        """(C_QS, C_HF) in F/cm^2 at the solution psi."""
+        """(C_QS, C_HF) in F/cm^2 at the solution psi: J dpsi = -dF/dV_G dV_G (the gate contact
+        moves with V_G and the poly carriers with it), C = C_ox (dpsi_gate-side - dpsi_s)."""
         from scipy.linalg import solve_banded
         out = []
+        s = self.s
         for frozen in (False, True):
-            _, ab = self._system(psi, vg, frozen=frozen)
-            rhs = np.zeros(ab.shape[1])
-            rhs[0] = self.cox                       # J dpsi = C_ox e_0 dV_G
-            x = solve_banded((1, 1), ab, rhs)
-            out.append(self.cox * (1.0 - x[0]))
+            _, ab, drho = self._system(psi, vg, frozen=frozen)
+            dfdv = np.zeros(self.n_nodes)
+            dfdv[0] = -1.0
+            if self.poly_n:
+                k = self.is_poly
+                dfdv[k] = Q * self.dv[k] * drho[k]
+            x = solve_banded((1, 1), ab, -dfdv)
+            out.append(self.cox * (x[s - 1] - x[s]))
         return out[0], out[1]
 
     def sweep(self, vg) -> dict:
         """C-V along vg (any order; solved from the flat-band end outwards for robustness)."""
         vg = np.asarray(vg, float)
         order = np.argsort(np.abs(vg - self.v_fb()))
-        res = {k: np.empty(len(vg)) for k in ("c_qs", "c_hf", "psi_s", "q_g", "n_s", "p_s")}
+        res = {k: np.empty(len(vg)) for k in ("c_qs", "c_hf", "psi_s", "q_g", "n_s", "p_s", "v_poly")}
         sol: dict[int, np.ndarray] = {}
+        s = self.s
         for k in order:
             # start from the solved bias nearest to this one
             near = min(sol, key=lambda j: abs(vg[j] - vg[k])) if sol else None
-            psi = self.solve(vg[k], None if near is None else sol[near])
+            start = None
+            if near is not None:                  # the gate side moves with V_G
+                start = sol[near] + (vg[k] - vg[near]) * (np.arange(self.n_nodes) < s)
+            psi = self.solve(vg[k], start)
             sol[k] = psi
             res["c_qs"][k], res["c_hf"][k] = self.capacitance(psi, vg[k])
-            n, p = self._carriers(psi[:1])
-            res["psi_s"][k], res["n_s"][k], res["p_s"][k] = psi[0], n[0], p[0]
-            res["q_g"][k] = self.cox * (vg[k] - self.phi_gate - psi[0])
+            n, p = self._carriers(psi[s:s + 1])
+            res["psi_s"][k], res["n_s"][k], res["p_s"][k] = psi[s], n[0], p[0]
+            res["q_g"][k] = self.cox * (psi[s - 1] - psi[s])
+            res["v_poly"][k] = (vg[k] - self.phi_gate) - psi[s - 1]       # voltage lost in the poly
         res["vg"] = vg
         return res
 
@@ -200,9 +268,23 @@ class MOSCap:
             psi = self.solve(v, psi)
         return K_SIO2 * EPS0 / self.capacitance(psi, vg)[0]
 
-    def scaled(self, eot=None, phi_m=None, qf=None, dit=None, n_scale=None) -> MOSCap:
-        """A copy with new EOT (C_ox), phi_m, Q_f, D_it or doping scaled by n_scale (calibration)."""
-        kw = {}
+    def c_at(self, vg: float) -> tuple[float, float]:
+        """(C_QS, C_HF) at one V_G, ramped from flat band for the solver."""
+        psi = None
+        for v in np.linspace(self.v_fb(), vg, 9):
+            psi = self.solve(v, psi)
+        return self.capacitance(psi, vg)
+
+    def tinv(self, vt: float, overdrive: float = 1.0) -> float:
+        """Inversion CET (T_inv) eps_SiO2 / C_QS at V_t +/- 1 V (inversion), cm: what industry quotes
+        for the gate, including poly depletion."""
+        vg = vt + (1.0 if self.p_body else -1.0) * overdrive
+        return K_SIO2 * EPS0 / self.c_at(vg)[0]
+
+    def scaled(self, eot=None, phi_m=None, qf=None, dit=None, n_scale=None, poly_n=None) -> MOSCap:
+        """A copy with new EOT (C_ox), phi_m, Q_f, D_it, poly doping or doping scaled by n_scale
+        (calibration)."""
+        kw = {} if poly_n is None else {"poly_n": poly_n}
         if eot is not None:
             kw.update(cox=K_SIO2 * EPS0 / eot, eot=eot)
         if phi_m is not None:
@@ -229,11 +311,14 @@ def _grid(depth: float) -> np.ndarray:
 
 # ==================================================================== extraction from curves
 def extract(vg, c_hf, c_qs=None, cox: float | None = None, phi_m: float | None = None,
-            p_body: bool = True, vt: float = 0.025852, ni: float = 1e10, eg: float = 1.12) -> dict:
+            p_body: bool = True, vt: float = 0.025852, ni: float = 1e10, eg: float = 1.12,
+            poly_n: float = 0.0) -> dict:
     """Standard parameters from C-V curves (F/cm^2). Works for simulated and measured data.
 
     cox: if None, C_max is used as C_ox (as on a measurement without a known stack).
-    phi_m: gate work function, for Q_f; p_body: the body type (accumulation at negative V_G)."""
+    phi_m: gate work function, for Q_f; p_body: the body type (accumulation at negative V_G).
+    poly_n: poly-gate doping (0: metal gate): the poly Debye length is added to C_FB and the poly
+    depletion voltage Q_dep^2 / (2 q eps N_poly) to V_t."""
     vg, c = np.asarray(vg, float), np.asarray(c_hf, float)
     o = np.argsort(vg)
     vg, c = vg[o], c[o]
@@ -269,13 +354,16 @@ def extract(vg, c_hf, c_qs=None, cox: float | None = None, phi_m: float | None =
     out["ms_w"] = (float(w_mid.min()), float(w_mid.max()))           # depth range of the fit
     # flat band by the flat-band capacitance
     ld = np.sqrt(EPS_SI * vt / (Q * n_dep))
-    c_fb = 1.0 / (1.0 / c_ox + ld / EPS_SI)
+    ld_poly = np.sqrt(EPS_SI * vt / (Q * poly_n)) if poly_n else 0.0
+    c_fb = 1.0 / (1.0 / c_ox + (ld + ld_poly) / EPS_SI)
     k = side[np.argmin(np.abs(c[side] - c_fb))]
     j = min(max(k, 1), len(vg) - 2)
     seg = np.array([j - 1, j, j + 1])
     v_fb = float(np.interp(c_fb, *(_monotone(c[seg], vg[seg]))))
     phi_f = vt * np.log(n_dep / ni)
-    v_t = v_fb + s * (2 * phi_f + np.sqrt(4 * Q * EPS_SI * n_dep * phi_f) / c_ox)
+    q_dep = np.sqrt(4 * Q * EPS_SI * n_dep * phi_f)
+    v_poly = q_dep ** 2 / (2 * Q * EPS_SI * poly_n) if poly_n else 0.0
+    v_t = v_fb + s * (2 * phi_f + q_dep / c_ox + v_poly)
     out.update(c_fb=c_fb, v_fb=v_fb, phi_f=phi_f, v_t=float(v_t))
     if phi_m is not None:
         phis = CHI_SI + eg / 2 + s * phi_f
@@ -312,7 +400,7 @@ def _monotone(x, y):
 
 
 # ==================================================================== calibration
-FIT_PARAMS = ("eot", "phi_m", "qf", "na", "dit")
+FIT_PARAMS = ("eot", "phi_m", "qf", "na", "dit", "poly")
 
 
 def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
@@ -323,6 +411,8 @@ def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
     bad = [p for p in params if p not in FIT_PARAMS]
     if bad:
         raise ValueError(f"--fit: unknown parameter(s) {', '.join(bad)}; choose from {', '.join(FIT_PARAMS)}")
+    if "poly" in params and not cap.poly_n:
+        raise ValueError("--fit poly: needs a poly gate with a starting --poly-doping (e.g. 1e20)")
     if "phi_m" in params and "qf" in params:
         raise ValueError("--fit: phi_m and qf both only shift V_FB; fit one of them")
     vg_meas, c_meas = np.asarray(vg_meas, float), np.asarray(c_meas, float)
@@ -339,6 +429,8 @@ def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
             x0.append(0.0); lo.append(np.log(1e-2)); hi.append(np.log(1e2))
         elif p == "dit":
             x0.append(max(cap.dit, 1e9) / 1e11); lo.append(0.0); hi.append(1e3)
+        elif p == "poly":
+            x0.append(np.log10(cap.poly_n)); lo.append(18.0); hi.append(21.5)
 
     def build(x):
         kw = {}
@@ -353,6 +445,8 @@ def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
                 kw["n_scale"] = float(np.exp(v))
             elif p == "dit":
                 kw["dit"] = float(v) * 1e11
+            elif p == "poly":
+                kw["poly_n"] = float(10 ** v)
         return cap.scaled(**kw), kw
 
     def resid(x):
@@ -364,7 +458,7 @@ def fit(cap: MOSCap, vg_meas, c_meas, params, freq: str = "hf"):
     m, kw = build(sol.x)
     vals = {}
     for p in params:
-        vals[p] = {"eot": m.eot, "phi_m": m.phi_m, "qf": m.qf, "dit": m.dit,
+        vals[p] = {"eot": m.eot, "phi_m": m.phi_m, "qf": m.qf, "dit": m.dit, "poly": m.poly_n,
                    "na": float(np.exp(sol.x[params.index("na")])) if p == "na" else None}[p]
     rms = float(np.sqrt(np.mean(sol.fun ** 2)))
     return m, vals, rms

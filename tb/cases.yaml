@@ -4264,6 +4264,45 @@ cases:
       row: 5
       expected: 1.036
       abs: 0.003
+- id: cv_poly_gate
+  tags:
+  - smoke
+  - cv
+  description: 'C-V with poly depletion (n+ poly 1e20): T_inv ~0.4 nm above the metal-gate value, V_FB unchanged'
+  args:
+  - cv
+  - --poly-doping
+  - 1e20
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'gate: n+ poly'
+  - stdout_contains: 'poly depletion: T_inv'
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: -1
+      expected: 2.495
+      abs: 0.01
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 5
+      expected: -1.036
+      abs: 0.003
+- id: cv_poly_needs_poly_gate
+  tags:
+  - smoke
+  - cv
+  description: 'C-V: --poly-doping with a metal gate (TiN) stops with a message'
+  args:
+  - cv
+  - --gate
+  - TiN
+  - --poly-doping
+  - 1e20
+  checks:
+  - exit_code: 2
+  - stderr_contains: needs a poly gate
 - id: cv_fit_needs_data
   tags:
   - smoke

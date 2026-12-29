@@ -58,7 +58,8 @@ from .plotting.save import save as save_fig
 COMMANDS = ("doping", "idvg", "idvd", "extract", "design", "sweep", "profile", "maps", "mueff", "ac", "cv")
 CV_COLUMNS = (("EOT / CET", "CET (nm)"), ("doping N in depletion (Mott-Schottky)", "N (cm^-3)"),
               ("V_FB (flat-band capacitance)", "V_FB (V)"), ("Q_f from V_FB", "Q_f (cm^-2)"),
-              ("V_t (psi_s = 2 phi_F)", "V_t (V)"), ("D_it (high-low, mid-depletion)", "D_it (cm^-2 eV^-1)"))
+              ("V_t (psi_s = 2 phi_F)", "V_t (V)"), ("D_it (high-low, mid-depletion)", "D_it (cm^-2 eV^-1)"),
+              ("T_inv (inversion CET, V_t + 1 V)", "T_inv (nm)"))
 RESERVED = {"out", "show", "no_plot", "log_dir"}           # set by batch itself
 FOM_COLUMNS = [("vt_lin", "V_t,lin (V)"), ("vt_sat", "V_t,sat (V)"), ("vt_maxgm", "V_t,max-gm (V)"),
                ("ss_lin", "SS (mV/dec)"), ("ss_sat", "SS,sat (mV/dec)"), ("dibl", "DIBL (mV/V)"),
