@@ -329,3 +329,131 @@ def test_cli_poly_doping(tmp_path, capsys):
     rows = list(csv.reader(open(out / "cv_compare.csv", encoding="utf-8")))
     k = rows[0].index("T_inv (nm)")
     assert float(rows[1][k]) > float(rows[2][k]) + 0.2
+
+
+# ---------------------------------------------------------------- quantum correction (density gradient)
+class SchrodingerPoisson(cv.MOSCap):
+    """Reference: the minority carriers from the subbands of a hard-wall Schroedinger equation (two
+    electron valley pairs, heavy and light holes; Boltzmann occupation), iterated with Poisson."""
+    BANDS = {True: ((0.916, 0.19, 2), (0.19, 0.417, 4)), False: ((0.291, 0.433, 1), (0.200, 0.169, 1))}
+    ratio = None                                       # quantum / classical density
+
+    def _carriers(self, psi):
+        n, p = super()._carriers(psi)
+        if self.ratio is not None:
+            n, p = (n * self.ratio, p) if self.p_body else (n, p * self.ratio)
+        return n, p
+
+    def _ratio(self, psi):
+        from scipy.linalg import eigh_tridiagonal
+        zmax = 25e-7
+        z = np.linspace(0, zmax, 1001)[1:-1]
+        h, cl = z[1] - z[0], (-psi if self.p_body else psi)            # potential energy, eV
+        u, bands = np.interp(z, self.y, cl), self.BANDS[self.p_body]
+        tot, dens = sum(g * md * mz ** 0.5 for mz, md, g in bands), 0.0
+        for mz, md, g in bands:
+            t = cv.HB2_2M0 / mz / h ** 2
+            e, v = eigh_tridiagonal(u + 2 * t, np.full(len(z) - 1, -t), select="v",
+                                    select_range=(u.min() - 1, u.min() + 1.0))
+            dens += g * md * mz ** 0.5 / tot * np.sqrt(4 * np.pi * cv.HB2_2M0 / (mz * self.vt)) \
+                * (v ** 2 / h @ np.exp(-e / self.vt))
+        ratio = np.interp(self.y, np.r_[0, z], np.r_[0, dens * np.exp(u / self.vt)])
+        far = np.clip((self.y / zmax - 0.4) / 0.2, 0, 1)               # classical in the bulk
+        return np.maximum(ratio * (1 - far) + far, 1e-30)
+
+    def solve_sp(self, vg):
+        self.ratio = None
+        psi = self.solve(vg)
+        for _ in range(200):
+            self.ratio = self._ratio(psi[self.s:])
+            new = self.solve(vg, psi)
+            done, psi = np.max(np.abs(new - psi)) < 1e-8, new
+            if done:
+                return psi
+        raise AssertionError("Schroedinger-Poisson did not converge")
+
+
+def qm_cap(na=1e18, cls=cv.MOSCap, p_body=True, tox=2e-7, **kw):
+    return cls.from_profile([0, 1e-5], [-na if p_body else na] * 2, cox=3.9 * EPS0 / tox,
+                            phi_m=4.05 if p_body else 5.17, **kw)
+
+
+@pytest.mark.parametrize("p_body", [True, False], ids=["electrons", "holes"])
+@pytest.mark.parametrize("na", [1e17, 1e18, 5e18])
+def test_density_gradient_matches_schrodinger_poisson(p_body, na):
+    """T_inv within 0.06 nm, V_t shift within 25 % and centroid within 10 % of Schroedinger-Poisson."""
+    from scipy.optimize import brentq
+    sg = 1 if p_body else -1
+    cl, qm, sp = qm_cap(na, p_body=p_body), qm_cap(na, p_body=p_body, quantum=True), \
+        qm_cap(na, SchrodingerPoisson, p_body)
+    vc, vq = cl.v_t(), qm.v_t()
+    target = np.log(cl.n_inv(cl.solve(vc)))
+    vs = brentq(lambda v: np.log(sp.n_inv(sp.solve_sp(v))) - target, *sorted((vc, vc + sg * 0.6)), xtol=1e-5)
+    q_g = [sp.cox * (x[0] - x[1]) for x in (sp.solve_sp(vs + sg + dv) for dv in (-0.005, 0.005))]
+    t_sp = 3.9 * EPS0 / ((q_g[1] - q_g[0]) / 0.01)
+    assert abs(qm.tinv(vq) - t_sp) < 0.06e-7
+    assert abs((vq - vc) / (vs - vc) - 1) < 0.25
+    assert qm.centroid(qm.solve(vq + sg)) == pytest.approx(sp.centroid(sp.solve_sp(vs + sg)), rel=0.10)
+
+
+def test_quantum_off_is_default_and_classical_limit():
+    """Off by default; with very heavy carriers the density gradient returns to the classical curve."""
+    assert not qm_cap().quantum
+    vg = np.linspace(-2, 2, 21)
+    a, b = qm_cap().sweep(vg), qm_cap(quantum=True)
+    b = cv.replace(b, dg_mn=1e6, dg_mp=1e6).sweep(vg)
+    assert np.max(np.abs(a["c_qs"] - b["c_qs"])) / qm_cap().cox < 0.003
+
+
+@pytest.mark.parametrize("poly", [0.0, 1e20])
+def test_quantum_capacitance_is_dq_dv(poly):
+    """The small-signal C is the derivative of the gate charge of the coupled system."""
+    m = qm_cap(quantum=True, poly_n=poly)
+    for v in (-2.0, -0.5, 0.5, 1.5):
+        q_g = [m.cox * (x[0, m.s - 1] - x[0, m.s]) for x in (m.solve(v - 1e-3), m.solve(v + 1e-3))]
+        assert m.capacitance(m.solve(v), v)[0] == pytest.approx((q_g[1] - q_g[0]) / 2e-3, rel=1e-4)
+
+
+def test_quantum_robust_at_high_field():
+    """0.6 nm EOT, light to heavy doping, both bodies, +-3 V: converges, C below C_ox."""
+    for na in (1e15, 1e17, 1e19):
+        for p_body in (True, False):
+            m = qm_cap(na, p_body=p_body, tox=0.6e-7, quantum=True)
+            c = m.sweep(np.arange(-3, 3.01, 0.1))["c_qs"]
+            assert np.all((c > 0) & (c < m.cox))
+
+
+def test_quantum_extraction_and_fit(check):
+    """V_FB is recovered with the dark space in C_FB; a classical fit reads EOT 0.3 nm too thick, the
+    quantum fit recovers EOT, phi_m and doping from noisy data."""
+    m = qm_cap(8e17, tox=1.7e-7, quantum=True)
+    vg = np.arange(-2.5, 2.01, 0.05)
+    r = m.sweep(np.arange(-3, 3.001, 0.02))
+    ex = cv.extract(r["vg"], r["c_hf"], r["c_qs"], cox=m.cox, phi_m=m.phi_m, qm=m.qm_terms())
+    check("V_FB, quantum", ex["v_fb"], m.v_fb(), abs=0.003)
+    check("V_t, quantum", ex["v_t"], m.v_t(), abs=0.005)
+    c = m.sweep(vg)["c_qs"] * (1 + 0.003 * np.random.default_rng(1).standard_normal(len(vg)))
+    start = qm_cap(1e18, quantum=True)
+    q, vals, rms = cv.fit(start, vg, c, ["eot", "phi_m", "na"], freq="qs")
+    check("EOT (nm)", q.eot * 1e7, 1.7, abs=0.01)
+    check("phi_m", q.phi_m, 4.05, abs=0.005)
+    check("doping scale", vals["na"], 0.8, rel=0.03)
+    assert rms < 0.004
+    k, _, _ = cv.fit(qm_cap(1e18), vg, c, ["eot", "phi_m", "na"], freq="qs")
+    assert 0.2 < k.eot * 1e7 - 1.7 < 0.4
+
+
+def test_cli_quantum(tmp_path, capsys):
+    out = tmp_path / "q"
+    assert cli.main(["cv", "--quantum", "--out", str(out), "--no-plot"]) == 0
+    text = capsys.readouterr().out
+    assert "quantum correction: T_inv" in text and "classical model" not in text
+    rows = list(csv.DictReader(open(out / "cv_quantum.csv", encoding="utf-8")))
+    peak = max(rows, key=lambda x: float(x["n_quantum_cm3"]))
+    assert 0.5 < float(peak["depth_nm"]) < 1.5
+    assert max(rows, key=lambda x: float(x["n_classical_cm3"]))["depth_nm"] in ("0", "0.0")
+    out = tmp_path / "c"
+    assert cli.main(["cv", "--quantum", "--variant", "cl: --no-quantum", "--variant", "qm: --tox 2nm",
+                     "--out", str(out), "--no-plot"]) == 0
+    rows = list(csv.DictReader(open(out / "cv_compare.csv", encoding="utf-8")))
+    assert 0.2 < float(rows[1]["T_inv (nm)"]) - float(rows[0]["T_inv (nm)"]) < 0.3

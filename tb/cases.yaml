@@ -4303,6 +4303,35 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: needs a poly gate
+- id: cv_quantum
+  tags:
+  - smoke
+  - cv
+  description: 'C-V with the quantum correction: T_inv 0.24 nm above classical, V_t +87 mV, V_FB unchanged'
+  args:
+  - cv
+  - --quantum
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'quantum correction: T_inv'
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: -1
+      expected: 2.340
+      abs: 0.01
+  - csv_value:
+      file: cv_extract.csv
+      column: from_simulated_CV
+      row: 5
+      expected: -1.036
+      abs: 0.003
+  - csv_value:
+      file: cv_extract.csv
+      column: model
+      row: 7
+      expected: 0.329
+      abs: 0.003
 - id: cv_fit_needs_data
   tags:
   - smoke

@@ -1801,7 +1801,7 @@ pmmd cv --sweep poly_doping=1e19,2e19,5e19,1e20         # how much doping the po
   poly depletion: T_inv 2.495 nm against 2.094 nm for a metal gate (+0.40 nm; C in inversion 16.0 % lower), 129 mV lost in the poly at V_t + 1 V
 ```
 - **T_inv** (inversion CET, ε_SiO₂ / C_QS at V_t + 1 V) is the number industry quotes for a gate
-  stack: it includes poly depletion (and, later, the quantum correction). It is a new row of
+  stack: it includes poly depletion and, with `--quantum`, the quantum correction. It is a new row of
   `cv_extract.csv` and a column of the comparison (`T_inv`, `dT_inv`; key columns when a poly
   gate is in the run). In accumulation the poly accumulates, so CET there changes by only ~0.05 nm.
 - The extraction knows the poly: V_FB adds the poly Debye length to C_FB, V_t adds the poly
@@ -1811,9 +1811,43 @@ pmmd cv --sweep poly_doping=1e19,2e19,5e19,1e20         # how much doping the po
 - `--fit poly` (with a starting `--poly-doping`) fits the poly doping to a measured inversion
   C–V, e.g. `--fit eot,poly`.
 
-**Limits.** Classical (no quantum confinement: real CET is ~0.3–0.5 nm above EOT, so a fit of a
-thin stack gives a slightly thick EOT), poly depletion only in `cv` (not yet in the 2D I–V
-commands), uniform poly doping, no gate leakage (very leaky thin
+**Quantum correction.** Classically the inversion charge is densest right at the oxide. In a real
+device the carriers are waves that cannot sit there: the charge peaks about 1 nm below the oxide,
+which acts as extra oxide. `--quantum` adds this with the density-gradient model (the standard
+TCAD method), for electrons and holes, in inversion and accumulation, with a small penetration
+into the oxide. The default stays classical.
+
+```bash
+pmmd cv --quantum                                       # metal gate + quantum
+pmmd cv --quantum --poly-doping 1e20                    # poly gate + quantum
+pmmd cv --quantum --variant "classical: --no-quantum" --variant "quantum: --tox 2nm" \
+        --variant "quantum + poly: --poly-doping 1e20" --show
+pmmd cv --quantum --measured wafer.csv --measured-freq qs --fit eot,phi_m,na
+```
+```
+  quantum correction: T_inv 2.340 nm against 2.097 nm classical (+0.24 nm), CET +0.29 nm, V_t +87 mV; inversion charge centred 1.30 nm below the oxide (classical 0.30 nm)
+```
+| 2 nm SiO₂, N_a = 1e18 | T_inv | V_t |
+|---|---|---|
+| classical, metal gate | 2.10 nm | 0.242 V |
+| quantum, metal gate | 2.34 nm | 0.329 V |
+| quantum, n+ poly 1e20 | 2.72 nm | 0.356 V |
+
+- **V_t with `--quantum`** is the V_G with the same inversion charge as the classical device at
+  ψ_s = 2φ_F, because 2φ_F itself no longer marks threshold.
+- **Fit measured data with `--quantum`.** On a synthetic 1.70 nm wafer with 0.3 % noise the quantum
+  fit gives 1.700 nm; the classical fit gives 2.005 nm. A few seconds more than the classical fit.
+- **V_FB extraction** adds the thin carrier-free layer at the oxide to C_FB, so V_FB stays exact.
+- `cv_quantum.csv` has the inversion carriers against depth, quantum and classical, at V_t + 1 V;
+  panel (d) of `cv.png` plots them (when there is no D_it).
+- **Accuracy.** The two effective masses (0.70 m₀ electrons, 0.25 m₀ holes) are set once against
+  self-consistent Schrödinger–Poisson with Boltzmann statistics. For 1e17–5e18 doping on 2 nm
+  SiO₂: T_inv within 0.01 nm for electrons and 0.05 nm for holes; V_t shift within 17 % for
+  electrons and 20 % for holes (the largest errors at 1e17, where they are 5–7 mV).
+
+**Limits.** Boltzmann statistics (Fermi–Dirac adds a little to CET at high field), the quantum
+correction is in the silicon only (the poly side is classical), quantum and poly depletion only in
+`cv` (not yet in the 2D I–V commands), uniform poly doping, no gate leakage (very leaky thin
 stacks distort measured C–V), no deep depletion, a uniform D_it neutral at midgap.
 
 ## 6. ADE-style session

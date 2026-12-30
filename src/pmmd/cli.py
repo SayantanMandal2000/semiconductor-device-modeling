@@ -1364,7 +1364,7 @@ def cmd_cv(a) -> int:
     write_doping(d, a, show=False)                 # saved; --show opens only the C-V figure
     m = MOS2D(**device_kwargs(a), hc=GRIDS[a.grid])
     pn, pt = poly_gate(a)
-    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt)
+    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt, quantum=a.quantum)
     vg = voltages(a.vg)
     if len(vg) < 20:
         raise ValueError("--vg needs at least 20 points for the C-V extraction")
@@ -1375,17 +1375,21 @@ def cmd_cv(a) -> int:
         f"  gate: metal (ideal conductor, phi_m = {cap.phi_m:.3f} eV)"
         + ("; --poly-doping N for a depleting n+/p+ poly gate" if abs(cap.phi_m - GATES['n+poly']) < 1e-6
            or abs(cap.phi_m - GATES['p+poly']) < 1e-6 else ""))
+    if cap.quantum:
+        say("  carriers: quantum correction (density gradient) for electrons and holes in the silicon")
     say(f"  {'p' if p_body else 'n'}-type body under the gate (MOS capacitor: V_G against the body, "
         f"accumulation at {'negative' if p_body else 'positive'} V_G); {len(cap.y)} nodes to "
         f"{cap.y[-1] * 1e7:.0f} nm")
     ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=p_body,
-                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n)
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n, qm=cap.qm_terms())
     ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
     # exact reference values of the model
     psi_t = -cap.psi_b                                     # threshold: psi_s = 2 phi_F (mirror of the body)
     o = np.argsort(r["psi_s"])                             # psi_s rises with V_G for both body types
     inside = r["psi_s"].min() <= psi_t <= r["psi_s"].max()
     vt_exact = float(np.interp(psi_t, r["psi_s"][o], vg[o])) if inside else float("nan")
+    if cap.quantum:                                        # same inversion charge as classical at 2 phi_F
+        vt_exact = cap.v_t()
     w0, w1 = ext["ms_w"]                                   # the depth the Mott-Schottky fit sees
     sel = (cap.y >= w0) & (cap.y <= w1)
     n_dep_model = float(np.mean(np.abs(cap.net[sel]))) if sel.any() else cap.n_body
@@ -1395,6 +1399,15 @@ def cmd_cv(a) -> int:
                  v_t=vt_exact, phi_ms=cap.phi_ms())
     ext["tinv"] = cap.tinv(vt_exact) if np.isfinite(vt_exact) else float("nan")
     metal = cv.replace(cap, poly_n=0.0) if pn else None
+    qm = None
+    if cap.quantum:                              # the same device without the correction, V_t + 1 V each
+        cl = cv.replace(cap, quantum=False)
+        sg = 1.0 if p_body else -1.0
+        vtc = cl.v_t()
+        xq, xc = cap.solve(vt_exact + sg), cl.solve(vtc + sg)
+        k = 0 if p_body else 1
+        qm = dict(cl=cl, vt=vtc, tinv=cl.tinv(vtc), cet=cl.cet(), yq=cap.centroid(xq), yc=cl.centroid(xc),
+                  nq=cap.densities(xq)[k], nc=cl.densities(xc)[k])
     meas = None
     fitres = None
     if a.measured:
@@ -1407,7 +1420,7 @@ def cmd_cv(a) -> int:
             cq = np.interp(vm, *_sorted(vq, cq_raw))
         mex = cv.extract(vm, cm if a.measured_freq == "hf" else cm, cq if a.measured_freq == "hf" else None,
                          cox=None, phi_m=cap.phi_m, p_body=p_body, vt=cap.vt, ni=cap.ni, eg=cap.eg,
-                         poly_n=cap.poly_n)
+                         poly_n=cap.poly_n, qm=cap.qm_terms())
         meas = dict(v=vm, c=cm, cq=cq, ext=mex)
         say(f"  measured: {a.measured} ({len(vm)} points, {a.measured_freq.upper()}"
             + (f"; QS from {a.measured_qs}" if a.measured_qs else "") + ")")
@@ -1430,6 +1443,10 @@ def cmd_cv(a) -> int:
     if "dit" in ext:
         write_csv(d / "cv_dit.csv", ["VG_V", "psi_s_V", "Dit_cm2_per_eV"],
                   list(zip(ext["dit_v"], ext["dit_psi_s"], ext["dit"], strict=True)))
+    if qm:
+        c = "n" if p_body else "p"
+        write_csv(d / "cv_quantum.csv", ["depth_nm", f"{c}_quantum_cm3", f"{c}_classical_cm3"],
+                  [[y * 1e7, u, w] for y, u, w in zip(cap.y, qm["nq"], qm["nc"], strict=True) if y <= 20e-7])
     rows = [
         ("C_ox (gate stack)", ul, model["c_ox"] / uf, None, None),
         ("C_max", ul, None, ext["c_max"] / uf, meas and meas["ext"]["c_max"] / uf),
@@ -1475,6 +1492,12 @@ def cmd_cv(a) -> int:
         say(f"  poly depletion: T_inv {ext['tinv'] * 1e7:.3f} nm against {tm * 1e7:.3f} nm for a metal gate "
             f"(+{(ext['tinv'] - tm) * 1e7:.2f} nm; C in inversion {100 * (1 - tm / ext['tinv']):.1f} % lower), "
             f"{1e3 * abs(rv['v_poly'][0]):.0f} mV lost in the poly at V_t + 1 V")
+    if qm:
+        say(f"  quantum correction: T_inv {ext['tinv'] * 1e7:.3f} nm against {qm['tinv'] * 1e7:.3f} nm classical "
+            f"({(ext['tinv'] - qm['tinv']) * 1e7:+.2f} nm), CET {(ext['cet'] - qm['cet']) * 1e7:+.2f} nm, "
+            f"V_t {1e3 * (vt_exact - qm['vt']):+.0f} mV; inversion charge centred {qm['yq'] * 1e7:.2f} nm below "
+            f"the oxide (classical {qm['yc'] * 1e7:.2f} nm)")
+        say("  V_t here: the V_G with the same inversion charge as the classical device at psi_s = 2 phi_F")
     if cap.dit > 0:
         say(f"  note: with D_it the V_FB method gives Q_f + the trap charge at flat band "
             f"({-cap.dit * cap.psi_b:.3g} cm^-2 here); Mott-Schottky N is raised by the stretch-out")
@@ -1484,7 +1507,9 @@ def cmd_cv(a) -> int:
     if cap.eot < 2e-7:
         say(f"  note: at EOT {cap.eot * 1e7:.2f} nm, 1 mV of V_FB is {cap.cox * 1e-3 / 1.602176634e-19:.2g} cm^-2 "
             "of Q_f: Q_f from V_FB needs an accurate phi_m and doping")
-    say("  note: classical model (no quantum confinement): real CET is ~0.3-0.5 nm above EOT")
+    if not cap.quantum:
+        say("  note: classical model (no quantum confinement): real CET is ~0.3-0.5 nm above EOT; "
+            "--quantum adds it")
     if fitres:
         say()
         say(table(["fitted parameter", "start", "fitted"],
@@ -1536,6 +1561,13 @@ def cmd_cv(a) -> int:
             ax[3].set_ylim(0, 2 * max(cap.dit, float(np.nanmedian(ext["dit"])), 1e10))
             ax[3].ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
             ax[3].set_title("(d) interface traps", fontsize=6)
+        elif qm:
+            ax[3].plot(cap.y * 1e7, qm["nq"] / 1e19, label="quantum")
+            ax[3].plot(cap.y * 1e7, qm["nc"] / 1e19, "--", lw=0.8, label="classical")
+            ax[3].set_xlim(0, 6); ax[3].set_ylim(0, 2.5 * qm["nq"].max() / 1e19)
+            ax[3].set_xlabel("depth below the oxide (nm)")
+            ax[3].set_ylabel(f"{'n' if p_body else 'p'} (10$^{{19}}$ cm$^{{-3}}$)")
+            ax[3].legend(fontsize=5); ax[3].set_title("(d) inversion carriers at $V_t$ + 1 V", fontsize=6)
         else:
             ax[3].plot(vg, r["psi_s"])
             for lv in (cap.psi_b, -cap.psi_b):
@@ -1607,14 +1639,16 @@ def _cv_core(b):
     from .solvers import MOS2D
     m = MOS2D(**device_kwargs(b), hc=GRIDS[b.grid])
     pn, pt = poly_gate(b, strict=False)
-    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt)
+    cap = cv.MOSCap.from_device(m, poly_n=pn, poly_type=pt, quantum=b.quantum)
     vg = voltages(b.vg)
     r = cap.sweep(vg)
     ext = cv.extract(vg, r["c_hf"], r["c_qs"], cox=cap.cox, phi_m=cap.phi_m, p_body=cap.p_body,
-                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n)
+                     vt=cap.vt, ni=cap.ni, eg=cap.eg, poly_n=cap.poly_n, qm=cap.qm_terms())
     o = np.argsort(r["psi_s"])
     inside = r["psi_s"].min() <= -cap.psi_b <= r["psi_s"].max()
     vt_exact = float(np.interp(-cap.psi_b, r["psi_s"][o], vg[o])) if inside else float("nan")
+    if cap.quantum:                              # psi_s = 2 phi_F no longer marks threshold: same charge
+        vt_exact = cap.v_t()
     ext["cet"] = cap.cet()                       # at V_FB -/+ 2 V: independent of the V_G range
     ext["tinv"] = cap.tinv(vt_exact) if np.isfinite(vt_exact) else float("nan")
     w1 = ext["ms_w"][1]
@@ -1693,7 +1727,8 @@ def _cv_compare(a) -> int:
             ("dV_FB", "V", lambda x: x["ext"]["v_fb"] - ref["ext"]["v_fb"]),
             ("dV_t", "V", lambda x: x["vt"] - ref["vt"]),
             ("dT_inv", "nm", lambda x: (x["ext"]["tinv"] - ref["ext"]["tinv"]) * 1e7)]
-    poly = any(x["cap"].poly_n for x in runs)          # T_inv is a key column when a gate depletes
+    # T_inv is a key column when a gate depletes or a variant is quantum-corrected
+    poly = any(x["cap"].poly_n or x["cap"].quantum for x in runs)
 
     def qf_note(x) -> str:
         """Why the V_FB method's Q_f of a variant is not (only) a fixed oxide charge."""
@@ -1721,7 +1756,8 @@ def _cv_compare(a) -> int:
     if not a.wide:
         say("  key columns; --wide adds C_ox, C_min, N" + ("" if poly else " and T_inv")
             + " (all are in cv_compare.csv)")
-    say(f"  from the simulated C-V by the standard methods; V_t from psi_s = 2 phi_F; d = change against "
+    say(f"  from the simulated C-V by the standard methods; V_t from psi_s = 2 phi_F (quantum: the same "
+        f"inversion charge as classical there); d = change against "
         f"'{ref['label']}'")
     if any(qf_note(x) for x in runs):
         say("  * not a fixed oxide charge: " + "; ".join(f"{x['label']}: {qf_note(x)}" for x in runs if qf_note(x))
@@ -1766,7 +1802,7 @@ def _cv_compare(a) -> int:
         common = (f"common: {stack_text(gate_layers(a))}, {'n' if pt else 'p'} body {a.Na:.2g} cm$^{{-3}}$, "
                   f"$\\phi_m$ = {phi_m_of(a):.2f} eV"
                   + (f", poly gate {a.poly_doping:.2g} cm$^{{-3}}$" if getattr(a, "poly_doping", None) else "")
-                  + f", T = {a.T:g} K (unless a variant changes them)")
+                  + (", quantum" if a.quantum else "") + f", T = {a.T:g} K (unless a variant changes them)")
         fig.suptitle(f"MOS C-V, {len(runs)} variants\n{common}", fontsize=8)
         fig.tight_layout(rect=(0, 0.07 + 0.025 * ((len(runs) - 1) // 4), 1, 1))
         fig.legend(h, lab, loc="lower center", ncol=min(len(runs), 4), fontsize=6, frameon=False)
@@ -3259,6 +3295,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--c-unit", default="fF/um2",
                    help="unit of the measured C: fF/um2 (default), uF/cm2, F/cm2, F or pF (F, pF need --area)")
     g.add_argument("--area", type=positive, default=None, help="gate area of the measured capacitor, um^2")
+    g.add_argument("--quantum", action=argparse.BooleanOptionalAction, default=False,
+                   help="quantum confinement of the carriers (density gradient): the charge peaks ~1 nm below the "
+                        "oxide, so CET and T_inv grow ~0.3 nm and |V_t| rises; default: classical. "
+                        "--no-quantum turns it off in a --variant")
     g.add_argument("--poly-doping", type=float, default=None, metavar="N",
                    help="poly-silicon gate doping, cm^-3 (e.g. 1e20): the n+ or p+ poly gate is solved with "
                         "poly depletion; without it every gate is an ideal metal (default). Needs an n+poly / "

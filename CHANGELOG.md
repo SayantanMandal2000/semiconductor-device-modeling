@@ -16,6 +16,10 @@ sizing), C-V of the gate with calibration to measured data (`pmmd cv`), n and p 
 by `pmmd plot`.
 
 ### Added: C-V of the MOS gate (`pmmd cv`)
+- Quantum correction: `--quantum` (density gradient, electrons and holes, oxide penetration); off by
+  default. On 2 nm SiO2 at 1e18: T_inv +0.24 nm, V_t +87 mV, charge centred 1.3 nm deep. Checked
+  against self-consistent Schroedinger-Poisson (T_inv within 0.01 nm electrons, 0.05 nm holes).
+  Works with poly gates, variants, batch and `--fit`; new cv_quantum.csv (carriers against depth).
 - Poly-gate depletion: `--poly-doping N` for an n+ / p+ poly gate (the default gates); the 1D
   solver also solves the poly, so C drops in inversion with V_FB unchanged. Metal gates (TiN, W,
   Al, numeric phi_m) stay ideal and are the default behaviour: without the option nothing changes;
