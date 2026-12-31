@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **13 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET |
+| **14 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **95 figures** | IEEE-style |
+| **100 figures** | IEEE-style |
 
 ## The MOSFET story
 
@@ -31,6 +31,7 @@ or against an independent numerical solution.
 | [2 Long-channel MOSFET](notebooks/2_long_channel_mosfet/) | 14–17 | How much current flows, and how fast can the device switch? |
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
+| [5 Real-device effects](notebooks/5_real_device_effects/) | 23 | Why are two identical transistors never identical? |
 
 ## Device simulator: `pmmd`
 
@@ -57,6 +58,7 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `maps`, `profile` | 2D maps (ψ, n, p, field, current with flow lines, φ_n, E_c, doping) and cutlines; band edge, charge, velocity and field along the channel |
 | `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
+| `rdf` | random dopant fluctuation: σ of V_t, I_on, I_off, which dopants matter, A_VT, scaling with the gate area |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
 | `cv` | C-V of the MOS gate (QS and HF), CET, V_FB, Q_f, doping profile, D_it; calibration to measured C-V |
 | `inverter` | CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, short-circuit current, W_p/W_n sizing |
@@ -137,7 +139,8 @@ d.drain_current() * 100                            # 670.9 uA/um
 │                         models, ADE session, CLI, and solvers (Poisson1D, MOS2D, DG2D, DD2D)
 ├── src/pmmd/decks/       example decks shipped in the package: doping_types.yaml (library),
 │                         doping_variants.yaml (batch deck), profiles/ (pmmd decks lists them)
-├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet
+├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet ·
+│                         5_real_device_effects
 ├── tests/                physical limits, solver convergence, reference values
 ├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows

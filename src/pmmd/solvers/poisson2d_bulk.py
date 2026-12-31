@@ -550,7 +550,8 @@ class MOS2D:
         phi[:, -1] = s.vb
         return phi
 
-    def _solve(self, VG, VDS, phin, psi0, tol=1e-9, maxit=80):
+    def _dirichlet(self, VG, VDS):
+        """(gate columns, mask, values, gate potential) of the nodes with a fixed potential."""
         s = self
         nx, ny = s.nx, s.ny
         dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
@@ -562,6 +563,12 @@ class MOS2D:
         dmask[0, src] = True; dval[0, src] = s._eq(s.net[0, src], cphi[0, src])
         dmask[-1, drn] = True; dval[-1, drn] = s._eq(s.net[-1, drn], cphi[-1, drn])
         dmask[:, -1] = True; dval[:, -1] = s._eq(s.net[:, -1], cphi[:, -1])
+        return gate, dmask, dval, v_gate
+
+    def _solve(self, VG, VDS, phin, psi0, tol=1e-9, maxit=80):
+        s = self
+        nx, ny = s.nx, s.ny
+        gate, dmask, dval, v_gate = s._dirichlet(VG, VDS)
         if psi0 is None:
             psi = np.where(s.si, s._eq(s.net, phin), 0.0)
             for i in range(nx):

@@ -25,6 +25,14 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: random dopant fluctuation
+- `pmmd rdf`: sigma of V_t (lin / sat), I_on and I_off because the dopants are atoms at random places; map of the
+  V_t shift per atom, A_VT, random devices, scaling with the gate area (`--W`, `--lengths`), comparison with the
+  long-channel formula and with a fit to 3D simulations. `--direct N` solves N random devices in full.
+- Impedance field method on the linearized 2D equations (one adjoint solve per bias), with every model of the
+  device in it: quantum correction, poly depletion, traps, field-dependent mobility, n- and p-MOSFET.
+- Notebook part 5, "Real-device effects", chapter 23: random dopant fluctuation, with the derivation.
+
 ### Added: self-heating
 - `--self-heating` in every command that solves the 2D device: heat equation in the silicon with the Joule
   heat of the solution, iterated with the current until steady. Local mobility and v_sat; V_T, n_i, E_g at

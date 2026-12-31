@@ -4414,6 +4414,40 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: --ig-layer k22
+- id: rdf_spread
+  tags:
+  - smoke
+  - rdf
+  description: 'pmmd rdf: sigma of V_t from random dopants, two gate lengths, devices solved in full'
+  args:
+  - rdf
+  - --vgs
+  - 0:1:0.25
+  - -n
+  - '20'
+  - --direct
+  - '3'
+  - --lengths
+  - 200nm
+  checks:
+  - exit_code: 0
+  - stdout_contains: A_VT
+  - files:
+    - rdf.png
+    - rdf_summary.csv
+    - rdf_lengths.csv
+- id: rdf_too_few_samples
+  tags:
+  - smoke
+  - rdf
+  description: 'pmmd rdf: one random device gives no spread, stops with a message'
+  args:
+  - rdf
+  - -n
+  - '1'
+  checks:
+  - exit_code: 2
+  - stderr_contains: -n must be at least 2
 - id: heat_compare
   tags:
   - smoke

@@ -3287,6 +3287,26 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
     s.set_defaults(func=cmd_design)
 
+    from .rdfcmd import cmd_rdf
+    s = sub.add_parser("rdf", help="random dopant fluctuation: sigma of V_t, I_on, I_off from the dopants being atoms, "
+                                   "which dopants matter, A_VT, scaling with the gate area")
+    add_device_args(s)
+    s.add_argument("--W", type=length, default=None, help="device width (default: the gate length, a square gate)")
+    s.add_argument("--vgs", type=voltages, default=voltages("0:1.0:0.1"), help="V_GS values (default 0:1.0:0.1)")
+    s.add_argument("--vds-lin", type=float, default=0.05, help="linear-region V_DS (default 0.05)")
+    s.add_argument("--vds-sat", type=float, default=1.0, help="saturation V_DS (default 1.0)")
+    s.add_argument("--icrit", type=positive, default=0.1,
+                   help="constant-current V_t criterion, uA/um (default 0.1)")
+    s.add_argument("-n", "--samples", type=int, default=200, help="random devices drawn (default 200)")
+    s.add_argument("--seed", type=int, default=1, help="random seed (default 1)")
+    s.add_argument("--direct", type=int, default=0, metavar="N",
+                   help="also solve the first N random devices in full, to check the linear method (1-2 s each)")
+    s.add_argument("--lengths", type=lambda t: [length(u) for u in t.split(",")], default=None, metavar="L1,L2,..",
+                   help="also run these gate lengths (square gates unless --W), e.g. 30nm,60nm,200nm")
+    s.add_argument("-j", "--jobs", type=int, default=None,
+                   help="gate lengths simulated at the same time (default: one per processor core)")
+    s.set_defaults(func=cmd_rdf)
+
     from .heatcmd import cmd_heat
     s = sub.add_parser("heat", help="self-heating: I_D-V_DS with and without, temperature against power, temperature "
                                     "map, thermal resistance")

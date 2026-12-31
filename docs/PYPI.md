@@ -16,6 +16,7 @@ pmmd extract --L 60nm       # V_t, SS, DIBL, I_on, I_off, g_m, C_gg, f_T of a 60
 |---|---|
 | `pmmd idvg`, `pmmd idvd` | transfer and output characteristics |
 | `pmmd extract` | figures of merit: V_t (lin / sat), SS, DIBL, I_on, I_off, g_m, C_gg, f_T |
+| `pmmd rdf` | random dopant fluctuation: σ of V_t, I_on, I_off, which dopants matter, A_VT, gate-area scaling |
 | `pmmd heat` | self-heating: I_D-V_DS with and without, temperature map, thermal resistance (bulk, buried oxide) |
 | `pmmd leakage` | off current by mechanism: subthreshold, gate tunnelling, GIDL, SRH; V_GS of least leakage |
 | `pmmd ig` | gate leakage: tunnelling current, where it flows, oxide thickness, high-k against SiO2 |

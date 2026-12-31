@@ -1978,6 +1978,28 @@ pmmd extract --self-heating                            # specs of the warm devic
   stays electrically bulk. Steady state: g_m, g_ds and f_T are low-frequency values, since the heating
   cannot follow a fast signal. Use a measured `--rth` for absolute numbers.
 
+### 5.18 `rdf`: random dopant fluctuation
+
+```bash
+pmmd rdf --show                                        # square gate, W = L
+pmmd rdf --W 1um --show                                # wider device: smaller spread
+pmmd rdf --lengths 60nm,200nm --show                   # scaling with the gate area
+pmmd rdf --direct 20 --show                            # 20 random devices solved in full, as a check
+```
+- `rdf.png`: (a) I_D-V_GS of random devices, (b) V_t shift caused by one more dopant at every place,
+  (c) spread of V_t, (d) sigma against 1/sqrt(W L). `rdf_summary.csv`, `rdf_samples.csv`, `rdf_idvg.csv`,
+  `rdf_map.npz`, `rdf_lengths.csv`, `rdf_direct.csv`.
+- **Idea**: the number of dopants in a cell is Poisson distributed, so sigma^2(V_t) = sum of (shift per
+  atom)^2 x (mean number of atoms). The shift per atom at every place comes from one linear solve of the
+  adjoint 2D equations (impedance field method). Full derivation:
+  [chapter 23](notebooks/5_real_device_effects/23_random_dopant_fluctuation.md).
+- **A_VT** = sigma sqrt(W L) is that of one device; multiply by sqrt(2) for the difference of a matched pair.
+- **Against the simple formula** q/C_ox sqrt(N W_d / 3 W L): larger in short channels, because the current is set
+  at the top of the barrier, so fewer atoms decide. At L = 1 um they agree within 10 %.
+- **Limits**: the cross-section is 2D, an atom counts as a line along the width; the current cannot pass
+  beside it as in 3D. Other sources of mismatch (gate grains, edge roughness, oxide charge) are not in it.
+  `pmmd variation` covers process variation (L, t_ox, doping level).
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a
