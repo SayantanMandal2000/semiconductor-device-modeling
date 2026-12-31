@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **20 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects → the simulator |
+| **22 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects → the simulator → CMOS inverter |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **124 figures** | in the style of Origin graphs |
+| **121 figures** | in the style of Origin graphs |
 
 ## The MOSFET story
 
@@ -31,8 +31,9 @@ or against an independent numerical solution.
 | [2 Long-channel MOSFET](notebooks/2_long_channel_mosfet/) | 14–17 | How much current flows, and how fast can the device switch? |
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
-| [5 Real-device effects](notebooks/5_real_device_effects/) | 23–28 | What does a real transistor do that the ideal one does not: spread, aging, confinement, leakage, heat? |
+| [5 Real-device effects](notebooks/5_real_device_effects/) | 23–28, 30 | What does a real transistor do that the ideal one does not: spread, aging, confinement, leakage, heat? |
 | [6 The simulator](notebooks/6_simulator/) | 29 | How does a computer solve a transistor? |
+| [7 Circuits](notebooks/7_circuits/) | 31 | How do two transistors make a logic gate? |
 
 ## Device simulator: `pmmd`
 
@@ -142,7 +143,7 @@ d.drain_current() * 100                            # 670.9 uA/um
 ├── src/pmmd/decks/       example decks shipped in the package: doping_types.yaml (library),
 │                         doping_variants.yaml (batch deck), profiles/ (pmmd decks lists them)
 ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet ·
-│                         5_real_device_effects · 6_simulator
+│                         5_real_device_effects · 6_simulator · 7_circuits
 ├── tests/                physical limits, solver convergence, reference values
 ├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows

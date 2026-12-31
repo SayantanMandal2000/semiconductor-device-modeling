@@ -1,6 +1,6 @@
 # Part 5: Real-Device Effects
 
-What the ideal transistor leaves out. The dopants are atoms at random places, so no two transistors are the same; and bonds at the oxide break, so every transistor ages. Carriers are confined at the oxide, tunnel through it, are generated at the drain, and heat the device. Inversion-layer mobility and series resistance will be added here.
+What the ideal transistor leaves out. The dopants are atoms at random places, so no two transistors are the same; and bonds at the oxide break, so every transistor ages. Carriers are confined at the oxide, tunnel through it, are generated at the drain, and heat the device. The gate field itself slows the carriers, and holes more than electrons. Series resistance will be added here.
 
 Each chapter below has a summary and its key figure. The linked page has the complete step-by-step derivation, the computed results and every plot; the notebook reproduces them with the tested `pmmd` package.
 
@@ -12,6 +12,7 @@ Each chapter below has a summary and its key figure. The linked page has the com
 | 26 | [Gate Leakage: Tunnelling Through the Oxide and Why High-k Helps](26_gate_leakage.md) | 4 | [`26_gate_leakage.ipynb`](26_gate_leakage.ipynb) |
 | 27 | [GIDL and SRH: Leakage Generated Inside the Silicon](27_gidl_srh.md) | 3 | [`27_gidl_srh.ipynb`](27_gidl_srh.ipynb) |
 | 28 | [Self-Heating: the Transistor Warms Itself](28_self_heating.md) | 3 | [`28_self_heating.ipynb`](28_self_heating.ipynb) |
+| 30 | [Channel Mobility and the p-MOSFET: Why the Gate Slows Its Own Carriers, and Holes More](30_mobility_pmos.md) | 4 | [`30_mobility_pmos.ipynb`](30_mobility_pmos.ipynb) |
 
 ---
 
@@ -95,6 +96,24 @@ The power $`I_DV_{DS}`$ heats the channel and the current falls. The chapter der
 ![Self-Heating: the Transistor Warms Itself](../../figures/self_heating_01.png)
 
 **[Full derivation with all 3 figures →](28_self_heating.md)**  ·  [Notebook](28_self_heating.ipynb)
+
+---
+
+## 30. Channel Mobility and the p-MOSFET: Why the Gate Slows Its Own Carriers, and Holes More
+
+Phonons, dopants and the roughness of the oxide scatter the carriers, and a stronger gate field makes it worse. Against the mean field of the carriers,
+
+```math
+E_{eff}=\frac{Q_{dep}+\eta\,Q_{inv}}{\varepsilon_{Si}},
+```
+
+the mobility of all devices falls on one universal curve. The chapter derives this field, measures the curve on simulated n- and p-MOSFETs, shows what it costs in current, and explains the p-MOSFET as a mirror image and why the gap between holes and electrons shrinks in short channels.
+
+**Builds on:** Chapter 14 (MOSFET I–V: Charge-Sheet and GCA), Chapter 21 (Velocity Saturation), Chapter 29 (How the Simulator Works).
+
+![Channel Mobility and the p-MOSFET: Why the Gate Slows Its Own Carriers, and Holes More](../../figures/mobility_02.png)
+
+**[Full derivation with all 4 figures →](30_mobility_pmos.md)**  ·  [Notebook](30_mobility_pmos.ipynb)
 
 
 Run this part: `python scripts/run_notebooks.py 5_real_device_effects`

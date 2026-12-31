@@ -25,6 +25,12 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: notebook chapters 30 and 31
+- 30 channel mobility and the p-MOSFET (scattering, effective field, universal curve, mirror image,
+  n against p with gate length); 31 CMOS inverter (new part `7_circuits`: transfer curve, noise
+  margins, gain, supply scaling, delay and energy, W_p/W_n, aged p-MOSFET).
+- `scripts/regen_guide.sh` now makes every figure of the simulator guide; all redrawn in Origin style.
+
 ### Changed: figures look like Origin graphs
 - Every figure of `pmmd` and of the notebooks: Arial, black frame with ticks outwards and minor ticks, Origin's colours, a
   symbol per curve, and room for the legend. `--plot-style ieee` or `PMMD_STYLE=ieee` gives the former IEEE look.

@@ -447,6 +447,7 @@ for one.
 `pmmd inverter` builds a CMOS inverter from an n- and a p-MOSFET with the same geometry
 (`--L`, gate stack, `--Na` for the body of both, mobility model, grid) and gives its voltage
 transfer curve (VTC), switching threshold, gain, noise margins and short-circuit current.
+Derivation: [chapter 31](notebooks/7_circuits/31_cmos_inverter.md).
 
 ```bash
 pmmd inverter --L 100nm --wp-wn auto,1,3
@@ -1437,6 +1438,8 @@ V_DS (V)  I_D (uA/um)  barrier E_c (eV)  at x (nm)  v_inj (cm/s)  v_max (cm/s)  
 ![profile](docs/simulator/img/profile.png)
 
 ### 5.7 `mueff`: effective mobility
+
+Derivation: [chapter 30](notebooks/5_real_device_effects/30_mobility_pmos.md).
 
 ```bash
 pmmd mueff --L 1um --vgs 0.6:1.2:0.2 --mobility full --out results/mueff
