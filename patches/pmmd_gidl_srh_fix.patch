@@ -1,0 +1,31 @@
+diff --git a/src/pmmd/generation.py b/src/pmmd/generation.py
+index c82a7cd..bb06083 100644
+--- a/src/pmmd/generation.py
++++ b/src/pmmd/generation.py
+@@ -143,7 +143,9 @@ def leakage(dev, a: float = BTBT_A, b: float = BTBT_B, tau: float | None = None,
+         up, down = available_bending(x, y, psi, s.eg / 2)
+         f = np.hypot(ex, ey)
+         tn, tp = tn / (1 + tat_factor(f, s.vt, up)), tp / (1 + tat_factor(f, s.vt, down))
+-    g_s = (s.ni ** 2 - n * p) / ((tp * (n + s.ni) + tn * (p + s.ni)) / roll)
++    # n p / n_i^2 from the quasi-Fermi levels: with the quantum correction the densities at the oxide are lowered
++    # even in equilibrium, and n_i^2 - n p would count that as generation
++    g_s = s.ni ** 2 * -np.expm1(np.clip((vb - phin) / s.vt, -500, 50)) / ((tp * (n + s.ni) + tn * (p + s.ni)) / roll)
+     g_s = np.maximum(g_s, 0.0)                                       # generation only
+     return dict(i_gidl=float(Q * np.sum(g_b * vol)), i_srh=float(Q * np.sum(g_s * vol)), g_gidl=g_b, g_srh=g_s,
+                 x=x, y=y, f_max=float(np.max(s.eg / lt[on])) if on.any() else 0.0)
+diff --git a/tests/test_generation.py b/tests/test_generation.py
+index 796610b..bccf039 100644
+--- a/tests/test_generation.py
++++ b/tests/test_generation.py
+@@ -28,8 +28,9 @@ def test_kane_and_tat_limits():
+     assert generation.tat_factor(np.array([1e6]), 0.02585, np.array([0.0]))[0] == 0.0
+ 
+ 
+-def test_no_generation_in_equilibrium():
+-    d = DD2D(**KW)
++@pytest.mark.parametrize("quantum", [False, True])
++def test_no_generation_in_equilibrium(quantum):
++    d = DD2D(quantum=quantum, **KW)
+     d.solve_dd(0.0, 0.0)
+     r = generation.leakage(d)
+     d.solve_dd(0.0, 1.0)

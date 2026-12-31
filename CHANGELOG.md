@@ -25,6 +25,14 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: GIDL and SRH leakage at the drain
+- `pmmd leakage`: the off-state drain current split into subthreshold, gate leakage, GIDL and SRH
+  against V_GS, the V_GS of least leakage, the body current and a map of the generation.
+- `--gidl` in `idvg`, `extract`, `design` and `quantum`: GIDL, SRH, body current and total off current.
+  Calibration: `--gidl-a`, `--gidl-b`, `--srh-tau`, `--no-tat`. Off by default.
+- Band-to-band tunnelling with the field averaged along the tunnelling path (Kane), so nothing flows
+  at zero bias or where the bands bend by less than the gap; SRH with trap-assisted tunnelling (Hurkx).
+
 ### Added: gate leakage by tunnelling
 - `pmmd ig`: I_G-V_GS with the source-overlap, channel and drain-overlap parts, off-state leakage,
   several oxide thicknesses (`--eot-list`) and a high-k stack against SiO2 of the same EOT

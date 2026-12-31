@@ -4414,6 +4414,24 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: --ig-layer k22
+- id: leakage_mechanisms
+  tags:
+  - smoke
+  - leakage
+  description: 'pmmd leakage: subthreshold, gate, GIDL and SRH against V_GS with a high-k gate'
+  args:
+  - leakage
+  - --gate-stack
+  - SiO2:0.5nm,HfO2:8nm
+  - --vgs=-0.9:0.3:0.3
+  - --vds
+  - '1'
+  checks:
+  - exit_code: 0
+  - stdout_contains: least leakage
+  - files:
+    - leakage.png
+    - leakage_summary.csv
 - id: cv_fit_needs_data
   tags:
   - smoke

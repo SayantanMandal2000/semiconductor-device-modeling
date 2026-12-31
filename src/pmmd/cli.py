@@ -260,6 +260,17 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                         "(built-in values for the named materials; needed for k22 and the like)")
     g.add_argument("--ig-scale", type=positive, default=1.0,
                    help="factor on the gate leakage, to calibrate it to measured data (default 1)")
+    g.add_argument("--gidl", action=argparse.BooleanOptionalAction, default=False,
+                   help="also compute the leakage generated at the drain: GIDL (band-to-band tunnelling) and SRH "
+                        "(idvg, extract, design, quantum); 'pmmd leakage' shows every mechanism")
+    g.add_argument("--gidl-a", type=positive, default=4e14, metavar="A",
+                   help="GIDL prefactor A of G = A F^2.5 exp(-B/F), cm^-3 s^-1 (default 4e14); scales GIDL")
+    g.add_argument("--gidl-b", type=positive, default=1.9e7, metavar="B",
+                   help="GIDL exponent B, V/cm (default 1.9e7): sets the steepness")
+    g.add_argument("--srh-tau", type=positive, default=None, metavar="S",
+                   help="SRH lifetime of electrons and holes in light doping, s (default 1e-5 and 3e-6)")
+    g.add_argument("--tat", action=argparse.BooleanOptionalAction, default=True,
+                   help="field-enhanced SRH by trap-assisted tunnelling (default on)")
     g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
     g.add_argument("--vbs", type=float, default=0.0,
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
@@ -388,6 +399,14 @@ def gate_leak(d, a) -> dict:
     q = gate_current(d, tunnel_layers(a), getattr(a, "ig_scale", 1.0))
     out = {k: q[k] * UA_PER_UM for k in ("ig", "igs", "igc", "igd", "igcd")}
     return dict(out, j_mid=q["j_mid"], xg=(q["xg"] - d.xs) * 1e7, jg=q["jg"])
+
+
+def drain_leak(d, a) -> dict:
+    """GIDL and SRH of the solved device d (uA/um into the drain; rates in cm^-3 s^-1; x, y in nm)."""
+    from .generation import leakage
+    q = leakage(d, a.gidl_a, a.gidl_b, a.srh_tau, a.tat)
+    return dict(i_gidl=q["i_gidl"] * UA_PER_UM, i_srh=q["i_srh"] * UA_PER_UM, g_gidl=q["g_gidl"], g_srh=q["g_srh"],
+                x=(q["x"] - d.xs) * 1e7, y=q["y"] * 1e7)
 
 
 def gate_stack_spec(text: str) -> list[tuple[str, float, float]]:
@@ -754,12 +773,13 @@ FC_PER_UM = 1e11            # C/cm (charge per cm of width) -> fC/um
 
 
 def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None, probe: dict | None = None,
-             ig: list | None = None):
+             ig: list | None = None, gen: list | None = None):
     """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` and whether
     the point is above the numerical current floor (continuity error below CONT_ERR_WARN) to ``ok``.
     With ``probe``, the depth profile of the current at V_GS = 0 (the off-state leakage path,
     DD2D.current_depth) and the L_met at its mean depth are stored in it. ``ig`` collects the gate
-    leakage of each point (gate_leak) when --gate-leakage is on."""
+    leakage of each point (gate_leak) when --gate-leakage is on, ``gen`` GIDL and SRH (drain_leak)
+    when --gidl is on."""
     leak = ig is not None and getattr(a, "gate_leakage", False)
     d = make_device(a)
     out = []
@@ -774,6 +794,8 @@ def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None, probe:
             ok.append(d.continuity_error() <= d.CONT_ERR_WARN)
         if leak:
             ig.append(gate_leak(d, a))
+        if gen is not None and getattr(a, "gidl", False):
+            gen.append(drain_leak(d, a))
     return np.array(out)
 
 
@@ -829,13 +851,16 @@ def small_signal_table(vgs, id_, qg, vds):
 def cmd_idvg(a) -> int:
     d = out_dir(a, "idvg"); start_log(d, "idvg", a)
     say(f"I_D-V_GS  |  {describe(a)}")
-    curves, charges, leak = {}, {}, {}
+    curves, charges, leak, born = {}, {}, {}, {}
     if a.gate_leakage:
         tunnel_layers(a)                                # barriers known? before the simulation
     for vd in a.vds:
         t0 = time.perf_counter()
-        charges[vd], leak[vd] = [], []
-        curves[vd] = transfer(a, a.vgs, vd, charges[vd], ig=leak[vd])
+        charges[vd], leak[vd], born[vd] = [], [], []
+        curves[vd] = transfer(a, a.vgs, vd, charges[vd], ig=leak[vd], gen=born[vd])
+        if a.gidl:
+            write_csv(d / f"gidl_VDS_{vd:g}V.csv", ["VGS_V", "GIDL_uA_per_um", "SRH_uA_per_um"],
+                      [[v, q["i_gidl"], q["i_srh"]] for v, q in zip(a.vgs, born[vd], strict=True)])
         if a.gate_leakage:
             write_gate_current(d, f"gate_current_VDS_{vd:g}V.csv", a.vgs, curves[vd], leak[vd])
         say(f"  V_DS = {vd:g} V: {len(a.vgs)} points in {time.perf_counter() - t0:.1f} s")
@@ -848,8 +873,11 @@ def cmd_idvg(a) -> int:
                       *small_signal_table(a.vgs, curves[vd], np.array(charges[vd]), vd))
     if a.gate_leakage:                                  # shown in the console table; its own CSV files
         rows = [r + [leak[vd][k]["ig"] for vd in a.vds] for k, r in enumerate(rows)]
+    if a.gidl:
+        rows = [r + [born[vd][k]["i_gidl"] + born[vd][k]["i_srh"] for vd in a.vds] for k, r in enumerate(rows)]
     say(); say(table(["V_GS (V)"] + [f"I_D @ {vd:g} V (uA/um)" for vd in a.vds]
-                     + [f"I_G @ {vd:g} V (uA/um)" for vd in a.vds if a.gate_leakage], rows,
+                     + [f"I_G @ {vd:g} V (uA/um)" for vd in a.vds if a.gate_leakage]
+                     + [f"GIDL + SRH @ {vd:g} V" for vd in a.vds if a.gidl], rows,
                      ["{:.3f}"] + ["{:.4g}"] * (len(rows[0]) - 1)))
     if not a.no_plot:
         plt, ieee = figure()
@@ -859,6 +887,9 @@ def cmd_idvg(a) -> int:
             if a.gate_leakage:
                 ax[0].semilogy(a.vgs, np.abs([q["ig"] for q in leak[vd]]), ls=":", color=ln.get_color(),
                                label="$|I_G|$")
+            if a.gidl:
+                ax[0].semilogy(a.vgs, np.maximum([q["i_gidl"] + q["i_srh"] for q in born[vd]], 1e-14), ls="-.",
+                               color=ln.get_color(), label="GIDL + SRH")
             ax[1].plot(a.vgs, curves[vd], label=f"$V_{{DS}}$ = {vd:g} V")
         for x in ax:
             x.set_xlabel("$V_{GS}$ (V)"); x.set_ylabel(r"$I_D$ ($\mu$A/$\mu$m)"); x.legend()
@@ -1097,9 +1128,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     leaking = getattr(a, "gate_leakage", False)
     if leaking:
         tunnel_layers(a)                                # barriers known? before the simulation
-    ig_lin, ig_sat = [], []
+    ig_lin, ig_sat, gen_sat = [], [], []
     lin = transfer(a, vgs, a.vds_lin, ok=ok_lin, ig=ig_lin)
-    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat, probe=probe, ig=ig_sat)
+    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat, probe=probe, ig=ig_sat, gen=gen_sat)
     # a device that is still on at the lowest V_GS: extend the sweep down (0.1 V steps) until
     # both curves are below I_crit, or until --vg-floor
     floor = getattr(a, "vg_floor", -1.5)
@@ -1111,10 +1142,10 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
             what = "I_crit" if max(lin[0], sat[0]) > a.icrit else "the --iso-ioff target"
             say(f"  not off at V_GS = {vgs[0]:g} V (I_D = {max(lin[0], sat[0]):.3g} uA/um > {what}): "
                 f"extending V_GS down to {ext[0]:g} V")
-        ol, os_, q, gl, gs = [], [], [], [], []
+        ol, os_, q, gl, gs, gn = [], [], [], [], [], []
         lin = np.concatenate([transfer(a, ext, a.vds_lin, ok=ol, ig=gl), lin])
-        sat = np.concatenate([transfer(a, ext, a.vds_sat, q, ok=os_, ig=gs), sat])
-        ig_lin, ig_sat = gl + ig_lin, gs + ig_sat
+        sat = np.concatenate([transfer(a, ext, a.vds_sat, q, ok=os_, ig=gs, gen=gn), sat])
+        ig_lin, ig_sat, gen_sat = gl + ig_lin, gs + ig_sat, gn + gen_sat
         vgs, ok_lin, ok_sat, qg_sat = np.concatenate([ext, vgs]), ol + ok_lin, os_ + ok_sat, q + qg_sat
     iso = iso_ioff(a, vgs, sat, np.array(ok_sat), verbose)
     vds = voltages(f"0.05:{a.vds_sat}:0.05")
@@ -1137,6 +1168,10 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
         if vgs[0] <= 1e-9 and "i_off" in res:
             res["ig_off"] = float(np.interp(0.0, vgs, ig["ig"]))
             res["ioff_total"] = float(res["i_off"] - np.interp(0.0, vgs, ig["igd"] + ig["igcd"]))
+    if gen_sat and vgs[0] <= 1e-9 and "i_off" in res:
+        gen = [float(np.interp(0.0, vgs, [q[k] for q in gen_sat])) for k in ("i_gidl", "i_srh")]
+        res.update(igidl_off=gen[0], isrh_off=gen[1], ib_off=sum(gen),
+                   ioff_total=res.get("ioff_total", float(res["i_off"])) + sum(gen))
     res["phi_m"] = phi_m_of(a)                                         # the gate stack used
     for k in ("qf", "dit"):
         if getattr(a, k, 0.0):
@@ -1271,7 +1306,10 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("jg_on", "J_G at V_on, mid-channel (linear)", "A/cm^2", "{:.3g}", 1),
             ("ig_on", "I_G at V_on (linear)", "uA/um", "{:.3g}", 1),
             ("ig_off", "I_G off (V_GS = 0, saturation)", "uA/um", "{:.3g}", 1),
-            ("ioff_total", "I_off with gate leakage (drain)", "uA/um", "{:.3g}", 1),
+            ("igidl_off", "GIDL off (V_GS = 0, saturation)", "uA/um", "{:.3g}", 1),
+            ("isrh_off", "SRH off (V_GS = 0, saturation)", "uA/um", "{:.3g}", 1),
+            ("ib_off", "body current off (GIDL + SRH)", "uA/um", "{:.3g}", 1),
+            ("ioff_total", "I_off with the leakage added (drain)", "uA/um", "{:.3g}", 1),
             ("phi_m", "gate work function", "eV", "{:.3f}", 1),
             ("eot", "equivalent oxide thickness EOT", "nm", "{:.4g}", 1),
             ("qf", "fixed oxide charge Q_f", "cm^-2", "{:.3g}", 1),
@@ -3186,6 +3224,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="V_GS of the output curves (default 0.6,0.8,1.0)")
     s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
     s.set_defaults(func=cmd_design)
+
+    from .leakcmd import cmd_leakage
+    s = sub.add_parser("leakage", help="off-state drain current by mechanism: subthreshold, gate tunnelling, GIDL, "
+                                       "SRH; V_GS of least leakage, body current")
+    add_device_args(s)
+    s.add_argument("--vgs", type=voltages, default=voltages("-1.0:0.4:0.1"),
+                   help="V_GS values (default -1.0:0.4:0.1)")
+    s.add_argument("--vds", type=voltages, default=voltages("0.5,1.0"), help="V_DS values (default 0.5,1.0)")
+    s.set_defaults(func=cmd_leakage)
 
     from .igcmd import cmd_ig
     s = sub.add_parser("ig", help="gate leakage (tunnelling) I_G-V_GS: source / channel / drain parts, off-state, "

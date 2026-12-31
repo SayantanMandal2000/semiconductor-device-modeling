@@ -1932,6 +1932,29 @@ pmmd extract --gate-leakage                                     # I_G on / off i
   valence-band electrons (body current above ~1.2 V), no traps (SILC). For p-MOSFETs the carriers are
   holes.
 
+### 5.16 `leakage`: what limits the off current
+
+```bash
+pmmd leakage --show                                               # 2 nm SiO2
+pmmd leakage --gate-stack SiO2:0.5nm,HfO2:8nm --show              # without gate leakage: GIDL and SRH appear
+pmmd leakage --T 400 --show                                       # hot: SRH and subthreshold grow
+pmmd extract --gate-leakage --gidl                                # all of it in the spec table
+```
+- `leakage.png`: (a) every mechanism against V_GS with the least-leakage point, (b) their shares,
+  (c) total and body current per V_DS, (d) where GIDL and SRH are generated at the lowest V_GS.
+  `leakage_VDS_*.csv`, `leakage_summary.csv`.
+- **Subthreshold** falls with V_GS; **GIDL** and **SRH** rise again for negative V_GS, so the total has a
+  minimum. Their electrons go to the drain, the holes to the body.
+- **GIDL**: where the bands bend by more than E_g, the length of the tunnelling path gives the mean field F
+  of Kane's rate G = A F^2.5 exp(-B/F) (`--gidl-a` 4e14, `--gidl-b` 1.9e7 V/cm).
+- **SRH**: midgap defects, lifetimes 1e-5 s (electrons) and 3e-6 s (holes) in light doping
+  (`--srh-tau`), falling with doping, shortened in a strong field by trap-assisted tunnelling
+  (`--no-tat` turns that off).
+- **Limits**: no feedback on the solution, no impact ionization, no defects at the oxide interface.
+  GIDL depends exponentially on the drain profile (`--sd-sigma`, `--ov`) and SRH on the process:
+  calibrate A, B and tau before using the absolute values. Below 1e-7 uA/um the subthreshold current
+  is extrapolated along its slope.
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a

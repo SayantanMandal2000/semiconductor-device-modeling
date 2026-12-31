@@ -44,11 +44,13 @@ SPECS = [
     ("e_eff", "effective field", "MV/cm", 3, "pct"),
     ("mu_eff", "effective mobility", "cm^2/Vs", 1, "pct"),
     ("v_mid", "velocity, mid-channel (sat)", "cm/s", None, "pct"),
-    ("Gate leakage", None),
+    ("Leakage", None),
     ("jg_on", "J_G at V_on, mid-channel", "A/cm^2", None, "ratio"),
     ("ig_on", "I_G at V_on (linear)", "uA/um", None, "ratio"),
     ("ig_off", "I_G off", "uA/um", None, "ratio"),
-    ("ioff_total", "I_off with gate leakage", "uA/um", None, "pct"),
+    ("igidl_off", "GIDL off", "uA/um", None, "ratio"),
+    ("isrh_off", "SRH off", "uA/um", None, "ratio"),
+    ("ioff_total", "I_off with leakage", "uA/um", None, "pct"),
     ("Gate C-V (1D)", None),
     ("v_fb", "V_FB", "V", 3, "mV"),
     ("cet", "CET (accumulation)", "nm", 3, "abs"),
@@ -180,7 +182,9 @@ def spec_rows(runs):
     shown, raw = [], []
     for k, item in enumerate(SPECS):
         if item[1] is None:
-            if len(SPECS) > k + 1 and SPECS[k + 1][0] not in ref:       # an empty section (no gate leakage)
+            keys = [q[0] for q in SPECS[k + 1:next((j for j in range(k + 1, len(SPECS)) if SPECS[j][1] is None),
+                                                   len(SPECS))]]
+            if not any(q in ref for q in keys):                         # an empty section (no leakage option)
                 continue
             shown.append([f"-- {item[0]}"] + [""] * (2 * len(runs)))
             continue
