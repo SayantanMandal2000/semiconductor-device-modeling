@@ -3287,6 +3287,32 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
     s.set_defaults(func=cmd_design)
 
+    from .agecmd import cmd_aging
+    s = sub.add_parser("aging", help="aging by BTI and hot carriers: traps along the channel, V_t shift and "
+                                     "current loss over the years, aged curves, lifetime against V_DD (default 398 K)")
+    add_device_args(s)
+    s.set_defaults(T=398.0)
+    s.add_argument("--vdd", type=float, default=1.2, help="supply voltage: V_GS (and V_DS) of the stress (default 1.2)")
+    s.add_argument("--stress-vds", dest="vds_stress", type=float, default=None, metavar="V",
+                   help="V_DS of the stress (default: V_DD; 0 = BTI alone, a gate that stays on)")
+    s.add_argument("--years", type=positive, default=10.0, help="operating time (default 10)")
+    s.add_argument("--duty", type=float, default=1.0, help="fraction of the time under stress (default 1)")
+    s.add_argument("--dvt-max", type=positive, default=50.0, help="lifetime criterion: V_t shift, mV (default 50)")
+    s.add_argument("--loss-max", type=positive, default=10.0,
+                   help="lifetime criterion: loss of I_D in the linear region, %% (default 10)")
+    s.add_argument("--bti-scale", type=float, default=1.0,
+                   help="factor on the BTI traps, to calibrate to stress data (default 1; 0 = off)")
+    s.add_argument("--hci-scale", type=float, default=1.0, help="factor on the hot-carrier traps (default 1; 0 = off)")
+    s.add_argument("--alpha-it", type=float, default=2e-13,
+                   help="mobility loss by traps, mu / (1 + alpha N), cm^2 (default 2e-13)")
+    s.add_argument("--vgs", type=voltages, default=voltages("-0.2:1.2:0.1"),
+                   help="V_GS of the fresh and aged curves (default -0.2:1.2:0.1)")
+    s.add_argument("--icrit", type=positive, default=0.1,
+                   help="constant-current V_t criterion, uA/um (default 0.1)")
+    s.add_argument("-j", "--jobs", type=int, default=None,
+                   help="parts simulated at the same time (default: one per processor core)")
+    s.set_defaults(func=cmd_aging)
+
     from .rdfcmd import cmd_rdf
     s = sub.add_parser("rdf", help="random dopant fluctuation: sigma of V_t, I_on, I_off from the dopants being atoms, "
                                    "which dopants matter, A_VT, scaling with the gate area")

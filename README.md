@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **14 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
+| **15 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **100 figures** | IEEE-style |
+| **105 figures** | IEEE-style |
 
 ## The MOSFET story
 
@@ -31,7 +31,7 @@ or against an independent numerical solution.
 | [2 Long-channel MOSFET](notebooks/2_long_channel_mosfet/) | 14–17 | How much current flows, and how fast can the device switch? |
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
-| [5 Real-device effects](notebooks/5_real_device_effects/) | 23 | Why are two identical transistors never identical? |
+| [5 Real-device effects](notebooks/5_real_device_effects/) | 23–24 | Why are two identical transistors never identical, and how do they age? |
 
 ## Device simulator: `pmmd`
 
@@ -58,6 +58,7 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `maps`, `profile` | 2D maps (ψ, n, p, field, current with flow lines, φ_n, E_c, doping) and cutlines; band edge, charge, velocity and field along the channel |
 | `bands` | band diagrams through the gate stack (high-k layers with their band offsets) and along the channel |
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
+| `aging` | BTI and hot carriers: V_t shift and current loss over the years, aged curves, lifetime against V_DD |
 | `rdf` | random dopant fluctuation: σ of V_t, I_on, I_off, which dopants matter, A_VT, scaling with the gate area |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
 | `cv` | C-V of the MOS gate (QS and HF), CET, V_FB, Q_f, doping profile, D_it; calibration to measured C-V |

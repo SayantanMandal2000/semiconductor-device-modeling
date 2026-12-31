@@ -305,6 +305,7 @@ class MOS2D:
         else:
             s.phi_m = s.phi_m_real
         s.qf, s.dit = float(qf), float(dit)
+        s.trap_q = s.trap_mu = None    # aging (pmmd.aging): traps holding channel carriers, cm^-2 on (nx, 1); a N on x
         s.quantum = bool(quantum)
         s.lam_n = s.lam_p = 0.0        # quantum potentials (V); arrays (nx, ny) once solved
         s.poly_n = float(poly_n or 0.0)
@@ -597,6 +598,8 @@ class MOS2D:
             if s.qf or s.dit:                  # interface sheet charges: fixed oxide charge, traps
                 F = F + (Q * (s.qf - s.dit * (psi - phin)) * s.w_if).ravel()
                 dg = dg - Q * s.dit * s.w_if
+            if s.trap_q is not None:           # filled traps of the aged device
+                F = F - (Q * s.trap_q * s.w_if).ravel()
             if s.poly_n:
                 qp, dqp = poly_charge(psi[:, 0] - v_gate, s.poly_n, s.poly_type, s.vt, s.ni)
                 F.reshape(nx, ny)[:, 0] += qp * wg

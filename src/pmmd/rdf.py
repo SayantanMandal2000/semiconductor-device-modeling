@@ -91,6 +91,8 @@ class Linearized:
         p = d.ni * np.exp(np.clip((self.vb - psi + lp) / d.vt, -700, 700))
         r = (d.A @ psi.ravel()).reshape(self.shape) + Q * (p - n + d.net) * d.vol
         r = r + Q * (d.qf - d.dit * (psi - phin)) * d.w_if
+        if d.trap_q is not None:
+            r = r - Q * d.trap_q * d.w_if
         if d.poly_n:
             from .quantum import poly_charge
             dmask = dmask.copy()
@@ -149,14 +151,15 @@ class Linearized:
 
     def sensitivity(self) -> dict:
         """Of the drain current (A/cm): ``donor`` dI for +1 elementary charge per cm of width at every silicon node
-        ((A/cm) cm), ``gm`` dI/dV_GS (S/cm), ``i`` the current."""
+        ((A/cm) cm), ``gm`` dI/dV_GS (S/cm), ``i`` the current, ``lam`` the adjoint (dI = -lam . dR)."""
         J, grad = self.jacobian()
         scale = 1.0 / np.maximum(np.abs(J).max(axis=1).toarray().ravel(), 1e-300)
         lam = scale * spla.splu((sp.diags(scale) @ J).T.tocsc()).solve(grad)
         dv = (self.residual(self.u, self.d.VG + STEP) - self.residual(self.u, self.d.VG - STEP)) / (2 * STEP)
         free = ~self.d._dirichlet(self.d.VG, self.d.VDS)[1] & (self.d.vol > 0)
         donor = np.where(free, -lam[: self.N].reshape(self.shape) * Q, 0.0)
-        return dict(donor=donor[:, self.d.j0:], gm=float(-lam @ dv.ravel()), i=self.current(self.u))
+        return dict(donor=donor[:, self.d.j0:], gm=float(-lam @ dv.ravel()), i=self.current(self.u),
+                    lam=lam)
 
 
 def vt_shift(sens, width: float) -> np.ndarray:

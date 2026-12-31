@@ -4414,6 +4414,36 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: --ig-layer k22
+- id: aging_ten_years
+  tags:
+  - smoke
+  - aging
+  description: 'pmmd aging: p-MOSFET at 125 C, V_t shift, current loss, lifetime against V_DD'
+  args:
+  - aging
+  - --type
+  - p
+  - --vgs
+  - 0:1.2:0.3
+  checks:
+  - exit_code: 0
+  - stdout_contains: highest V_DD for 10 years
+  - files:
+    - aging.png
+    - aging_summary.csv
+    - aging_lifetime.csv
+- id: aging_bad_duty
+  tags:
+  - smoke
+  - aging
+  description: 'pmmd aging: a duty above 1 stops with a message'
+  args:
+  - aging
+  - --duty
+  - '2'
+  checks:
+  - exit_code: 2
+  - stderr_contains: --duty must be
 - id: rdf_spread
   tags:
   - smoke
@@ -4422,7 +4452,7 @@ cases:
   args:
   - rdf
   - --vgs
-  - 0:1:0.25
+  - '0:1:0.25'
   - -n
   - '20'
   - --direct

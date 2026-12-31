@@ -2000,6 +2000,32 @@ pmmd rdf --direct 20 --show                            # 20 random devices solve
   beside it as in 3D. Other sources of mismatch (gate grains, edge roughness, oxide charge) are not in it.
   `pmmd variation` covers process variation (L, t_ox, doping level).
 
+### 5.19 `aging`: BTI and hot carriers
+
+```bash
+pmmd aging --show                                      # n-MOSFET, 1.2 V, 125 C, 10 years
+pmmd aging --type p --show                             # p-MOSFET: BTI dominates
+pmmd aging --stress-vds 0 --show                       # gate on, no current: BTI alone
+pmmd aging --vdd 1.5 --years 5 --show                  # another supply voltage and time
+pmmd aging --bti-scale 0.5 --hci-scale 2 --show        # calibrated to your stress data
+```
+- `aging.png`: (a) traps along the channel, (b) fresh and aged I_D-V_GS (log and linear), (c) V_t shift and (d) loss of
+  I_D,lin against time, (e) lifetime against V_DD, (f) oxide field and carrier energy. `aging_summary.csv`,
+  `aging_time.csv`, `aging_full.csv`, `aging_traps.csv`, `aging_idvg.csv`, `aging_lifetime.csv`.
+- **BTI**: N = N_B exp(0.6 (E_ox - 5 MV/cm)) exp(-0.1 eV/k (1/T - 1/398 K)) (t / 10 years)^(1/6), under the whole gate;
+  N_B = 4e11 cm^-2 (p), 1e11 (n).
+- **Hot carriers**: their energy follows the lateral field averaged over 65 nm upstream; bonds are broken by one hot
+  carrier (1.5 eV) or many colder ones (0.5 eV), growing as t^(1/2). The damage sits at the drain, so it costs
+  current more than V_t.
+- **Effect**: the traps hold carriers of the channel (charge) and scatter them (`--alpha-it`). The lines come from the
+  linearized device ([chapter 23](notebooks/5_real_device_effects/23_random_dopant_fluctuation.md)), the dots from
+  the aged device solved in full.
+- **Lifetime**: V_t shift of `--dvt-max` (50 mV) or `--loss-max` (10 %) less I_D,lin, whichever comes first.
+- **Limits**: the constants are typical, not of your process: calibrate before using absolute lifetimes or the
+  voltage dependence of the hot-carrier part. Constant stress, no recovery (`--duty` only shortens the time), so
+  BTI is an upper limit for a switching gate. Derivations:
+  [chapter 24](notebooks/5_real_device_effects/24_transistor_aging.md).
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a

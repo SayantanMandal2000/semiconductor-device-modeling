@@ -222,6 +222,11 @@ class DD2D(MOS2D):
 
     def _edge_mobility(self, phin_flat, psi=None):
         mu = self._low_field_mobility().copy()
+        if self.trap_mu is not None:                             # scattering by the traps of an aged device
+            from ..aging import DEPTH_IT
+            f = 0.5 * (self.trap_mu[1:] + self.trap_mu[:-1])[:, None] * np.exp(-(self.y[self.j0:]
+                                                                               - self.y[self.j0]) / DEPTH_IT)
+            mu[: self._n_xedges] /= 1 + f.ravel()
         if self.mobility in ("field", "full") and psi is not None:
             E = self.perpendicular_field(psi).ravel()
             nx_edges = self._n_xedges

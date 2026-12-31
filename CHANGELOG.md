@@ -25,6 +25,15 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: aging by BTI and hot carriers
+- `pmmd aging`: interface traps along the channel after years of operation, V_t shift and loss of current against
+  time, fresh and aged I_D-V_GS, lifetime against the supply voltage and the highest V_DD for `--years`.
+  `--stress-vds 0` for BTI alone, `--duty`, criteria `--dvt-max` and `--loss-max`, calibration `--bti-scale`,
+  `--hci-scale`, `--alpha-it`. n- and p-MOSFET; default temperature 398 K.
+- BTI: oxide field, temperature and t^(1/6) (reaction-diffusion). Hot carriers: energy from the field averaged over
+  65 nm, one hot or many colder carriers per bond, t^(1/2). Traps act as charge and scattering in the 2D solver.
+- Notebook chapter 24, transistor aging, with the derivations.
+
 ### Added: random dopant fluctuation
 - `pmmd rdf`: sigma of V_t (lin / sat), I_on and I_off because the dopants are atoms at random places; map of the
   V_t shift per atom, A_VT, random devices, scaling with the gate area (`--W`, `--lengths`), comparison with the
