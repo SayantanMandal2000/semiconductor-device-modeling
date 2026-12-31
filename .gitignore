@@ -44,3 +44,5 @@ sim-results/
 results/
 tb-results/
 test-results/
+test_report.txt
+tb_report.txt

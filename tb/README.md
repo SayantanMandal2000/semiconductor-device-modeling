@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (162 cases, 763 checks)
+## Cases (164 cases, 768 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -41,10 +41,11 @@ python tb/run_tb.py --list                # list the cases
 | `smallsignal` | 3 | g_m/I_D, C_gg and f_T against golden values; `idvg` small-signal file (Q_G rising, C_gg near C_ox); `profile`: peak field at the drain junction and rising with V_DS, velocity saturation at the drain end, injection velocity rising with V_DS, profile current = extract I_on, barrier lowered by the drain in subthreshold (DIBL) |
 | `pmos` | 7 | p-MOSFET (`--type p`): V_SG/I_SD names in the output and CSV; `bands` refused; golden figures of merit at L = 100 nm; with the electron transport it is the exact mirror of the n-MOSFET (V_t, SS, DIBL, I_on, I_off within 0.1 %); `--vt-target 0.3` (lower φ_m than p⁺ poly, I_off down); hole μ_eff falls with E_eff (Q_inv/3) and stays near the universal hole curve |
 | `inverter` | 2 | `pmmd inverter`: single-device options refused; L = 100 nm CMOS inverter: auto W_p/W_n (golden 1.69) puts V_M at V_DD/2, noise margins golden, V_M below V_DD/2 at W_p = W_n, VTC from V_DD to 0 |
+| `leakage` | 2 | gate tunnelling: `pmmd ig` high-k against SiO2; unknown dielectric refused |
 | `quantum` | 2 | 2D quantum correction and poly depletion: I_D-V_GS value, `pmmd quantum` table and figures |
 | `cv` | 8 | `pmmd cv`: three variants in one run (CET ordering, common options reach all); ideal MOS capacitor (V_FB = φ_ms, Mott-Schottky N, V_t, QS back to C_ox, HF plateau); D_it = 2e11 recovered by the high-low method; p-MOSFET gate (n body, real V_G, mirrored V_FB); `--fit` without data refused; poly gate with depletion (T_inv, V_FB unchanged); `--poly-doping` on a metal gate refused; quantum correction (T_inv, V_t shift, V_FB unchanged) |
 
-Run tags: `smoke` (79 cases, ~75 s) on every push, `regression` (83 cases, ~22 min on 2 cores,
+Run tags: `smoke` (81 cases, ~75 s) on every push, `regression` (83 cases, ~22 min on 2 cores,
 ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit

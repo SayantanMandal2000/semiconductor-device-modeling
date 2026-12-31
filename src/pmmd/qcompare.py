@@ -44,6 +44,11 @@ SPECS = [
     ("e_eff", "effective field", "MV/cm", 3, "pct"),
     ("mu_eff", "effective mobility", "cm^2/Vs", 1, "pct"),
     ("v_mid", "velocity, mid-channel (sat)", "cm/s", None, "pct"),
+    ("Gate leakage", None),
+    ("jg_on", "J_G at V_on, mid-channel", "A/cm^2", None, "ratio"),
+    ("ig_on", "I_G at V_on (linear)", "uA/um", None, "ratio"),
+    ("ig_off", "I_G off", "uA/um", None, "ratio"),
+    ("ioff_total", "I_off with gate leakage", "uA/um", None, "pct"),
     ("Gate C-V (1D)", None),
     ("v_fb", "V_FB", "V", 3, "mV"),
     ("cet", "CET (accumulation)", "nm", 3, "abs"),
@@ -97,6 +102,10 @@ def run_variant(b, folder) -> dict:
         spec = {k: v * (1e3 if k in ("ss_lin", "ss_sat", "dibl") else 1.0) for k, v in res.items()
                 if isinstance(v, float)}
         out = dict(spec=spec, warning=res.get("warning"), vgs=data["vgs"], lin=data["lin"], sat=data["sat"])
+        if data["ig_sat"]:
+            out.update(ig_lin=data["ig_lin"], ig_sat=data["ig_sat"])
+            for v, i, q in ((b.vds_lin, data["lin"], data["ig_lin"]), (b.vds_sat, data["sat"], data["ig_sat"])):
+                cli.write_gate_current(folder, f"gate_current_VDS_{v:g}V.csv", data["vgs"], i, q)
         channel(b, folder, out)
         gate_cv(b, folder, out)
     out["log"], out["time"] = text.getvalue(), time.perf_counter() - t0
@@ -169,8 +178,10 @@ def spec_rows(runs):
     """(rows of the printed table, rows of the CSV) from [(label, result)]; the first is the reference."""
     ref = runs[0][1]["spec"]
     shown, raw = [], []
-    for item in SPECS:
+    for k, item in enumerate(SPECS):
         if item[1] is None:
+            if len(SPECS) > k + 1 and SPECS[k + 1][0] not in ref:       # an empty section (no gate leakage)
+                continue
             shown.append([f"-- {item[0]}"] + [""] * (2 * len(runs)))
             continue
         key, label, unit, dec, kind = item
@@ -227,13 +238,35 @@ def channel_figure(runs, title: str, von: float, vlin: float, vsat: float):
     return fig
 
 
+def leakage_figure(runs, title: str, vlin: float, vsat: float):
+    """Gate leakage of every variant (--gate-leakage): J_G at mid-channel, and I_G against I_D."""
+    from .cli import figure
+    plt, ieee = figure()
+    fig, ax = plt.subplots(1, 2, figsize=ieee.figsize(2, 0.42))
+    for k, (label, r) in enumerate(runs):
+        c = f"C{k}"
+        ax[0].semilogy(r["vgs"], np.abs([q["j_mid"] for q in r["ig_lin"]]), color=c, ls=("-", "--", "-.")[k],
+                       label=label)
+        ax[1].semilogy(r["vgs"], np.abs(r["sat"]), color=c, ls="-", label=f"$I_D$, {label}")
+        ax[1].semilogy(r["vgs"], np.abs([q["ig"] for q in r["ig_sat"]]), color=c, ls=":", label=f"$|I_G|$, {label}")
+    ax[0].set_title(f"(a) mid-channel, $V_{{DS}}$ = {vlin:g} V", fontsize=6)
+    ax[1].set_title(f"(b) against $I_D$, $V_{{DS}}$ = {vsat:g} V", fontsize=6)
+    ax[0].set_ylabel("$|J_G|$ (A/cm$^2$)"); ax[1].set_ylabel(r"current ($\mu$A/$\mu$m)")
+    for q in ax:
+        q.set_xlabel("$V_{GS}$ (V)"); q.legend(fontsize=5)
+    fig.suptitle(f"gate leakage  |  {title}", fontsize=7)
+    fig.tight_layout()
+    return fig
+
+
 def cmd_quantum(a) -> int:
     from . import cli
     if a.quantum:
         cli.say("  note: --quantum is not needed here, both cases are always run")
     cli.poly_gate(a)                                        # a metal gate with --poly-doping: stop first
     todo = variants(a)
-    d = cli.out_dir(a, "quantum"); cli.start_log(d, "quantum", a)
+    d = cli.out_dir(a, "quantum"); cli.start_log(d, "quantum", a, doping=False)
+    cli.write_doping(d, a, show=False)                      # saved, not opened by --show
     base = copy.copy(a); base.quantum, base.poly_doping = False, None
     cli.say(f"with and without quantum confinement  |  {cli.describe(base)}")
     jobs = min(a.jobs or os.cpu_count() or 1, len(todo))
@@ -267,10 +300,13 @@ def cmd_quantum(a) -> int:
         from .design_plots import design_figure
         title = cli.describe(base).split(", mu0")[0]
         plt = cli.figure()[0]
-        for name, fig in (
+        figs = [
                 ("characteristics.png", design_figure(d, [(d / f, n, f"C{k}") for k, (n, f, _) in enumerate(todo)],
                                                       f"with and without quantum  |  {title}")),
-                ("channel.png", channel_figure(runs, title, a.von, a.vds_lin, a.vds_sat))):
+                ("channel.png", channel_figure(runs, title, a.von, a.vds_lin, a.vds_sat))]
+        if a.gate_leakage:
+            figs.append(("gate_leakage.png", leakage_figure(runs, title, a.vds_lin, a.vds_sat)))
+        for name, fig in figs:
             cli.save_fig(fig, d / name)
             if not cli.SHOW.get("backend"):
                 plt.close(fig)

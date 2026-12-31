@@ -25,6 +25,16 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: gate leakage by tunnelling
+- `pmmd ig`: I_G-V_GS with the source-overlap, channel and drain-overlap parts, off-state leakage,
+  several oxide thicknesses (`--eot-list`) and a high-k stack against SiO2 of the same EOT
+  (`--vs-sio2`). Tsu-Esaki supply with WKB transmission through every layer of the stack; discrete
+  levels with `--quantum`; n- and p-MOSFET, metal and poly gates.
+- `--gate-leakage` in `idvg`, `idvd`, `extract`, `design` and `quantum`: I_G on / off and the total
+  off current. `--ig-layer` sets a barrier and mass, `--ig-scale` calibrates. Off by default.
+- Without fitting, SiO2 at V_G = 1 V is within 15 % (classical) and a factor 3 (quantum) of the BSIM4
+  formula from 1.2 to 3 nm.
+
 ### Fixed: zigzag of density and velocity near the drain
 - In saturation the electron density and velocity alternated from node to node in the last nm before
   the drain (velocity up to 35 % above v_sat with `--quantum`, 3 % without). The driving force of the

@@ -4382,6 +4382,38 @@ cases:
     - characteristics.png
     - channel.png
     - quantum_compare.csv
+- id: ig_high_k
+  tags:
+  - smoke
+  - leakage
+  description: 'pmmd ig: HfO2 stack against SiO2 of the same EOT (gate tunnelling)'
+  args:
+  - ig
+  - --L
+  - 60nm
+  - --gate-stack
+  - SiO2:0.5nm,HfO2:4nm
+  - --vs-sio2
+  - --vgs
+  - 0,0.5,1
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'I_D off + I_G'
+  - files:
+    - ig.png
+    - ig_summary.csv
+- id: ig_unknown_layer
+  tags:
+  - smoke
+  - leakage
+  description: 'pmmd ig: a dielectric without a known barrier stops with a message'
+  args:
+  - ig
+  - --gate-stack
+  - k22:5nm
+  checks:
+  - exit_code: 2
+  - stderr_contains: --ig-layer k22
 - id: cv_fit_needs_data
   tags:
   - smoke

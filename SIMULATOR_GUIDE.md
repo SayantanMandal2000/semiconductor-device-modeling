@@ -1905,6 +1905,33 @@ holes are lighter normal to the oxide and sit deeper.
   60 nm): the source and drain hold part of the depletion charge, so the vertical field is weaker.
 - `-j` sets how many variants run at once (default: one per core).
 
+### 5.15 `ig`: gate leakage
+
+Through a thin oxide electrons tunnel: the gate draws a current I_G.
+
+```bash
+pmmd ig --show                                                  # 2 nm SiO2
+pmmd ig --eot-list 1.2nm,1.5nm,2nm --show                       # how fast it grows
+pmmd ig --gate-stack SiO2:0.5nm,HfO2:4nm --vs-sio2 --show       # high-k against SiO2, same EOT
+pmmd ig --quantum --poly-doping 1e20                            # with both corrections
+pmmd extract --gate-leakage                                     # I_G on / off in the spec table
+```
+- `ig.png`: (a) J_G at mid-channel for every stack, (b) the parts, (c) I_G against I_D, (d) J_G along
+  the gate. `ig_summary.csv`: the table; one folder per stack with the curves.
+- **On** (V_GS high): channel to gate, I_G > 0. **Off** (V_GS = 0, V_DS high): gate to the
+  drain side, I_G < 0, mostly into the last ~20 nm of the channel and less into the drain overlap;
+  it adds to the drain current (`I_D off + I_G`).
+- `--gate-leakage` adds I_G to `idvg`, `idvd`, `extract`, `design` and `quantum` (which also draws
+  `gate_leakage.png`).
+- **Model**: Tsu-Esaki supply times WKB transmission through the band diagram of the solution; with
+  `--quantum` a sum over the levels of the surface well. SiO2: barrier 3.15 eV, mass 0.40 m0
+  (holes 4.70 eV). Within 15 % (classical) and a factor 3 (quantum) of BSIM4 from 1.2 to 3 nm.
+- **Calibration**: `--ig-layer HfO2:1.4:0.2` (barrier eV, mass) and `--ig-scale`. High-k films vary by
+  orders of magnitude: use the built-in values for trends only.
+- **Limits**: I_G does not feed back on the solution (a warning appears above 5 % of I_D); no
+  valence-band electrons (body current above ~1.2 V), no traps (SILC). For p-MOSFETs the carriers are
+  holes.
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a
