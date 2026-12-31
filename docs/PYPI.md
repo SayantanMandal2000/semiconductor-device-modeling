@@ -18,6 +18,7 @@ pmmd extract --L 60nm       # V_t, SS, DIBL, I_on, I_off, g_m, C_gg, f_T of a 60
 | `pmmd extract` | figures of merit: V_t (lin / sat), SS, DIBL, I_on, I_off, g_m, C_gg, f_T |
 | `pmmd aging` | BTI and hot carriers: V_t shift and current loss over the years, aged curves, lifetime against V_DD |
 | `pmmd rdf` | random dopant fluctuation: σ of V_t, I_on, I_off, which dopants matter, A_VT, gate-area scaling |
+| `pmmd mismatch` | local variation of V_t: random dopants, metal grains, rough gate edges; A_VT, Pelgrom's law |
 | `pmmd heat` | self-heating: I_D-V_DS with and without, temperature map, thermal resistance (bulk, buried oxide) |
 | `pmmd leakage` | off current by mechanism: subthreshold, gate tunnelling, GIDL, SRH; V_GS of least leakage |
 | `pmmd ig` | gate leakage: tunnelling current, where it flows, oxide thickness, high-k against SiO2 |

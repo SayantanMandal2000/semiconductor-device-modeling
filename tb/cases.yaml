@@ -4478,6 +4478,34 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: -n must be at least 2
+- id: mismatch_sources
+  tags:
+  - smoke
+  - mismatch
+  description: 'pmmd mismatch: random dopants, metal grains and edge roughness of a TiN-gate device'
+  args:
+  - mismatch
+  - --gate
+  - TiN
+  checks:
+  - exit_code: 0
+  - stdout_contains: together (root of the sum of squares)
+  - files:
+    - mismatch.png
+    - mismatch_summary.csv
+    - gate_weight.csv
+- id: mismatch_poly_grains
+  tags:
+  - smoke
+  - mismatch
+  description: 'pmmd mismatch: metal grains asked for with a poly-silicon gate are refused'
+  args:
+  - mismatch
+  - --sources
+  - grains
+  checks:
+  - exit_code: 2
+  - stderr_contains: poly-silicon gate
 - id: heat_compare
   tags:
   - smoke

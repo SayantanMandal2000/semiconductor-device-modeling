@@ -21,7 +21,7 @@ python tb/run_tb.py --list                # list the cases
 ```
 `make tb` and `make tb-regression` do the same. Exit code 0 means every case passed.
 
-## Cases (171 cases, 786 checks)
+## Cases (173 cases, 791 checks)
 
 | Category tag | Cases | What they cover |
 |---|---|---|
@@ -44,11 +44,12 @@ python tb/run_tb.py --list                # list the cases
 | `leakage` | 3 | gate tunnelling: `pmmd ig` high-k against SiO2; unknown dielectric refused; `pmmd leakage` by mechanism |
 | `aging` | 2 | BTI and hot carriers: `pmmd aging` of a p-MOSFET with its lifetime; a wrong duty refused |
 | `rdf` | 2 | random dopants: `pmmd rdf` with two gate lengths and devices solved in full; a single sample refused |
+| `mismatch` | 2 | local variation: `pmmd mismatch` with its three sources; grains with a poly gate refused |
 | `heat` | 2 | self-heating: `pmmd heat` over a buried oxide (negative g_ds); `--rth` without `--self-heating` refused |
 | `quantum` | 2 | 2D quantum correction and poly depletion: I_D-V_GS value, `pmmd quantum` table and figures |
 | `cv` | 8 | `pmmd cv`: three variants in one run (CET ordering, common options reach all); ideal MOS capacitor (V_FB = φ_ms, Mott-Schottky N, V_t, QS back to C_ox, HF plateau); D_it = 2e11 recovered by the high-low method; p-MOSFET gate (n body, real V_G, mirrored V_FB); `--fit` without data refused; poly gate with depletion (T_inv, V_FB unchanged); `--poly-doping` on a metal gate refused; quantum correction (T_inv, V_t shift, V_FB unchanged) |
 
-Run tags: `smoke` (88 cases, ~75 s) on every push, `regression` (83 cases, ~22 min on 2 cores,
+Run tags: `smoke` (90 cases, ~2 min) on every push, `regression` (83 cases, ~22 min on 2 cores,
 ~10 min on 4) for sign-off. Categories can be combined: `--tag device,numerics`.
 
 Every case that extracts a subthreshold swing also checks the physical limit

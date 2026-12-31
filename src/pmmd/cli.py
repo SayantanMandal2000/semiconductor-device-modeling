@@ -1022,6 +1022,9 @@ def cmd_inverter(a) -> int:
                          "type (electrons / holes, n+ / p+ poly) and the gates are set by --vt-target "
                          "(default 0.3 V for both) or --default-gates")
     ratios = inv.parse_ratios(a.wp_wn)
+    spread = inv.parse_sigma(a.sigma_vt) if a.sigma_vt else None
+    if spread and a.samples < 2:
+        raise ValueError("inverter: -n must be at least 2")
     vdd = a.vdd
     if not 0.1 <= vdd <= 3.0:
         raise ValueError(f"--vdd must be within 0.1..3 V, got {vdd:g}")
@@ -1104,6 +1107,8 @@ def cmd_inverter(a) -> int:
     say(table(["quantity"] + [f"W_p/W_n = {m['wp_wn']:.3g}" + (" (auto)" if m["auto"] else "") for m in results],
               [[f"{lab} ({u})" if u else lab] + [m[k] for m in results] for k, lab, u in keys[1:]],
               ["{}"] + ["{:.4g}"] * len(results)))
+    if spread:
+        _inverter_spread(a, d, tn, tp, vdd, results[0]["wp_wn"], spread)
     if any(not np.isfinite(m["nml"]) for m in results):
         say("  warning: the gain never reaches 1 for some W_p/W_n: no regenerative region, no noise margins "
             "(V_DD too low against V_t?)")
@@ -1132,6 +1137,43 @@ def cmd_inverter(a) -> int:
         fig.tight_layout(); save_fig(fig, d / "inverter.png")
     say(); say(f"results: {d}")
     return 0
+
+
+def _inverter_spread(a, d, tn, tp, vdd, ratio, spread):
+    """Random V_t of both transistors: spread of V_M, noise margins and drive."""
+    from . import inverter as inv
+    r = inv.spread(tn, tp, vdd, ratio, *spread, a.samples, a.seed)
+    lab = [("vm", "V_M", "V", 1), ("nml", "NM_L", "V", 1), ("nmh", "NM_H", "V", 1),
+           ("t_fall", "falling delay / nominal", "", 1), ("t_rise", "rising delay / nominal", "", 1)]
+    rows = [[f"{n} ({u})" if u else n, r["nominal"][k], np.nanmean(r[k]), np.nanstd(r[k], ddof=1), np.nanmin(r[k]),
+             np.nanmax(r[k])] for k, n, u, _ in lab]
+    hdr = ["quantity", "nominal", "mean", "sigma", "min", "max"]
+    say(); say(f"random V_t, sigma = {1e3 * spread[0]:g} mV (n), {1e3 * spread[1]:g} mV (p), {a.samples} inverters, "
+               f"W_p/W_n = {ratio:.3g}:")
+    say(table(hdr, rows, ["{}"] + ["{:.4g}"] * 5))
+    say(f"  sigma V_M from the formula sqrt(s_n^2 + s_p^2) / 2: "
+        f"{1e3 * np.hypot(*spread) / 2:.2f} mV (equal strengths)")
+    if r["failed"]:
+        say(f"  {r['failed']} of {a.samples} inverters have no noise margin (the gain never reaches 1)")
+    write_csv(d / "inverter_spread.csv", hdr, rows)
+    keys = ["dvt_n", "dvt_p", *(k for k, *_ in lab)]
+    write_csv(d / "inverter_samples.csv", keys, list(zip(*(r[k] for k in keys), strict=True)))
+    if a.no_plot:
+        return
+    plt, ieee = figure()
+    fig, ax = plt.subplots(1, 3, figsize=ieee.figsize(2, 0.38))
+    for o in r["vout"]:
+        ax[0].plot(r["vin"], o, "-", color="C2", lw=0.4, alpha=0.35)
+    ax[0].plot(r["vin"], r["nominal"]["vout"], "--", color="k", lw=1.2, label="nominal")
+    ax[0].plot([], [], "--", color="C2", label=f"{len(r['vout'])} random")
+    ax[0].legend(fontsize=5); ax[0].set_xlabel("$V_{in}$ (V)"); ax[0].set_ylabel("$V_{out}$ (V)")
+    ax[0].set_title("(a) transfer curves", fontsize=7)
+    ax[1].hist(1e3 * r["vm"], bins=25, color="C2", alpha=0.5, edgecolor="k", lw=0.4)
+    ax[1].set_xlabel("$V_M$ (mV)"); ax[1].set_ylabel("inverters")
+    ax[1].set_title(f"(b) $\\sigma(V_M)$ = {1e3 * np.std(r['vm'], ddof=1):.1f} mV", fontsize=7)
+    ax[2].plot(1e3 * r["nml"], 1e3 * r["nmh"], "o", ms=2, ls="none", color="C1")
+    ax[2].set_xlabel("$NM_L$ (mV)"); ax[2].set_ylabel("$NM_H$ (mV)"); ax[2].set_title("(c) noise margins", fontsize=7)
+    fig.tight_layout(); save_fig(fig, d / "inverter_spread.png")
 
 
 def tune_work_function(a, target: float, verbose: bool = True):
@@ -3059,7 +3101,8 @@ def cmd_plot(a) -> int:
     return 0
 
 
-VARIATION_OWN = {"--vary", "-n", "--samples", "--seed", "-j", "--jobs", "--no-sensitivity", "--timeout", "--out",
+VARIATION_OWN = {"--vary", "--local", "--W", "--grain", "--sigma-phi", "--ler", "--ler-corr",
+                 "-n", "--samples", "--seed", "-j", "--jobs", "--no-sensitivity", "--timeout", "--out",
                  "--log-dir", "--no-plot", "--show", "--no-show", "--format", "--dpi", "--keep-going"}
 
 
@@ -3068,9 +3111,26 @@ def cmd_variation(a) -> int:
     import concurrent.futures as cf
     import math
 
-    from . import batch, variation as var
-    specs = var.parse_vary(a.vary)
-    names = {sp.name for sp in specs}
+    from . import batch, local, variation as var
+    if not a.vary and not a.local:
+        raise ValueError("variation: give --vary (global spread), --local (random dopants, grains, edges) or both")
+    specs = var.parse_vary(a.vary) if a.vary else []
+    if a.local:
+        from .localcmd import check as check_local, pick_sources
+        check_local(a)
+        src = pick_sources(a, None if a.local == "all" else a.local)
+        width = a.W or a.L
+        say(f"local spread of a device of W = {width * 1e7:g} nm ({', '.join(local.SOURCES[s] for s in src)}) ...")
+        level = LOG.level
+        LOG.setLevel(logging.WARNING)                             # no bias-point lines: there is no run log yet
+        try:
+            loc = local.device(a, src, a.vds_sat, width)
+        finally:
+            LOG.setLevel(level)
+        for s in src:
+            on_l = s == "ler"
+            specs.append(var.Spec(s, loc["sigma_l"] if on_l else loc["sigma"][s], False, "L" if on_l else "phi_m"))
+    names = {sp.param for sp in specs}
     if "tox" in names and (a.gate_stack or a.eot is not None):
         raise ValueError("--vary tox: the oxide is set by --gate-stack / --eot; vary eot instead")
     if "eot" in names and a.tox is not None:
@@ -3092,12 +3152,12 @@ def cmd_variation(a) -> int:
     runs = {"nominal": []}
     if not a.no_sensitivity:
         for sp in specs:
-            s = var.sigma_abs(sp, base[sp.name])
-            runs[f"plus_{sp.name}"] = var.overrides({sp.name: base[sp.name] + s})
-            runs[f"minus_{sp.name}"] = var.overrides({sp.name: base[sp.name] - s})
+            s = var.sigma_abs(sp, base[sp.param])
+            runs[f"plus_{sp.name}"] = var.overrides({sp.param: base[sp.param] + s})
+            runs[f"minus_{sp.name}"] = var.overrides({sp.param: base[sp.param] - s})
     width = len(str(a.samples))
     for i, sv in enumerate(samples, 1):
-        runs[f"mc_{i:0{width}d}"] = var.overrides(sv)
+        runs[f"mc_{i:0{width}d}"] = var.overrides(var.combine(specs, base, sv))
     out = a.out or pathlib.Path("sim-results") / f"variation_{datetime.datetime.now():%Y%m%d_%H%M%S}"
     (out / "runs").mkdir(parents=True, exist_ok=True)
     jobs = max(1, min(a.jobs, len(runs)))
@@ -3141,12 +3201,13 @@ def cmd_variation(a) -> int:
         say(f"  no sensitivity for {', '.join(no_sens)}: its +-1 sigma run failed (the statistics are not affected)")
     if len(rows) < 2:
         raise ValueError("fewer than 2 Monte Carlo samples succeeded: no statistics")
-    hdr = ["sample"] + [f"{sp.name}" + (" (nm)" if var.PARAMS[sp.name][1] == "length" else "") for sp in specs] \
+    hdr = ["sample"] + [f"{sp.name}" + (f": {sp.target}" if sp.target else "")
+                        + (" (nm)" if var.PARAMS[sp.param][1] == "length" else "") for sp in specs] \
         + [f"{k} ({u})" for k, _, u, _ in var.FOMS] + ["status"]
     body = []
     for i, sv in enumerate(samples, 1):
         n = f"mc_{i:0{width}d}"
-        body.append([n] + [sv[sp.name] * (1e7 if var.PARAMS[sp.name][1] == "length" else 1) for sp in specs]
+        body.append([n] + [sv[sp.name] * (1e7 if var.PARAMS[sp.param][1] == "length" else 1) for sp in specs]
                     + [fom[n].get(k, math.nan) for k, *_ in var.FOMS]
                     + ["FAIL" if n in failed else batch._status(res[n]["rc"])])
     write_csv(out / "samples.csv", hdr, body)
@@ -3178,6 +3239,10 @@ def cmd_variation(a) -> int:
                   key=lambda r: r[4], default=None)
         if top:
             say(f"  V_t,sat spread is dominated by {top[2]} ({top[4]:.0f}% of the variance)")
+        if a.local and not no_sens:
+            glob, loc_ = var.split_variance(specs, sens, "V_t,sat")
+            say(f"  sigma V_t,sat: global (chip to chip) {1e3 * glob:.1f} mV, local (neighbours) {1e3 * loc_:.1f} mV; "
+                f"a matched pair differs by {1e3 * math.sqrt(2) * loc_:.1f} mV (1 sigma)")
     if not a.no_plot:
         title = f"{describe(a).split(',')[0]}: {', '.join(sp.text() for sp in specs)}, {len(rows)} samples"
         files = var.plots(out, rows, fom["nominal"], specs, sens, title, bool(SHOW.get("backend")), save_fig)
@@ -3502,9 +3567,15 @@ def build_parser() -> argparse.ArgumentParser:
                        help="process variation: Monte Carlo over L, t_ox/EOT, N_A, phi_m, ...; sigma of V_t, I_on, "
                             "I_off and which parameter matters")
     add_device_args(s); fom_args(s)                     # every sample is an extract run: same options
-    s.add_argument("--vary", required=True, metavar="LIST",
+    s.add_argument("--vary", default=None, metavar="LIST",
                    help="parameters and their 1-sigma spread: L=3%%,tox=2%%,Na=5%%,phi_m=20mV (relative %% or "
                         "absolute: L=2nm, Na=5e16); can vary " + ", ".join(VARY_PARAMS))
+    from .localcmd import add_args as add_local_args, cmd_mismatch
+    g = s.add_argument_group("local variation")
+    g.add_argument("--local", nargs="?", const="all", default=None, metavar="LIST",
+                   help="add the local spread, calculated from the device: rdf (random dopants), grains (metal gate), "
+                        "ler (edge roughness); without a list all that apply")
+    add_local_args(g, sys.modules[__name__])
     s.add_argument("-n", "--samples", type=int, default=50, help="Monte Carlo samples (default 50)")
     s.add_argument("--seed", type=int, default=1, help="random seed: the same seed gives the same samples (default 1)")
     s.add_argument("-j", "--jobs", type=int, default=1, help="runs in parallel (default 1)")
@@ -3514,6 +3585,22 @@ def build_parser() -> argparse.ArgumentParser:
                    help="stop a run after this many seconds and leave it out (default: 5x the nominal run, at "
                         "least 60 s; 0 = never)")
     s.set_defaults(func=cmd_variation, _parser=s)
+
+    s = sub.add_parser("mismatch", help="local variation of V_t: random dopants, metal grains, line-edge roughness; "
+                                        "A_VT, which source matters, Pelgrom's law")
+    add_device_args(s)
+    g = s.add_argument_group("local variation")
+    g.add_argument("--sources", default=None, metavar="LIST",
+                   help="comma list of rdf, grains, ler (default: all; grains only with a metal gate)")
+    add_local_args(g, sys.modules[__name__])
+    s.add_argument("--vds-lin", type=float, default=0.05, help="linear-region V_DS (default 0.05)")
+    s.add_argument("--vds-sat", type=float, default=1.0, help="saturation V_DS (default 1.0)")
+    s.add_argument("--icrit", type=positive, default=0.1,
+                   help="constant-current V_t criterion, uA/um (default 0.1)")
+    s.add_argument("--direct", type=int, default=0, metavar="N",
+                   help="also solve N random grain patterns along the channel in full, to check the weight")
+    s.add_argument("--seed", type=int, default=1, help="random seed of --direct (default 1)")
+    s.set_defaults(func=cmd_mismatch)
 
     s = sub.add_parser("plot", help="redraw or overlay saved runs from their CSV files (no simulation)")
     s.add_argument("runs", nargs="+", help="result folders of earlier runs (sim-results/...)")
@@ -3574,6 +3661,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--tables", type=pathlib.Path, default=None, metavar="DIR",
                    help="reuse nmos_table.csv and pmos_table.csv of an earlier inverter run (no simulation): "
                         "fast W_p/W_n or V_DD studies")
+    g.add_argument("--sigma-vt", default=None, metavar="N[,P]",
+                   help="local spread of V_t (V or mV) of the n- and the p-MOSFET, e.g. 20mV or 20mV,15mV (from pmmd "
+                        "mismatch): spread of V_M, noise margins and delay")
+    g.add_argument("-n", "--samples", type=int, default=500, help="random inverters with --sigma-vt (default 500)")
+    g.add_argument("--seed", type=int, default=1, help="random seed (default 1)")
     s.set_defaults(func=cmd_inverter, vt_target=0.3)
 
     s = sub.add_parser("cv", help="C-V of the MOS gate: QS and HF curves, CET/EOT, V_FB, Q_f, doping profile, "

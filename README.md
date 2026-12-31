@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **22 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects → the simulator → CMOS inverter |
+| **23 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects → the simulator → CMOS inverter → process variation |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **121 figures** | in the style of Origin graphs |
+| **128 figures** | in the style of Origin graphs |
 
 ## The MOSFET story
 
@@ -33,7 +33,7 @@ or against an independent numerical solution.
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
 | [5 Real-device effects](notebooks/5_real_device_effects/) | 23–28, 30 | What does a real transistor do that the ideal one does not: spread, aging, confinement, leakage, heat? |
 | [6 The simulator](notebooks/6_simulator/) | 29 | How does a computer solve a transistor? |
-| [7 Circuits](notebooks/7_circuits/) | 31 | How do two transistors make a logic gate? |
+| [7 Circuits](notebooks/7_circuits/) | 31–32 | How do two transistors make a logic gate, and what if they are not equal? |
 
 ## Device simulator: `pmmd`
 
@@ -62,9 +62,10 @@ pmmd batch decks/doping_variants.yaml -j 2             # compare your own varian
 | `plot` | redraw or overlay saved runs from their CSV files, no simulation |
 | `aging` | BTI and hot carriers: V_t shift and current loss over the years, aged curves, lifetime against V_DD |
 | `rdf` | random dopant fluctuation: σ of V_t, I_on, I_off, which dopants matter, A_VT, scaling with the gate area |
-| `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters |
+| `mismatch` | local variation of V_t: random dopants, metal grains, rough gate edges; A_VT, which source matters, Pelgrom's law |
+| `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, I_on, I_off and which parameter matters; `--local` adds the local sources |
 | `cv` | C-V of the MOS gate (QS and HF), CET, V_FB, Q_f, doping profile, D_it; calibration to measured C-V |
-| `inverter` | CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, short-circuit current, W_p/W_n sizing |
+| `inverter` | CMOS inverter from an n- and a p-MOSFET: VTC, V_M, gain, noise margins, short-circuit current, W_p/W_n sizing, spread with random V_t |
 | `mueff` | effective mobility versus effective field |
 | `ac` | capacitance matrix, Y-parameters, \|h21\|, f_T |
 | `rsd`, `vsfit` | series resistance (L-array) and MIT virtual-source compact-model fit |

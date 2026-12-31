@@ -11,6 +11,10 @@ spread, and the squares give each parameter's share of the variance.
 A sigma is relative (``3%``) or absolute in the parameter's unit (``L=2nm``, ``phi_m=20mV``,
 ``Na=5e16``). Currents are summarised on a log scale as well (sigma of log10 I in decades),
 because they vary exponentially.
+
+``--local rdf,grains,ler`` adds the local variation of a device of width W (pmmd.local): random
+dopants and metal grains as a spread of phi_m (V_t follows it one to one), edge roughness as a
+spread of L, each on top of the global --vary of the same parameter.
 """
 from __future__ import annotations
 
@@ -39,8 +43,17 @@ class Spec:
     name: str
     sigma: float          # relative (fraction) or absolute, in the parameter's base unit (cm, V, ...)
     relative: bool
+    target: str = ""      # the parameter a local source acts on; "" = name itself
+
+    @property
+    def param(self) -> str:
+        return self.target or self.name
 
     def text(self) -> str:
+        if self.target:
+            from .local import SOURCES
+            s = f"{self.sigma * 1e7:.3g} nm" if self.target == "L" else f"{self.sigma * 1e3:.3g} mV"
+            return f"{SOURCES[self.name]} ({self.target}) {s}"
         if self.relative:
             return f"{self.name} {self.sigma * 100:g}%"
         kind = PARAMS[self.name][1]
@@ -96,13 +109,13 @@ def sigma_abs(spec: Spec, base: float) -> float:
 def check(specs, base: dict) -> None:
     """A positive parameter must stay positive over +-3 sigma."""
     for sp in specs:
-        b = base[sp.name]
+        b = base[sp.param]
         if b is None:
             raise ValueError(f"--vary {sp.name}: the device has no {sp.name} to vary")
         if sp.relative and b == 0:
             raise ValueError(f"--vary {sp.name}: a relative sigma needs a nonzero nominal value (it is 0); "
                              "give an absolute sigma")
-        if sp.name in POSITIVE and b - 3 * sigma_abs(sp, b) <= 0:
+        if sp.param in POSITIVE and b - 3 * sigma_abs(sp, b) <= 0:
             raise ValueError(f"--vary {sp.text()}: 3 sigma reaches zero or below; use a smaller sigma")
 
 
@@ -114,8 +127,24 @@ def draw(specs, base: dict, n: int, seed: int) -> list[dict]:
     while bad.any():
         z[bad] = rng.standard_normal(int(bad.sum()))
         bad = np.abs(z) > 3
-    return [{sp.name: base[sp.name] + z[i, k] * sigma_abs(sp, base[sp.name]) for k, sp in enumerate(specs)}
+    return [{sp.name: base[sp.param] + z[i, k] * sigma_abs(sp, base[sp.param]) for k, sp in enumerate(specs)}
             for i in range(n)]
+
+
+def combine(specs, base: dict, values: dict) -> dict:
+    """{parameter: value} of one sample: the deviations of all sources of a parameter added."""
+    out = {}
+    for sp in specs:
+        if sp.name in values:
+            out[sp.param] = out.get(sp.param, base[sp.param]) + values[sp.name] - base[sp.param]
+    return out
+
+
+def split_variance(specs, sens, label: str) -> tuple[float, float]:
+    """(global, local) linear sigma of one figure of merit from the sensitivity rows."""
+    d = {r[2]: r[3] for r in sens if r[0] == label}
+    parts = [math.sqrt(sum(d[sp.text()] ** 2 for sp in specs if bool(sp.target) is loc)) for loc in (False, True)]
+    return parts[0], parts[1]
 
 
 def overrides(values: dict) -> list[str]:
@@ -136,14 +165,17 @@ def strip_options(argv: list[str], parser, own: set[str], drop_gate: bool) -> li
     takes = {}
     for act in parser._actions:                                  # which options take a value
         for s in act.option_strings:
-            takes[s] = act.nargs != 0
+            takes[s] = "?" if act.nargs == "?" else act.nargs != 0
     drop = set(own) | ({"--gate"} if drop_gate else set())
     out, k = [], 0
     while k < len(argv):
         tok = argv[k]
         key = tok.split("=", 1)[0]
         if key in drop:
-            k += 1 if ("=" in tok or not takes.get(key, False)) else 2
+            t = takes.get(key, False)
+            if t == "?":                                         # an optional value: there unless an option follows
+                t = k + 1 < len(argv) and not argv[k + 1].startswith("-")
+            k += 1 if ("=" in tok or not t) else 2
             continue
         out.append(tok)
         k += 1
@@ -248,7 +280,7 @@ def plots(out: pathlib.Path, rows, nominal, specs, sens, title, keep_open, save_
     if ok.sum() > 1:
         fig, ax = plt.subplots(figsize=ieee.figsize(1, 0.8))
         c = np.array([r.get("_" + specs[0].name, math.nan) for r in rows], float)[ok]
-        scale = 1e7 if PARAMS[specs[0].name][1] == "length" else 1.0
+        scale = 1e7 if PARAMS[specs[0].param][1] == "length" else 1.0
         sc = ax.scatter(ioff[ok], ion[ok], c=c * scale, s=8, cmap="viridis", lw=0)
         unit = " (nm)" if scale != 1 else ""
         fig.colorbar(sc, ax=ax, label=f"{specs[0].name}{unit}")

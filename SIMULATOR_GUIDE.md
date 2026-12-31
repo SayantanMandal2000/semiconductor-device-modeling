@@ -1205,6 +1205,7 @@ there the design variables are explicit options and so win over the type's optio
 | `bands` | band diagrams through the gate stack and along the channel, several biases; GIF | bands.png, bands_*.csv | 5 s |
 | `plot` | redraw or overlay saved runs from their CSV files (no simulation) | plot_*.png | 2 s |
 | `variation` (`mc`) | process variation: Monte Carlo over L, t_ox/EOT, N_A, φ_m, ...; σ of V_t, SS, I_on, I_off; which parameter matters | variation.png, samples.csv, sensitivity.csv | 1 extract per sample |
+| `mismatch` | local variation of V_t: random dopants, metal grains, edge roughness; A_VT (see [5.20](#520-mismatch-local-variation)) | mismatch.png, mismatch_summary.csv, mismatch_width.csv, gate_weight.csv | 40 s |
 | `profile` | band edge, charge, velocity, field along the channel | profile.csv/png | 20 s |
 | `cv` | C-V of the gate: QS and HF curves, CET, V_FB, Q_f, doping profile, D_it, V_t; calibration to measured C-V (`--measured --fit`) | cv.png, cv.csv, cv_extract.csv, cv_doping_profile.csv | 1-3 s |
 | `inverter` | CMOS inverter: VTC, V_M, gain, noise margins, I_sc, W_p/W_n for V_M = V_DD/2 (`--tables` reuses the I-V tables) | inverter.png, inverter.csv, inverter_summary.csv, nmos/pmos_table.csv | 8 min (seconds with `--tables`) |
@@ -1656,9 +1657,18 @@ noise. Failed samples are left out of the statistics and listed. The nominal dev
 first (if it fails, nothing else runs) and sets the timeout: a run taking more than 5× as long
 (at least 60 s; `--timeout SECONDS`, 0 = never) is stopped and left out, as a safety net for
 a run that hangs. If a ±1σ run fails, that parameter has no sensitivity
-(the statistics are not affected). This is global (die-to-die)
-variation of the given parameters; random dopant fluctuation within one device (Pelgrom
-A_VT/√(WL)) is not simulated, but its σ can be given as a φ_m or Na spread.
+(the statistics are not affected).
+
+**Local variation: `--local`.** `--vary` is the global (chip-to-chip) spread you give. `--local` adds the
+spread between neighbouring transistors, calculated from the device as in [5.20](#520-mismatch-local-variation):
+random dopants and metal grains as a spread of φ_m, edge roughness as a spread of L.
+
+```bash
+pmmd variation --gate TiN --L 60nm --vary L=2%,tox=2% --local -n 50 -j 4        # all sources that apply
+pmmd variation --local rdf,ler --W 200nm -n 50 -j 4                              # only these, wider device
+```
+The table then ends with both parts, e.g. `global (chip to chip) 9.6 mV, local (neighbours) 34.5 mV`, and the
+spread of the difference of a matched pair (√2 × local). `--W` defaults to L.
 
 ### 5.13 `cv`: C-V of the MOS gate
 
@@ -2008,7 +2018,7 @@ pmmd rdf --direct 20 --show                            # 20 random devices solve
 - **Against the simple formula** q/C_ox sqrt(N W_d / 3 W L): larger in short channels, because the current is set
   at the top of the barrier, so fewer atoms decide. At L = 1 um they agree within 10 %.
 - **Limits**: the cross-section is 2D, an atom counts as a line along the width; the current cannot pass
-  beside it as in 3D. Other sources of mismatch (gate grains, edge roughness, oxide charge) are not in it.
+  beside it as in 3D. The other local sources (gate grains, edge roughness) are in `pmmd mismatch` (5.20);
   `pmmd variation` covers process variation (L, t_ox, doping level).
 
 ### 5.19 `aging`: BTI and hot carriers
@@ -2036,6 +2046,39 @@ pmmd aging --bti-scale 0.5 --hci-scale 2 --show        # calibrated to your stre
   voltage dependence of the hot-carrier part. Constant stress, no recovery (`--duty` only shortens the time), so
   BTI is an upper limit for a switching gate. Derivations:
   [chapter 24](notebooks/5_real_device_effects/24_transistor_aging.md).
+
+### 5.20 `mismatch`: local variation
+
+```bash
+pmmd mismatch --gate TiN --show                        # dopants, grains and edges of a square gate
+pmmd mismatch --gate TiN --L 60nm --W 200nm --show
+pmmd mismatch --gate TiN --grain 5nm --ler 0.7nm       # finer grains, smoother edges
+pmmd mismatch --gate TiN --direct 12                   # 12 grain patterns solved in full, as a check
+pmmd inverter --sigma-vt 20mV --show                   # what the spread does to an inverter
+```
+```
+                                 source  sigma_Vt_lin_mV  sigma_Vt_sat_mV  share_sat_%  A_VT_sat_mV_um
+------------------------------------------------------------------------------------------------------
+                         random dopants            13.95            15.03           53             1.5
+             metal grains, 10 nm, 98 mV            13.01            13.98           46             1.4
+        edge roughness, 1 nm rms, 25 nm             1.16             1.62            1           0.162
+  together (root of the sum of squares)            19.11            20.59          100            2.06
+difference of a matched pair (x sqrt 2)            27.02            29.12                         2.91
+```
+- `mismatch.png`: (a) which part of the gate sets V_t, (b) the sources, (c) sigma against 1/sqrt(W L).
+- **Metal grains** (`--grain` 10nm, `--sigma-phi` 0.098 eV): the work function differs from grain to grain. The gate
+  over the top of the barrier counts most, so sigma is larger than a plain average over the gate area (9.5 mV here).
+  Only with a metal gate (`--gate`, `--phi-m`); left out for poly-silicon.
+- **Edge roughness** (`--ler` 1nm, `--ler-corr` 25nm): `--ler` is the rms of **one** edge; papers often give 3 sigma.
+  sigma_L of the mean length times the slope dV_t/dL of the roll-off: small at 100 nm, large in short channels.
+- **Random dopants**: as in `pmmd rdf`.
+- `--sources rdf,grains,ler` selects; `--W` defaults to L. The numbers behind grains and edges are typical values:
+  measure them for your process.
+- **Derivations**: [chapter 32](notebooks/7_circuits/32_process_variation.md).
+- **Inverter**: `--sigma-vt N[,P]` gives each transistor of `-n` (500) inverters its own V_t: spread of V_M, noise
+  margins and delays; `inverter_spread.png`, `inverter_spread.csv`, `inverter_samples.csv`. With `--tables` in seconds.
+- **Limits**: 2D cross-section with averages along the width; linear response (with strips of 98 mV the full solution
+  deviates by about 10–15 %); no local oxide-thickness or oxide-charge variation.
 
 ## 6. ADE-style session
 

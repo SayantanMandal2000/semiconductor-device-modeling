@@ -293,6 +293,7 @@ class MOS2D:
             raise ValueError(f"gate overlap ov must be between -L/2 and lsd, got {ov * 1e7:g} nm")
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
+        s.gate_dphi = None                           # (nx,) V, added to phi_m along the gate (mirrored device)
         s._phi_default = phi_m is None               # the default p+ poly gate follows E_g(T)
         s.phi_m_real = pol.default_phi_m(polarity, s.eg) if phi_m is None else float(phi_m)
         if not dit >= 0:
@@ -558,7 +559,9 @@ class MOS2D:
         dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
         gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
         v_gate = VG - (s.phi_m - CHI_SI - s.eg / 2)
-        dmask[gate, 0] = True; dval[gate, 0] = v_gate
+        if s.gate_dphi is not None:                   # metal grains: extra work function at every x node
+            v_gate = v_gate - s.gate_dphi
+        dmask[gate, 0] = True; dval[gate, 0] = np.broadcast_to(v_gate, nx)[gate]
         cphi = s.contact_phi(VDS)
         src, drn = s.wall_contacts()                  # n+ part of the side walls only
         dmask[0, src] = True; dval[0, src] = s._eq(s.net[0, src], cphi[0, src])
@@ -582,7 +585,7 @@ class MOS2D:
             from ..quantum import poly_charge
             dmask[gate, 0] = False
             if psi0 is None:
-                psi[gate, 0] = v_gate
+                psi[gate, 0] = dval[gate, 0]
             wg = np.where(gate, s.wx, 0.0)
         psi[dmask] = dval[dmask]
         free = ~dmask.ravel()

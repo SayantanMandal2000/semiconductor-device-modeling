@@ -13,6 +13,26 @@ import numpy as np
 from .leakcmd import FLOOR, subthreshold
 
 
+def find_vt(a, vt: float, vd: float):
+    """The device solved at V_GS = V_t (I_D = I_crit), searched from the start value vt: (device, sensitivity, V_t,
+    linearized device)."""
+    from . import cli
+    from .rdf import Linearized
+    d = cli.make_device(a)
+    for v in np.linspace(0.05, vd, max(1, int(np.ceil(vd / 0.25)))):         # ramp the drain near V_t
+        cli.solve_point(d, float(vt), float(v))
+    for _ in range(20):
+        i_t = cli.solve_point(d, float(vt), vd)
+        lin = Linearized(d)
+        q = lin.sensitivity()
+        step = np.log(a.icrit / i_t) * q["i"] / q["gm"]
+        if abs(step) < 1e-4:
+            return d, q, float(vt), lin
+        vt += float(np.clip(step, -0.1, 0.1))
+    raise ValueError(f"L = {a.L * 1e7:g} nm, V_DS = {vd:g} V: no V_GS found where I_D = I_crit = {a.icrit:g} "
+                     "uA/um (the device may not turn off)")
+
+
 def _curve(a, vd, width):
     """One I_D-V_GS curve with d(ln I_D)/d(atom) of every silicon cell at every V_GS, and the V_t point."""
     from . import cli
@@ -34,19 +54,7 @@ def _curve(a, vd, width):
     vt = _vt_or_nan(good, i[ok], a.icrit) if ok.sum() > 1 else float("nan")
     if not np.isfinite(vt):                                  # outside the sweep: search on from its nearer end
         vt = good[0] if i[ok][0] > a.icrit else good[-1]
-    d = cli.make_device(a)
-    for v in np.linspace(0.05, vd, max(1, int(np.ceil(vd / 0.25)))):         # ramp the drain near V_t
-        cli.solve_point(d, float(vt), float(v))
-    for _ in range(20):                                      # V_GS where I_D = I_crit
-        i_t = cli.solve_point(d, float(vt), vd)
-        q = Linearized(d).sensitivity()
-        step = np.log(a.icrit / i_t) * q["i"] / q["gm"]
-        if abs(step) < 1e-4:
-            break
-        vt += float(np.clip(step, -0.1, 0.1))
-    else:
-        raise ValueError(f"rdf: L = {a.L * 1e7:g} nm, V_DS = {vd:g} V: no V_GS found where I_D = I_crit = {a.icrit:g} "
-                         "uA/um (the device may not turn off)")
+    d, q, vt, _ = find_vt(a, float(vt), vd)
     shift = vt_shift(q, width)
     for m in np.flatnonzero(~ok):                            # below the floor: the same shift along V_GS
         s[m] = -shift * q["gm"] / q["i"]

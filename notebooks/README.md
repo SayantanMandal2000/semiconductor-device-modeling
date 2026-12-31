@@ -1,6 +1,6 @@
 # Notebooks
 
-The MOSFET story in seven parts, from the gate stack to the first logic gate. Chapter numbers 10–22 match the original course numbering, so they line up with the course book on the `main` branch.
+The MOSFET story in seven parts, from the gate stack to the first logic gate and its variation. Chapter numbers 10–22 match the original course numbering, so they line up with the course book on the `main` branch.
 
 | Part | Chapters | Topic |
 |---|---|---|
@@ -10,9 +10,9 @@ The MOSFET story in seven parts, from the gate stack to the first logic gate. Ch
 | [4 Multi-gate MOSFETs](4_multigate_mosfet/) | 22 | double gate / FinFET, natural length |
 | [5 Real-device effects](5_real_device_effects/) | 23–28, 30 | random dopants, aging (BTI, hot carriers), quantum confinement and poly depletion, gate leakage, GIDL and SRH, self-heating, channel mobility and the p-MOSFET |
 | [6 The simulator](6_simulator/) | 29 | finite volumes, Scharfetter–Gummel, Newton, Gummel loop, checks |
-| [7 Circuits](7_circuits/) | 31 | CMOS inverter: transfer curve, noise margins, delay and energy, device sizing |
+| [7 Circuits](7_circuits/) | 31–32 | CMOS inverter: transfer curve, noise margins, delay and energy, device sizing; process variation and mismatch |
 
-Planned: process variation, series resistance and compact models.
+Planned: series resistance and compact models.
 
 Each chapter folder has a `.md` page with the full derivation and plots (readable on GitHub) next to its notebook. Notebook outputs are stripped before commit; to run them:
 

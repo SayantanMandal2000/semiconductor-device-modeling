@@ -25,6 +25,14 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: local variation (mismatch) and chapter 32
+- `pmmd mismatch`: sigma of V_t from random dopants, metal grains and line-edge roughness, A_VT, shares, Pelgrom's
+  law. The grains are weighted by dV_t/dphi_m along the gate (adjoint 2D solution); `--direct N` checks it.
+- `variation --local [rdf,grains,ler]`: the local sources in the Monte Carlo, with global and local sigma; `--vary` is
+  now optional with it. `inverter --sigma-vt`: spread of V_M, noise margins and delay.
+- `DD2D.gate_dphi`: work function that varies along the gate.
+- Notebook chapter 32, process variation: error propagation, Pelgrom's law, grains, edges, the inverter, yield.
+
 ### Added: notebook chapters 30 and 31
 - 30 channel mobility and the p-MOSFET (scattering, effective field, universal curve, mirror image,
   n against p with gate length); 31 CMOS inverter (new part `7_circuits`: transfer curve, noise

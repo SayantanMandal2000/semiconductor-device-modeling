@@ -62,6 +62,81 @@ class Table:
         return float(self.along_vd(vg)(float(np.clip(vd, 0.0, self.vd[-1]))))
 
 
+class Shifted:
+    """The table of the same device with |V_t| higher by dvt: I(V_G - dvt, V_D). Below the table the subthreshold line
+    is continued, above it the last slope of the current."""
+
+    def __init__(self, t: Table, dvt: float):
+        self.t, self.dvt, self.vg, self.vd = t, float(dvt), t.vg, t.vd
+
+    def along_vd(self, vg: float):
+        from scipy.interpolate import PchipInterpolator
+        t, g = self.t, vg - self.dvt
+        if t.vg[0] <= g <= t.vg[-1]:
+            return t.along_vd(g)
+        a, b = (0, 1) if g < t.vg[0] else (-2, -1)
+        x = (g - t.vg[a]) / (t.vg[b] - t.vg[a])
+        ia, ib = np.maximum(t.i[a, 1:], I_MIN), np.maximum(t.i[b, 1:], I_MIN)
+        i = ia * (ib / ia) ** x if a == 0 else ia + (ib - ia) * x
+        return PchipInterpolator(t.vd, np.concatenate([[0.0], np.maximum(i, 0.0)]))
+
+    def __call__(self, vg: float, vd: float) -> float:
+        return float(self.along_vd(vg)(float(np.clip(vd, 0.0, self.vd[-1]))))
+
+
+def discharge(t, vdd: float) -> float:
+    """Time to move the output by V_DD/2 through one transistor, per load capacitance (V/(uA/um))."""
+    v = np.linspace(vdd / 2, vdd, 101)
+    return float(np.trapezoid(1 / t.along_vd(vdd)(v), v))
+
+
+def spread(tn, tp, vdd: float, ratio: float, sigma_n: float, sigma_p: float, n: int = 500, seed: int = 1,
+           curves: int = 60) -> dict:
+    """n inverters whose transistors have independent Gaussian V_t shifts: V_M, noise margins, delays relative to the
+    nominal gate; ``vout`` of the first ``curves`` of them. A gate without a noise margin counts in ``failed``."""
+    rng = np.random.default_rng(seed)
+    z = rng.standard_normal((n, 2)) * [sigma_n, sigma_p]
+    t0 = discharge(tn, vdd), discharge(tp, vdd)
+    step = vdd / 200
+
+    def one(a, b):
+        vi, vo, i = vtc(a, b, vdd, ratio, step=step)
+        try:
+            m = metrics(vi, vo, i, vdd, vm=switching_point(a, b, vdd, ratio))
+        except ValueError:                                  # the curves do not cross: stuck at 0 or 1
+            m = dict.fromkeys(("vm", "nml", "nmh"), float("nan"))
+        return vi, vo, dict(vm=m["vm"], nml=m["nml"], nmh=m["nmh"], t_fall=discharge(a, vdd) / t0[0],
+                            t_rise=discharge(b, vdd) / t0[1])
+    vin, vo, nom = one(tn, tp)
+    rows, keep = [], []
+    for dn, dp in z:
+        _, o, m = one(Shifted(tn, dn), Shifted(tp, dp))
+        rows.append(m)
+        if len(keep) < curves:
+            keep.append(o)
+    out = {k: np.array([r[k] for r in rows]) for k in nom}
+    out.update(vin=vin, vout=keep, nominal={**nom, "vout": vo}, dvt_n=z[:, 0], dvt_p=z[:, 1],
+               failed=int(np.sum(~np.isfinite(out["nml"]))))
+    return out
+
+
+def parse_sigma(text: str) -> tuple[float, float]:
+    """'20mV' or '20mV,15mV' (or volts) -> (sigma_n, sigma_p) in V."""
+    out = []
+    for u in str(text).split(","):
+        u = u.strip()
+        try:
+            v = float(u[:-2]) * 1e-3 if u.lower().endswith("mv") else float(u.rstrip("vV"))
+        except ValueError:
+            v = -1.0
+        if not 0 < v < 0.5:
+            raise ValueError(f"--sigma-vt: '{u}' is not a spread between 0 and 0.5 V (e.g. 20mV or 20mV,15mV)")
+        out.append(v)
+    if len(out) > 2:
+        raise ValueError("--sigma-vt: give one value, or two (n, p)")
+    return out[0], out[-1]
+
+
 def vtc(tn: Table, tp: Table, vdd: float, ratio: float = 1.0, vin=None, step: float = 0.005):
     """Inverter output and current along V_in: (vin, vout, i_sc) with i_sc in uA per um of W_n
     (W_p = ratio x W_n)."""
