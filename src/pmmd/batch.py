@@ -312,6 +312,7 @@ def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> l
 
     from .cli import figure
     from .doping_plots import STYLES
+    from .plotting import colour
     curves = []
     for r in results:
         d = out / r["variant"]
@@ -332,7 +333,7 @@ def _tradeoff_plot(results: list[dict], out: pathlib.Path, keep_open: bool) -> l
     fig, ax = plt.subplots(figsize=ieee.figsize(1.3, 0.85))
     target = None
     for k, (name, a, fq) in enumerate(curves):
-        color, ls = plt.get_cmap("tab10")(k % 10), STYLES[(k // 10) % 4]
+        color, ls = colour(k), STYLES[(k // 12) % 4]
         ax.semilogx(a[:, 1], a[:, 2], color=color, ls=ls, lw=0.9, label=name)
         if "i_off" in fq and "i_on" in fq:
             ax.plot(fq["i_off"], fq["i_on"], "o", color=color, ms=3)
@@ -360,8 +361,7 @@ def plots(results: list[dict], out: pathlib.Path, keep_open: bool, view=None) ->
     from .cli import above_floor, figure, mark_floor
     import numpy as np
     plt, ieee = figure()
-    cmap = plt.get_cmap("tab10")
-    color = lambda k: cmap(k % 10)                       # noqa: E731 - one colour per variant
+    from .plotting import colour as color                # one colour per variant
     ok = [r["variant"] for r in results if r["rc"] in (0, 3) and (out / r["variant"] / "doping.csv").exists()]
     files = []
     variants = []

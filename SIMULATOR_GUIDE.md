@@ -2150,7 +2150,8 @@ are not changed). `export PMMD_SHOW_WIDTH=1600` sets another width, e.g. for a l
 ### Figure formats
 
 Every figure is saved as PNG; `--format` adds vector copies next to it, for papers, slides and
-the thesis. `--dpi` sets the PNG resolution.
+the thesis. `--dpi` sets the PNG resolution. The figures look like OriginLab Origin graphs (Arial, framed, a symbol
+per curve); `--plot-style ieee`, or `export PMMD_STYLE=ieee` for every run, gives the IEEE style.
 
 ```bash
 pmmd design --format pdf,svg            # design.png + design.pdf + design.svg (also doping.*)

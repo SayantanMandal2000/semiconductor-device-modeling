@@ -108,9 +108,9 @@ def _cuts(v: Variant, cut_depth: float):
 
 
 def _style(k: int, n: int, name: str, view: View, ref: str | None):
-    import matplotlib.pyplot as plt
-    color = plt.get_cmap("tab10")(k % 10)
-    st = dict(color=color, ls=STYLES[(k // 10) % 4], lw=0.9)
+    from .plotting import colour
+    color = colour(k)
+    st = dict(color=color, ls=STYLES[(k // 12) % 4], lw=0.9)
     if name == ref:
         st.update(color="k", ls="-", lw=1.3)
     if view.highlight:

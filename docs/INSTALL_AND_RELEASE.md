@@ -38,7 +38,7 @@ flowchart LR
     SRC["mosfet branch<br/>or tag mosfet-vX.Y.Z"] --> WHL["wheel<br/>pmmd-X.Y.Z-py3-none-any.whl"]
     WHL --> PKG["package pmmd<br/>models, solvers, CLI"]
     WHL --> DECKS["pmmd/decks/<br/>doping_types.yaml<br/>doping_variants.yaml<br/>grid_check.yaml<br/>profiles/*.csv"]
-    WHL --> STYLE["pmmd/plotting/<br/>ieee.mplstyle"]
+    WHL --> STYLE["pmmd/plotting/<br/>origin.mplstyle"]
     WHL --> CMD["commands<br/>pmmd, pmmd-sim (old name)"]
     WHL --> DEPS["needs: numpy, scipy,<br/>matplotlib, pyyaml"]
 ```
@@ -47,7 +47,7 @@ flowchart LR
 |---|---|---|
 | Python package `pmmd` | `site-packages/pmmd/` | the course models and the simulator |
 | Example decks | `site-packages/pmmd/decks/` | found by name from any folder (section 4) |
-| Plot style | `site-packages/pmmd/plotting/ieee.mplstyle` | IEEE-style figures |
+| Plot style | `site-packages/pmmd/plotting/origin.mplstyle`, `ieee.mplstyle` | figures that look like Origin graphs (default), or IEEE style |
 | Commands | `pmmd`, `pmmd-sim` | `pmmd-sim` prints a notice, then runs `pmmd` |
 | Dependencies | installed by pip | numpy, scipy, matplotlib, pyyaml |
 

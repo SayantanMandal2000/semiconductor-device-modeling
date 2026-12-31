@@ -188,6 +188,9 @@ def add_figure_args(o) -> None:
                         "(default: $PMMD_FORMAT, else PNG only)")
     o.add_argument("--dpi", type=positive, default=None,
                    help="resolution of the PNG figures (default: $PMMD_DPI, else the style's)")
+    o.add_argument("--plot-style", choices=("origin", "ieee"), default=None,
+                   help="look of the figures: origin (like OriginLab Origin) or ieee (default: $PMMD_STYLE, "
+                        "else origin)")
 
 
 def add_animate_args(s) -> None:
@@ -711,10 +714,10 @@ def write_doping(d: pathlib.Path, a, show: bool = True) -> None:
         ax[k].semilogy(pos, np.maximum(cut[1], 1e10), label="$N_A$")
         ax[k].set_ylim(1e14, 1e21); ax[k].set_xlabel(lab); ax[k].legend(fontsize=5)
     ax[1].set_ylabel(r"concentration (cm$^{-3}$)")
-    ax[1].set_title(f"(c) vertical, channel centre x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
+    ax[1].set_title(f"(c) mid-channel, x = {m.x[i] * 1e7:.0f} nm", fontsize=6)
     ax[2].axvspan((m.xs - m.ov) * 1e7, (m.xd + m.ov) * 1e7, color="0.85", lw=0, zorder=0, label="gate")
     ax[2].legend(fontsize=5)
-    ax[2].set_title(f"(d) lateral, at the surface: $L_{{gate}}$ = {m.gate_length * 1e7:.0f} nm, "
+    ax[2].set_title(f"(d) surface: $L_{{gate}}$ {m.gate_length * 1e7:.0f} nm,\n"
                     f"$L_{{met}}$ = {lmet * 1e7:.1f} nm", fontsize=6)
     fig.tight_layout(); save_fig(fig, d / "doping.png")
     if not show or not SHOW.get("backend"):      # with --show the figure stays open in its own window
@@ -872,9 +875,9 @@ def figure():
     if not SHOW.get("backend"):
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from .plotting import ieee
-    ieee.use()
-    return plt, ieee
+    from . import plotting
+    plotting.use()
+    return plt, plotting.ieee                        # ieee: the column widths, for both styles
 
 
 def small_signal_table(vgs, id_, qg, vds):
@@ -1964,10 +1967,10 @@ def _cv_compare(a) -> int:
         plt, ieee = figure()
         fig, ax = plt.subplots(2, 2, figsize=ieee.figsize(2, 0.75))
         ax = ax.ravel()
-        cmap = plt.get_cmap("tab10" if len(runs) <= 10 else "tab20")
+        from .plotting import colour as cmap
         rr = ref["r"]
         for k, x in enumerate(runs):                # a colour per variant; solid QS, dashed HF everywhere
-            r, col = x["r"], cmap(k % cmap.N)
+            r, col = x["r"], cmap(k)
             is_ref = k == 0
             st = dict(color=col, ls="-", lw=1.8 if is_ref else 0.9, zorder=5 if is_ref else 3)  # reference on top
             ax[0].plot(r["vg"], r["c_qs"] / uf, label=x["label"] + (" (reference)" if is_ref else ""), **st)
@@ -2978,7 +2981,7 @@ def cmd_bands(a) -> int:
         frame(show, axz, axv, axl)
         fig.suptitle(f"L = {a.L * 1e7:g} nm, {stack_text(layers)}   solid: $E_c$, $E_v$ (thin: dielectric); "
                      "dashed: $E_{Fn}$; thick: gate $E_F$; dotted: $E_{Fp}$", fontsize=6)
-        fig.tight_layout(); save_fig(fig, d / "bands.png")
+        fig.tight_layout(); fig.pmmd_plain = True; save_fig(fig, d / "bands.png")
         if a.animate:
             allz = np.concatenate([np.r_[r[0]["Ec"], r[0]["Ev"], r[0]["Ec_ox"], r[0]["Ev_ox"], r[0]["EFgate"]]
                                    for _, _, r in res])
@@ -3652,9 +3655,10 @@ def main(argv: list[str] | None = None) -> int:
     SHOW.clear()
     ARGV[:] = argv
     import os
-    env_before = {k: os.environ.get(k) for k in ("PMMD_FORMAT", "PMMD_DPI")}
+    env_before = {k: os.environ.get(k) for k in ("PMMD_FORMAT", "PMMD_DPI", "PMMD_STYLE")}
     from .plotting import save as figsave
-    figsave.configure(getattr(args, "format", None), getattr(args, "dpi", None))
+    figsave.configure(getattr(args, "format", None), getattr(args, "dpi", None),
+                      getattr(args, "plot_style", None))
     from .plotting import show as display
     if getattr(args, "no_plot", True) is False and display.wanted(args.show):
         SHOW["backend"], SHOW["reason"] = display.pick_backend()

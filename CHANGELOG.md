@@ -25,6 +25,11 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Changed: figures look like Origin graphs
+- Every figure of `pmmd` and of the notebooks: Arial, black frame with ticks outwards and minor ticks, Origin's colours, a
+  symbol per curve, and room for the legend. `--plot-style ieee` or `PMMD_STYLE=ieee` gives the former IEEE look.
+- Notebook part 6, chapter 29: how the simulator works (finite volumes, Scharfetter-Gummel, Newton, Gummel loop, checks).
+
 ### Added: notebook chapters 25-28
 - 25 quantum confinement and poly depletion, 26 gate leakage, 27 GIDL and SRH, 28 self-heating: derivations, checks
   against exact or independent results, figures. Chapter 24: worked example, a p-MOSFET that lasts 10 years.

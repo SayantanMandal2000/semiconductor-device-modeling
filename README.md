@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **19 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
+| **20 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects → the simulator |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **120 figures** | IEEE-style |
+| **124 figures** | in the style of Origin graphs |
 
 ## The MOSFET story
 
@@ -32,6 +32,7 @@ or against an independent numerical solution.
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
 | [5 Real-device effects](notebooks/5_real_device_effects/) | 23–28 | What does a real transistor do that the ideal one does not: spread, aging, confinement, leakage, heat? |
+| [6 The simulator](notebooks/6_simulator/) | 29 | How does a computer solve a transistor? |
 
 ## Device simulator: `pmmd`
 
@@ -141,12 +142,12 @@ d.drain_current() * 100                            # 670.9 uA/um
 ├── src/pmmd/decks/       example decks shipped in the package: doping_types.yaml (library),
 │                         doping_variants.yaml (batch deck), profiles/ (pmmd decks lists them)
 ├── notebooks/            1_mos_gate · 2_long_channel_mosfet · 3_short_channel_mosfet · 4_multigate_mosfet ·
-│                         5_real_device_effects
+│                         5_real_device_effects · 6_simulator
 ├── tests/                physical limits, solver convergence, reference values
 ├── tb/                   pmmd regression testbench: cases.yaml, run_tb.py
 ├── ci/                   common.cfg: shared settings for premerge and the CI workflows
 ├── scripts/              premerge.sh, run_notebooks.py
-├── figures/              IEEE-style figures used by the derivation pages
+├── figures/              Origin-style figures used by the derivation pages
 ├── docs/simulator/img/   plots used by the simulator guide
 ├── docs/INSTALL_AND_RELEASE.md   install without cloning, releases, PyPI, troubleshooting
 ├── patches/              git format-patch files of the renaming changes, with an index (README)

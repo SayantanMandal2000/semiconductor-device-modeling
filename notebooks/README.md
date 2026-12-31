@@ -1,6 +1,6 @@
 # Notebooks
 
-The MOSFET story in five parts, from the gate stack to the effects of real devices. Chapter numbers 10–22 match the original course numbering, so they line up with the course book on the `main` branch.
+The MOSFET story in six parts, from the gate stack to the program that solves the whole transistor. Chapter numbers 10–22 match the original course numbering, so they line up with the course book on the `main` branch.
 
 | Part | Chapters | Topic |
 |---|---|---|
@@ -9,8 +9,9 @@ The MOSFET story in five parts, from the gate stack to the effects of real devic
 | [3 Short-channel MOSFET](3_short_channel_mosfet/) | 18–21 | scaling, 2D electrostatics, DIBL, V_t roll-off, velocity saturation |
 | [4 Multi-gate MOSFETs](4_multigate_mosfet/) | 22 | double gate / FinFET, natural length |
 | [5 Real-device effects](5_real_device_effects/) | 23–28 | random dopants, aging (BTI, hot carriers), quantum confinement and poly depletion, gate leakage, GIDL and SRH, self-heating |
+| [6 The simulator](6_simulator/) | 29 | finite volumes, Scharfetter–Gummel, Newton, Gummel loop, checks |
 
-Planned: more of **5 Real-device effects** (inversion-layer mobility, series resistance) and **6 MOSFET simulator** (2D drift-diffusion I–V).
+Planned: inversion-layer mobility and the p-MOSFET, the CMOS inverter, process variation, series resistance and compact models.
 
 Each chapter folder has a `.md` page with the full derivation and plots (readable on GitHub) next to its notebook. Notebook outputs are stripped before commit; to run them:
 

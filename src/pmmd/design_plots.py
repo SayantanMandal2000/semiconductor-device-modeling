@@ -36,6 +36,10 @@ def design_figure(_out, entries, title: str = ""):
     fig, axs = plt.subplots(2, 4, figsize=ieee.figsize(2, 0.62))
     ax = axs.ravel()
     many = len(entries) > 1
+
+    def look(color, j):
+        """Curve j of a device: one device: a colour each; several: the colour of the device and a line style."""
+        return dict(color=color, ls=STYLES[(j - 1) % 4]) if many else dict(color=f"C{(j - 1) % 8}", ls="-")
     for folder, label, color in entries:
         folder = pathlib.Path(folder)
         tag = f"{label}, " if many else ""
@@ -43,19 +47,19 @@ def design_figure(_out, entries, title: str = ""):
         if d is not None:
             for j in (1, 2):
                 vds = h[j].rsplit("_", 1)[-1]
-                kw = dict(color=color, ls=STYLES[j - 1], label=f"{tag}{vds}")
+                kw = dict(**look(color, j), label=f"{tag}{vds}")
                 ax[0].semilogy(d[:, 0], np.where(d[:, j] > 1e-9, d[:, j], np.nan), **kw)   # no floor plateau
                 ax[1].plot(d[:, 0], d[:, j], **kw)
         h, d = _read(folder / "idvd.csv")
         if d is not None:
             for j in range(1, d.shape[1]):
-                ax[2].plot(d[:, 0], d[:, j], color=color, ls=STYLES[(j - 1) % 4],
+                ax[2].plot(d[:, 0], d[:, j], **look(color, j),
                            label=f"{tag}{h[j].rsplit('_', 1)[-1]}")
         h, d = _read(folder / "gds.csv")
         if d is not None:
             for j in range(1, d.shape[1]):
                 ok = d[:, 0] > 0.04
-                ax[5].semilogy(d[ok, 0], np.maximum(d[ok, j], 1e-6), color=color, ls=STYLES[(j - 1) % 4])
+                ax[5].semilogy(d[ok, 0], np.maximum(d[ok, j], 1e-6), **look(color, j))
         h, d = _read(folder / "small_signal.csv")
         if d is not None:
             from .replot import n_name
