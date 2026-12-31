@@ -339,8 +339,29 @@ Not modelled: gate leakage current (the point of high-k; no tunnelling model her
 mobility loss from remote phonon and Coulomb scattering in high-k stacks (lower `--mu0` to
 mimic it), Fermi-level pinning and dipoles that shift V_FB with high-k (use `--phi-m`),
 charge trapped in the bulk of the high-k (`--qf` puts charge at the Si interface only),
-quantum confinement of the inversion layer (the electrical thickness CET is larger than EOT by
-about 0.3–0.4 nm in real devices).
+Quantum confinement of the inversion layer (the electrical thickness CET is larger than EOT by
+about 0.3–0.4 nm in real devices) is off by default: `--quantum` adds it.
+
+### Quantum confinement and poly gates: `--quantum`, `--poly-doping`
+
+Both options work in every device command (`idvg`, `idvd`, `extract`, `design`, `sweep`, `maps`,
+`ac`, `inverter`, `variation`, `cv`, ...), for n- and p-MOSFETs. Without them nothing changes.
+
+- `--quantum`: density-gradient correction of electrons and holes along every vertical line of the
+  2D grid, coupled to Poisson and the current. The charge peaks about 1 nm below the oxide.
+- `--poly-doping 1e20`: the n+ / p+ poly gate depletes. A metal gate with it is refused.
+- [`pmmd quantum`](#514-quantum-everything-with-and-without) runs everything with and without.
+
+For the commands it does not run, do the two cases yourself (`pmmd inverter --quantum`, or a `batch`
+deck with the variants `classical: {}` and `quantum: {quantum: true}`). `--poly-doping` cannot be
+combined with a tuned work function (`--vt-target`, and `inverter` without `--default-gates`):
+a poly gate has a fixed one.
+
+Checked: at mid-channel of a long device the inversion charge is that of the 1D solver of `cv`
+(itself checked against Schrödinger–Poisson) within 2 mV of gate voltage, 1e17–5e18 doping.
+Limits: confinement is normal to the oxide only (no source–drain tunnelling, which matters below
+~10 nm), it fades out between 10 and 15 nm depth, and the poly charge is 1D (no gate-edge fringing).
+The mobility parameters stay the same; recalibrate `--mu0` / `--ecrit` if you fit measured I-V.
 
 ### p-MOSFET: `--type p`
 
@@ -1177,6 +1198,7 @@ there the design variables are explicit options and so win over the type's optio
 | `idvd` | output curves I_D-V_DS | idvd.csv/png, gds.csv | 25 s |
 | `extract` | V_t, SS, DIBL, I_on, I_off, g_m, C_gg, f_T | figures_of_merit.csv, extract.png | 55 s |
 | `design` | every design curve + figures of merit incl. g_ds, gain (see [5.3b](#53b-design-every-design-curve-in-one-run)) | design.png, idvg/idvd/gds/small_signal.csv | 3–4 min |
+| `quantum` | every characteristic and spec with and without quantum confinement (see [5.14](#514-quantum-everything-with-and-without)) | quantum_compare.csv, characteristics.png, channel.png, one folder per variant | 4–5 min; 8 min with `--poly-doping` |
 | `sweep` | figures of merit versus one parameter | sweep.csv/png | 1 min/value |
 | `maps` | 2D maps (potential, n, p, field, current with flow lines, φ_n, E_c, doping); cutlines; GIF | maps.png, fields.npz, cut_*.csv, cuts.png | 15 s |
 | `bands` | band diagrams through the gate stack and along the channel, several biases; GIF | bands.png, bands_*.csv | 5 s |
@@ -1846,9 +1868,42 @@ pmmd cv --quantum --measured wafer.csv --measured-freq qs --fit eot,phi_m,na
   electrons and 20 % for holes (the largest errors at 1e17, where they are 5–7 mV).
 
 **Limits.** Boltzmann statistics (Fermi–Dirac adds a little to CET at high field), the quantum
-correction is in the silicon only (the poly side is classical), quantum and poly depletion only in
-`cv` (not yet in the 2D I–V commands), uniform poly doping, no gate leakage (very leaky thin
+correction is in the silicon only (the poly side is classical), uniform poly doping, no gate leakage (very leaky thin
 stacks distort measured C–V), no deep depletion, a uniform D_it neutral at midgap.
+
+### 5.14 `quantum`: everything with and without
+
+```bash
+pmmd quantum --show                          # classical against quantum
+pmmd quantum --poly-doping 1e20 --show       # ... and quantum + poly depletion
+pmmd quantum --type p --L 60nm --tox 1.5nm   # any device options, n or p
+```
+It simulates the same device in each case and prints one table (100 nm nMOS, 2 nm SiO₂, 1e18):
+
+| | classical | quantum | quantum + poly 1e20 |
+|---|---|---|---|
+| V_t (linear) | 0.133 V | +79 mV | +101 mV |
+| SS (linear) | 72.9 mV/dec | +2.9 | +3.9 |
+| DIBL | 24.0 mV/V | +4.6 | +6.6 |
+| I_on | 671 µA/µm | −25 % | −34 % |
+| I_off | 2.98e-3 µA/µm | −88 % | −93 % |
+| g_m,max | 1239 µS/µm | −14 % | −23 % |
+| C_gg | 1.59 fF/µm | −13 % | −21 % |
+| f_T | 124 GHz | −2 % | −3 % |
+
+The full table also has g_ds, gain, g_mb, C_gs, C_gd, inversion density, charge depth, effective
+field and mobility, V_FB, CET and T_inv. For the p-MOSFET the shift is larger (+122 mV) because
+holes are lighter normal to the oxide and sit deeper.
+
+- `characteristics.png`: I_D–V_GS (log, linear), I_D–V_DS, g_m, g_m/I_D, g_ds, C_gg, f_T.
+- `channel.png`: carriers and band edge against depth, gate C–V, carriers and velocity along the
+  channel, and the change of I_D in % against V_GS.
+- `quantum_compare.csv`: the table with full precision; each variant's curves are in its folder.
+- Most of the I_on loss is the higher V_t, and I_off falls for the same reason. For equal V_t use
+  `--vt-target 0.3` (tunes the metal gate of each variant): what is left is the lower C.
+- The V_t shift gets smaller in short channels (off state, V_DS = 50 mV: 74 mV at 100 nm, 61 mV at
+  60 nm): the source and drain hold part of the depletion charge, so the vertical field is weaker.
+- `-j` sets how many variants run at once (default: one per core).
 
 ## 6. ADE-style session
 

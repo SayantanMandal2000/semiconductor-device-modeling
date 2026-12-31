@@ -4332,6 +4332,56 @@ cases:
       row: 7
       expected: 0.329
       abs: 0.003
+- id: idvg_quantum_poly
+  tags:
+  - smoke
+  - quantum
+  description: 'I_D-V_GS with quantum correction and poly depletion (2D): the options reach the solver'
+  args:
+  - idvg
+  - --quantum
+  - --poly-doping
+  - 1e20
+  - --vgs
+  - 0.8,1.0
+  - --vds
+  - '0.05'
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'poly gate 1e+20 cm^-3, quantum'
+  - csv_value:
+      file: idvg.csv
+      column: ID_uA_per_um_VDS_0.05V
+      row: -1
+      expected: 117
+      rel: 0.03
+- id: quantum_compare
+  tags:
+  - regression
+  - quantum
+  description: 'pmmd quantum: all characteristics with and without, 60 nm, short sweeps'
+  args:
+  - quantum
+  - --L
+  - 60nm
+  - --von
+  - '0.8'
+  - --vg-min
+  - '0'
+  - --vg-step
+  - '0.1'
+  - --vds-sat
+  - '0.5'
+  - --vgs-out
+  - '0.8'
+  checks:
+  - exit_code: 0
+  - stdout_contains: 'V_t (linear)'
+  - stdout_contains: 'Capacitance and speed'
+  - files:
+    - characteristics.png
+    - channel.png
+    - quantum_compare.csv
 - id: cv_fit_needs_data
   tags:
   - smoke

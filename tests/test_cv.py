@@ -338,18 +338,21 @@ class SchrodingerPoisson(cv.MOSCap):
     BANDS = {True: ((0.916, 0.19, 2), (0.19, 0.417, 4)), False: ((0.291, 0.433, 1), (0.200, 0.169, 1))}
     ratio = None                                       # quantum / classical density
 
+    majority = False                                   # quantize the majority carriers (accumulation)
+
     def _carriers(self, psi):
         n, p = super()._carriers(psi)
         if self.ratio is not None:
-            n, p = (n * self.ratio, p) if self.p_body else (n, p * self.ratio)
+            n, p = (n * self.ratio, p) if self.p_body != self.majority else (n, p * self.ratio)
         return n, p
 
     def _ratio(self, psi):
+        electrons = self.p_body != self.majority
         from scipy.linalg import eigh_tridiagonal
         zmax = 25e-7
         z = np.linspace(0, zmax, 1001)[1:-1]
-        h, cl = z[1] - z[0], (-psi if self.p_body else psi)            # potential energy, eV
-        u, bands = np.interp(z, self.y, cl), self.BANDS[self.p_body]
+        h, cl = z[1] - z[0], (-psi if electrons else psi)              # potential energy, eV
+        u, bands = np.interp(z, self.y, cl), self.BANDS[electrons]
         tot, dens = sum(g * md * mz ** 0.5 for mz, md, g in bands), 0.0
         for mz, md, g in bands:
             t = cv.HB2_2M0 / mz / h ** 2
@@ -394,6 +397,18 @@ def test_density_gradient_matches_schrodinger_poisson(p_body, na):
     assert abs(qm.tinv(vq) - t_sp) < 0.06e-7
     assert abs((vq - vc) / (vs - vc) - 1) < 0.25
     assert qm.centroid(qm.solve(vq + sg)) == pytest.approx(sp.centroid(sp.solve_sp(vs + sg)), rel=0.10)
+
+
+@pytest.mark.parametrize("p_body", [True, False], ids=["holes", "electrons"])
+def test_density_gradient_in_accumulation(p_body):
+    """C/C_ox 0.5, 1 and 2 V into accumulation within 0.02 of Schroedinger-Poisson (classical: 0.1-0.17 off)."""
+    qm, sp = qm_cap(p_body=p_body, quantum=True), qm_cap(cls=SchrodingerPoisson, p_body=p_body)
+    sp.majority = True
+    for ov in (0.5, 1.0, 2.0):
+        v = qm.v_fb() + (-ov if p_body else ov)
+        q_g = [sp.cox * (x[0] - x[1]) for x in (sp.solve_sp(v - 0.005), sp.solve_sp(v + 0.005))]
+        c = (q_g[1] - q_g[0]) / 0.01 / sp.cox
+        assert abs(qm.c_at(v)[0] / qm.cox - c) < 0.02 and qm_cap(p_body=p_body).c_at(v)[0] / qm.cox - c > 0.09
 
 
 def test_quantum_off_is_default_and_classical_limit():

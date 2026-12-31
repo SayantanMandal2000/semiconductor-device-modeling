@@ -360,16 +360,21 @@ def test_implant_vt_shift_theory(check):
 
 @pytest.mark.slow
 def test_stalled_gummel_point_is_accepted(check):
-    """Punch-through stopper, V_GS = 1 V, V_DS = 0.9 V: phi_n wobbles by ~1 mV at a node with
-    n ~ 1e3 cm^-3 in the reverse-biased drain junction, so max |d phi_n| never reaches 1e-6 V.
-    The drain current is constant, so the point is accepted as converged (stalled)."""
+    """An update that never falls below the tolerance while the drain current is constant is accepted as
+    converged (stalled). Punch-through stopper, V_GS = 1 V, V_DS = 0.9 V: this point used to stall by
+    itself (a ~1 mV wobble at the drain junction) and now converges, so the stall is forced with a
+    tolerance below the round-off; the current must be the same."""
     d = DD2D(L=100 * NM, hc=2 * NM, vsat=1e7, doping=[doping.parse("gauss:p:9e12:45nm:10nm")])
     for v in np.arange(0, 0.851, 0.05):
         d.solve_dd(1.0, round(float(v), 3))
     i85 = d.drain_current() * 100
     d.solve_dd(1.0, 0.9)
+    assert d.converged and not d.stalled and d.splits == 0
+    full = d.drain_current() * 100
+    d.solve_dd(1.0, 0.9, tol=1e-30)
     assert d.converged and d.stalled and d.splits == 0
     i90 = d.drain_current() * 100
+    check("I_D of the stalled point", i90, full, rel=2e-5, unit="uA/um")
     d.solve_dd(1.0, 0.95)
     assert d.converged and not d.stalled
     check("I_D at the stalled point lies between its neighbours", i90, (i85 + d.drain_current() * 100) / 2,

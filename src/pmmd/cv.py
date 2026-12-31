@@ -39,16 +39,10 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from .constants import CHI_SI, EPS0, EPS_SI, Q
+from .quantum import DG_MN, DG_MP, HB2_2M0, PHI_BN, PHI_BP, dg_coefficients  # noqa: F401
 
 K_SIO2 = 3.9
 FF_PER_UM2 = 1e-7            # 1 fF/um^2 = 1e-7 F/cm^2
-
-# density gradient: hbar^2 / (2 m0 q) in V cm^2, masses normal to the (100) surface, and the decay
-# length of the carriers into SiO2 (mass 0.4 m0; barriers 3.1 eV electrons, 4.5 eV holes). The two
-# masses are set once against self-consistent Schroedinger-Poisson (all valleys / hole bands)
-HB2_2M0 = 0.0380998e-14
-DG_MN, DG_MP = 0.70, 0.25
-M_OX, PHI_BN, PHI_BP = 0.4, 3.1, 4.5
 
 
 @dataclass
@@ -205,8 +199,7 @@ class MOSCap:
     #   at the oxide  (sqrt n)' = sqrt n / lam,  lam = x_p m_ox / m,  x_p = hbar / sqrt(2 m_ox Phi_B)
     # Classical limit b -> 0: w_n = psi, w_p = -psi. The poly gate stays classical.
     def _dg(self, mass, barrier):
-        lam = np.sqrt(HB2_2M0 / (M_OX * barrier)) * M_OX / mass
-        return HB2_2M0 / mass, lam
+        return dg_coefficients(mass, barrier)
 
     def _system_q(self, X, vg, frozen: bool = False):
         """Residual (n_nodes x 3) and the Jacobian bands (solve_banded (3, 3)) of the coupled

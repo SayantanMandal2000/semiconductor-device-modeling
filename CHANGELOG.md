@@ -15,6 +15,22 @@ inverter (`pmmd inverter`: VTC, V_M, noise margins, gain, short-circuit current,
 sizing), C-V of the gate with calibration to measured data (`pmmd cv`), n and p runs overlaid
 by `pmmd plot`.
 
+### Added: quantum confinement and poly depletion in 2D
+- `--quantum` and `--poly-doping N` in every device command, n- and p-MOSFET: density gradient along
+  the vertical grid lines, coupled in the Gummel loop; exact 1D poly charge as the gate boundary.
+  Off by default: results without the options do not change. Inversion charge within 2 mV of the
+  1D solver of `pmmd cv`.
+- `pmmd quantum`: every characteristic and spec with and without (and with poly depletion), side by
+  side: table with changes, characteristics.png, channel.png, quantum_compare.csv.
+- `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
+  setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
+
+### Fixed: zigzag of density and velocity near the drain
+- In saturation the electron density and velocity alternated from node to node in the last nm before
+  the drain (velocity up to 35 % above v_sat with `--quantum`, 3 % without). The driving force of the
+  velocity saturation is now a second-order upstream average. Currents change by less than 0.15 %
+  at 100 nm and up to 1 % at 30 nm (1-2 nm grid), and converge to the same values on finer grids.
+
 ### Added: C-V of the MOS gate (`pmmd cv`)
 - Quantum correction: `--quantum` (density gradient, electrons and holes, oxide penetration); off by
   default. On 2 nm SiO2 at 1e18: T_inv +0.24 nm, V_t +87 mV, charge centred 1.3 nm deep. Checked

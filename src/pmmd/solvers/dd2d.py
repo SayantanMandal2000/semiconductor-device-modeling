@@ -28,7 +28,8 @@ Mobility (``mobility=``), evaluated on every edge and lagged by one Gummel itera
                 mu = mu_low / [1 + (E_perp / E_c)^nu]
     "full"      Caughey-Thomas mu_low and the vertical-field degradation
 followed, when ``vsat`` is given, by velocity saturation along the edge,
-    mu = mu / [1 + (mu F_par / v_sat)^beta]^(1/beta),  F_par = |d phi_n / dx|.
+    mu = mu / [1 + (mu F_par / v_sat)^beta]^(1/beta),  F_par = |d phi_n / dx|
+(averaged over neighbouring upstream edges, see _driving_force).
 E_perp is |d psi / dy| in the silicon (one-sided at the interface), applied to the
 lateral (x) edges that carry the channel current.
 
@@ -186,6 +187,24 @@ class DD2D(MOS2D):
         E[:, j0:] = np.abs(np.gradient(psi[:, j0:], self.y[j0:], axis=1))
         return E
 
+    def _driving_force(self, phin_flat):
+        """Slope of phi_n along every edge (V/cm) for the velocity saturation. On the lateral edges
+        it is averaged with the two edges upstream (where the electrons come from), weights
+        3/4, 1/2, -1/4: second-order accurate, and exactly zero for a node-to-node zigzag. With the
+        slope of the edge alone, mu ~ v_sat / F fixes only a mean of the densities at its two ends in
+        saturation, so the steep rise at the drain junction launched a zigzag of n and v into the
+        channel."""
+        g = (phin_flat[self._eb] - phin_flat[self._ea]) / self._eh
+        G = g[: self._n_xedges].reshape(self.nx - 1, -1)
+        if G.shape[0] < 3:
+            return g
+        left = np.vstack([G[:1], G[:1], G])               # left[2 + i] = G[i]
+        right = np.vstack([G, G[-1:], G[-1:]])
+        up = np.where(G >= 0, 0.75 * G + 0.5 * left[1:-1] - 0.25 * left[:-2],
+                      0.75 * G + 0.5 * right[1:-1] - 0.25 * right[2:])
+        g[: self._n_xedges] = np.where(up * G > 0, up, 0.0).ravel()
+        return g
+
     def _edge_mobility(self, phin_flat, psi=None):
         mu = self._low_field_mobility().copy()
         if self.mobility in ("field", "full") and psi is not None:
@@ -196,7 +215,7 @@ class DD2D(MOS2D):
         if self.vsat is None:
             return mu
         vsat = self.vsat * self._temperature_factors()[1]
-        F = np.abs(phin_flat[self._eb] - phin_flat[self._ea]) / self._eh
+        F = np.abs(self._driving_force(phin_flat))
         return mu / (1 + (mu * F / vsat) ** self.beta) ** (1 / self.beta)
 
     def _edge_currents(self, psi_flat, n_flat, mu):
@@ -269,14 +288,19 @@ class DD2D(MOS2D):
         quiet: list[float] = []
         for it in range(maxit):  # noqa: B007
             psi_prev = psi
+            dlam = 0.0
+            if s.quantum and psi is not None:
+                dlam = s.update_quantum(psi, phin)
             psi = s._solve(VG, VDS, phin, psi)
             dpsi = np.inf if psi_prev is None else float(np.max(np.abs(psi - psi_prev)))
             mu = s._edge_mobility(phin.ravel(), psi)
-            n = s._solve_continuity(psi, VDS, mu)
-            new = psi - s.vt * np.log(n / s.ni)
+            n = s._solve_continuity(psi + s.lam_n, VDS, mu)
+            new = psi + s.lam_n - s.vt * np.log(n / s.ni)
             new[~s._si_nodes] = 0.0
             dphi = new - phin
             step = np.max(np.abs(dphi[s._si_nodes]))
+            if s.quantum:                    # lam was taken at the previous psi: both must have settled
+                step = max(step, dlam, dpsi)
             dphi = np.clip(dphi, -0.1, 0.1)
             phin = phin + (damp if step > 10 * tol else 1.0) * dphi
             if LOG.isEnabledFor(logging.DEBUG):
@@ -387,7 +411,7 @@ class DD2D(MOS2D):
     def _current(self, psi, n, mu, at: str = "source") -> float:
         """Terminal current (A/cm) for a given potential, electron density and edge mobility."""
         s = self
-        Jab = s._edge_currents(psi.ravel(), n.ravel(), mu) * s._ew
+        Jab = s._edge_currents((psi + s.lam_n).ravel(), n.ravel(), mu) * s._ew
         out_, in_ = s._contact_edges[at]
         flow_in = np.sum(Jab[in_]) - np.sum(Jab[out_])
         return float(flow_in if at == "source" else -flow_in)
@@ -408,7 +432,7 @@ class DD2D(MOS2D):
         i = int(np.clip(np.searchsorted(s.x, x) - 1, 0, s.nx - 2))       # edge column i -- i+1
         ncol = s.ny - s.j0
         k = np.arange(i * ncol, (i + 1) * ncol)                         # x-edges of column i, rows j0..
-        J = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)[k] * s._ew[k]
+        J = s._edge_currents((s.psi + s.lam_n).ravel(), s.n.ravel(), s._mu)[k] * s._ew[k]
         y = s.y[s.j0:] - s.y[s.j0]
         J = J * (1.0 if J.sum() >= 0 else -1.0)                         # along the net flow
         Ipos = np.maximum(J, 0.0)
@@ -424,7 +448,7 @@ class DD2D(MOS2D):
         negative in an n-MOSFET in the on state)."""
         s = self
         ns = s.ny - s.j0
-        je = s._edge_currents(s.psi.ravel(), s.n.ravel(), s._mu)
+        je = s._edge_currents((s.psi + s.lam_n).ravel(), s.n.ravel(), s._mu)
         jx_e = je[: s._n_xedges].reshape(s.nx - 1, ns)
         jy_e = je[s._n_xedges:].reshape(s.nx, ns - 1)
         jx = np.zeros((s.nx, s.ny)); jy = np.zeros((s.nx, s.ny))
@@ -439,7 +463,7 @@ class DD2D(MOS2D):
         (phi_p = V_B): p = n_i exp((V_B - psi) / V_t); zero in the oxide."""
         s = self
         vb = s.VB if s.VB is not None else s.vb
-        return np.where(s.si, s.ni * np.exp(np.clip((vb - s.psi) / s.vt, -700, 700)), 0.0)
+        return np.where(s.si, s.ni * np.exp(np.clip((vb - s.psi + s.lam_p) / s.vt, -700, 700)), 0.0)
 
     def continuity_error(self) -> float:
         """Relative current-continuity error |I_source - I_drain| / max(|I_source|, |I_drain|).

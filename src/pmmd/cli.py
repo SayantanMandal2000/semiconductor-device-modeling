@@ -245,6 +245,13 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--dit", type=nonneg, default=0.0,
                    help="interface-trap density, cm^-2 eV^-1 (uniform, neutral at midgap; default 0). "
                         "Raises SS by about q Dit / C_ox and V_t by about q Dit phi_F / C_ox")
+    g.add_argument("--quantum", action=argparse.BooleanOptionalAction, default=False,
+                   help="quantum confinement of the carriers (density gradient): the charge peaks ~1 nm below the "
+                        "oxide, so |V_t| rises and C and I_D fall; default: classical. 'pmmd quantum' compares both")
+    g.add_argument("--poly-doping", type=float, default=None, metavar="N",
+                   help="poly-silicon gate doping, cm^-3 (e.g. 1e20): the n+ or p+ poly gate depletes; without it "
+                        "every gate is an ideal metal (default). Needs an n+poly / p+poly gate (the default gate "
+                        "is one)")
     g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
     g.add_argument("--vbs", type=float, default=0.0,
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
@@ -453,7 +460,10 @@ def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
     _no_templates(a)
     layers = gate_layers(a)
-    return dict(L=a.L, stack=[(k, th) for _, k, th in layers], Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T,
+    # cv --variant may set a metal gate under a common --poly-doping; everywhere else that is an error
+    pn, pt = poly_gate(a, strict=getattr(a, "command", None) != "cv")
+    return dict(quantum=getattr(a, "quantum", False), poly_n=pn, poly_type=pt if pn else None,
+                L=a.L, stack=[(k, th) for _, k, th in layers], Na=a.Na, xj=a.xj, Nsd=a.Nsd, T=a.T,
                 phi_m=gate_phi_m(a),
                 qf=getattr(a, "qf", 0.0), dit=getattr(a, "dit", 0.0),
                 body_type=getattr(a, "body_type", None), doping=list(getattr(a, "dope", None) or []),
@@ -507,6 +517,8 @@ def describe(a) -> str:
     extra = ((f", T = {a.T:g} K" if a.T != 300 else "") + (f", phi_m = {pm:g} eV" if pm is not None else "")
              + (f", Q_f = {a.qf:g} cm^-2" if getattr(a, "qf", 0) else "")
              + (f", D_it = {a.dit:g} cm^-2 eV^-1" if getattr(a, "dit", 0) else "")
+             + (f", poly gate {a.poly_doping:g} cm^-3" if getattr(a, "poly_doping", None) else "")
+             + (", quantum" if getattr(a, "quantum", False) else "")
              + (f", V_BS = {a.vbs:g} V" if a.vbs else "")
              + (f", depth = {a.depth * 1e7:g} nm" if abs(getattr(a, "depth", 120e-7) - 120e-7) > 1e-12 else "")
              + "".join(f", {lab} = {getattr(a, k) * 1e7:g} nm" for k, lab, dflt in
@@ -1624,8 +1636,9 @@ def poly_gate(a, strict: bool = True) -> tuple[float, str]:
     if not n:
         return 0.0, "n"
     pm = phi_m_of(a)
+    metal = any(abs(pm - v) < 1e-6 for k, v in GATES.items() if not k.endswith("poly"))
     for name, t in (("n+poly", "n"), ("p+poly", "p")):
-        if abs(pm - GATES[name]) < 1e-6:
+        if abs(pm - GATES[name]) < 1e-6 or (abs(pm - GATES[name]) <= 0.1 and not metal):  # variation of phi_m
             return float(n), t
     if strict:
         raise ValueError(f"--poly-doping needs a poly gate (n+poly 4.05 eV or p+poly 5.17 eV); this gate is a "
@@ -1767,15 +1780,13 @@ def _cv_compare(a) -> int:
         fig, ax = plt.subplots(2, 2, figsize=ieee.figsize(2, 0.75))
         ax = ax.ravel()
         cmap = plt.get_cmap("tab10" if len(runs) <= 10 else "tab20")
-        styles = ["-", "--", "-.", (0, (1, 1)), (0, (5, 1, 1, 1, 1, 1))]
         rr = ref["r"]
-        for k, x in enumerate(runs):                # a colour and a line style per variant
+        for k, x in enumerate(runs):                # a colour per variant; solid QS, dashed HF everywhere
             r, col = x["r"], cmap(k % cmap.N)
             is_ref = k == 0
-            st = dict(color=col, ls="-" if is_ref else styles[(k - 1) % len(styles)],
-                      lw=1.8 if is_ref else 0.9, zorder=5 if is_ref else 3)   # the reference: thick, on top
+            st = dict(color=col, ls="-", lw=1.8 if is_ref else 0.9, zorder=5 if is_ref else 3)  # reference on top
             ax[0].plot(r["vg"], r["c_qs"] / uf, label=x["label"] + (" (reference)" if is_ref else ""), **st)
-            ax[1].plot(r["vg"], r["c_hf"] / uf, **st)
+            ax[1].plot(r["vg"], r["c_hf"] / uf, **dict(st, ls="--"))
             ax[2].plot(r["vg"], r["c_qs"] / x["cap"].cox, color=col, ls="-", lw=st["lw"], zorder=st["zorder"])
             ax[2].plot(r["vg"], r["c_hf"] / x["cap"].cox, color=col, ls="--", lw=0.6, zorder=st["zorder"])
             if not is_ref:                          # what changes against the reference
@@ -1789,7 +1800,7 @@ def _cv_compare(a) -> int:
                     ax[2].plot([v], [np.interp(v, r["vg"], cn)], mk, ms=3, mfc="none", color=col)
         ax[0].set_title("(a) quasi-static C-V", fontsize=6); ax[1].set_title("(b) high-frequency C-V", fontsize=6)
         ax[2].set_title(r"(c) normalized: QS solid, HF dashed; circles $V_{FB}$, squares $V_t$", fontsize=6)
-        ax[3].axhline(0, color=cmap(0), lw=1.8, zorder=5)
+        ax[3].plot(rr["vg"][[0, -1]], [0, 0], color=cmap(0), lw=1.8, zorder=5)
         ax[3].set_title(f"(d) change of $C/C_{{ox}}$ (QS) against '{ref['label']}'", fontsize=6)
         for i in (0, 1):
             ax[i].set_ylabel(f"$C$ ({utex})")
@@ -1799,10 +1810,11 @@ def _cv_compare(a) -> int:
             x_.set_xlabel("$V_G$ (V)")
         h, lab = ax[0].get_legend_handles_labels()
         pt = polarity_of(a) == "p"
+        qms = {x["cap"].quantum for x in runs}
         common = (f"common: {stack_text(gate_layers(a))}, {'n' if pt else 'p'} body {a.Na:.2g} cm$^{{-3}}$, "
                   f"$\\phi_m$ = {phi_m_of(a):.2f} eV"
                   + (f", poly gate {a.poly_doping:.2g} cm$^{{-3}}$" if getattr(a, "poly_doping", None) else "")
-                  + (", quantum" if a.quantum else "") + f", T = {a.T:g} K (unless a variant changes them)")
+                  + (", quantum" if qms == {True} else "") + f", T = {a.T:g} K (unless a variant changes them)")
         fig.suptitle(f"MOS C-V, {len(runs)} variants\n{common}", fontsize=8)
         fig.tight_layout(rect=(0, 0.07 + 0.025 * ((len(runs) - 1) // 4), 1, 1))
         fig.legend(h, lab, loc="lower center", ncol=min(len(runs), 4), fontsize=6, frameon=False)
@@ -3087,6 +3099,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
     s.set_defaults(func=cmd_design)
 
+    from .qcompare import cmd_quantum
+    s = sub.add_parser("quantum", help="all characteristics and specs with and without quantum confinement, side "
+                                       "by side: I-V, g_m, g_ds, C, f_T, V_t, SS, DIBL, I_on, I_off, channel, C-V")
+    add_device_args(s); fom_args(s)
+    s.add_argument("--vgs-out", type=voltages, default=voltages("0.6,0.8,1.0"),
+                   help="V_GS of the output curves (default 0.6,0.8,1.0)")
+    s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
+    s.add_argument("-j", "--jobs", type=int, default=None,
+                   help="variants simulated at the same time (default: one per processor core)")
+    s.set_defaults(func=cmd_quantum)
+
     s = sub.add_parser("sweep", help="figures of merit versus one device parameter")
     add_device_args(s); fom_args(s)
     s.add_argument("--param", choices=SWEEPABLE, required=True, help="parameter to sweep")
@@ -3295,14 +3318,6 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--c-unit", default="fF/um2",
                    help="unit of the measured C: fF/um2 (default), uF/cm2, F/cm2, F or pF (F, pF need --area)")
     g.add_argument("--area", type=positive, default=None, help="gate area of the measured capacitor, um^2")
-    g.add_argument("--quantum", action=argparse.BooleanOptionalAction, default=False,
-                   help="quantum confinement of the carriers (density gradient): the charge peaks ~1 nm below the "
-                        "oxide, so CET and T_inv grow ~0.3 nm and |V_t| rises; default: classical. "
-                        "--no-quantum turns it off in a --variant")
-    g.add_argument("--poly-doping", type=float, default=None, metavar="N",
-                   help="poly-silicon gate doping, cm^-3 (e.g. 1e20): the n+ or p+ poly gate is solved with "
-                        "poly depletion; without it every gate is an ideal metal (default). Needs an n+poly / "
-                        "p+poly gate (the default gate is one)")
     g.add_argument("--wide", action="store_true",
                    help="with --variant / --sweep: print every column of the comparison (default: key columns)")
     g.add_argument("--unit", choices=tuple(CV_UNITS), default="fF/um2",

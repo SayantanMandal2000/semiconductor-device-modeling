@@ -270,11 +270,17 @@ class MOS2D:
            mirrored n-channel device; body_type, phi_m and qf are given for the real device.
            phi_m_real, qf_real and body_type_real keep the given values. Default gate and body:
            n+ poly and p body (n), p+ poly and n body (p).
+    quantum  density-gradient correction of electrons and holes along every vertical line
+           (pmmd.quantum): the carriers feel psi + lam_n (electrons) and -psi + lam_p (holes).
+    poly_n   doping of a poly-silicon gate (cm^-3), 0 = metal gate. The poly depletes: the potential at
+           the top of the oxide is solved with the exact 1D charge of the poly above each node.
+           poly_type "n" or "p" of the real device (default: the type of the source/drain).
     """
 
     def __init__(self, L=45e-7, tox=2e-7, Na=1e18, Nsd=1e20, xj=20e-7, lsd=40e-7, ov=3e-7,
                  depth=120e-7, sig=3e-7, kdiel=3.9, ny_ox=6, hc=None, T=300.0, phi_m=None,
-                 body_type=None, doping=None, refine=True, qf=0.0, dit=0.0, stack=None, polarity="n"):
+                 body_type=None, doping=None, refine=True, qf=0.0, dit=0.0, stack=None, polarity="n",
+                 quantum=False, poly_n=0.0, poly_type=None):
         from .. import polarity as pol
         s = self
         s.polarity = pol.check(polarity)
@@ -298,6 +304,13 @@ class MOS2D:
         else:
             s.phi_m = s.phi_m_real
         s.qf, s.dit = float(qf), float(dit)
+        s.quantum = bool(quantum)
+        s.lam_n = s.lam_p = 0.0        # quantum potentials (V); arrays (nx, ny) once solved
+        s.poly_n = float(poly_n or 0.0)
+        if s.poly_n and not s.poly_n >= 1e17:
+            raise ValueError(f"poly-gate doping must be >= 1e17 cm^-3 (degenerate poly ~1e20), got {s.poly_n:g}")
+        kind = s.polarity if poly_type is None else poly_type
+        s.poly_type = pol.swap(kind) if s.polarity == "p" else kind         # of the mirrored device
         s.vb = 0.0                     # body (substrate) potential; holes follow phi_p = vb
         s.layers = _gate_layers(stack, tox, kdiel)
         tox = sum(th for _, th in s.layers)                 # total physical thickness
@@ -341,6 +354,42 @@ class MOS2D:
         s.ov = ov
         s.nx, s.ny = len(s.x), len(s.y)
         s._build()
+        if s.quantum:
+            s._build_quantum()
+
+    def _build_quantum(self):
+        """Density-gradient lines for the solver's electrons and holes (of the mirrored device for a
+        p-MOSFET, whose "electrons" are holes: masses and barriers swap)."""
+        from ..quantum import DG_MN, DG_MP, PHI_BN, PHI_BP, LineDG
+        s = self
+        e, h = (DG_MN, PHI_BN), (DG_MP, PHI_BP)
+        if s.polarity == "p":
+            e, h = h, e
+        y = s.y[s.j0:]
+        # the oxide confines carriers in the first few nm only: the correction fades out between 10 and
+        # 15 nm (it would otherwise also act on the bottom source/drain junctions, where it has no
+        # meaning and makes the Gummel iteration crawl)
+        s._dg_window = 0.5 * (1 + np.cos(np.pi * np.clip((y - 10e-7) / 5e-7, 0, 1)))
+        s._dg = LineDG(y, *e, s.vt), LineDG(y, *h, s.vt)
+        s._dg_w = [None, None]                # last solutions, the start of the next
+        s.lam_n, s.lam_p = np.zeros((s.nx, s.ny)), np.zeros((s.nx, s.ny))
+
+    def update_quantum(self, psi, phin) -> float:
+        """Quantum potentials lam_n, lam_p at the potentials psi, phin; returns the largest change
+        of lam_n (V) weighted to where electrons matter. The contact columns stay classical (ohmic,
+        charge neutral)."""
+        s = self
+        old = s.lam_n
+        out = []
+        c = slice(1, -1)
+        for k, (dg, V) in enumerate(((s._dg[0], psi - phin), (s._dg[1], s.vb - psi))):
+            v = V[c, s.j0:]
+            new = np.zeros((s.nx, s.ny))
+            s._dg_w[k] = w = dg.solve(v, s._dg_w[k])
+            new[c, s.j0:] = (w - v) * s._dg_window
+            out.append(new)
+        s.lam_n, s.lam_p = out
+        return float(np.max(np.abs(s.lam_n - old)))
 
     def _refine_grid(self, x, ys, extra):
         """Doping-aware grid for the extra profiles: grid lines on their sharp edges, then
@@ -389,6 +438,7 @@ class MOS2D:
         idx = lambda i, j: i * ny + j
         hx, hy = np.diff(x), np.diff(y)
         wx = np.zeros(nx); wx[:-1] += hx / 2; wx[1:] += hx / 2
+        s.wx = wx
         wy = np.zeros(ny); wy[:-1] += hy / 2; wy[1:] += hy / 2
         # permittivity of each edge = the material it lies in: a vertical edge lies in one cell (one
         # oxide layer, or silicon); a horizontal edge on a row where two materials meet (Si/oxide
@@ -491,7 +541,8 @@ class MOS2D:
         nx, ny = s.nx, s.ny
         dmask = np.zeros((nx, ny), bool); dval = np.zeros((nx, ny))
         gate = (s.x >= s.xs - s.ov) & (s.x <= s.xd + s.ov)
-        dmask[gate, 0] = True; dval[gate, 0] = VG - (s.phi_m - CHI_SI - s.eg / 2)
+        v_gate = VG - (s.phi_m - CHI_SI - s.eg / 2)
+        dmask[gate, 0] = True; dval[gate, 0] = v_gate
         cphi = s.contact_phi(VDS)
         src, drn = s.wall_contacts()                  # n+ part of the side walls only
         dmask[0, src] = True; dval[0, src] = s._eq(s.net[0, src], cphi[0, src])
@@ -505,16 +556,30 @@ class MOS2D:
                 psi[i, jo] = np.linspace(top, psi[i, jo[-1] + 1], len(jo) + 1)[:-1]
         else:
             psi = psi0.copy()
+        if s.poly_n:                              # poly gate: the top of the oxide floats on the poly charge
+            from ..quantum import poly_charge
+            dmask[gate, 0] = False
+            if psi0 is None:
+                psi[gate, 0] = v_gate
+            wg = np.where(gate, s.wx, 0.0)
         psi[dmask] = dval[dmask]
         free = ~dmask.ravel()
         it = 0
         for it in range(maxit):  # noqa: B007
-            n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp((s.vb - psi) / s.vt)
+            if s.quantum:
+                n = s.ni * np.exp((psi + s.lam_n - phin) / s.vt)
+                p = s.ni * np.exp((s.vb - psi + s.lam_p) / s.vt)
+            else:
+                n = s.ni * np.exp((psi - phin) / s.vt); p = s.ni * np.exp((s.vb - psi) / s.vt)
             F = s.A @ psi.ravel() + (Q * (p - n + s.net) * s.vol).ravel()
             dg = -Q * (n + p) / s.vt * s.vol
             if s.qf or s.dit:                  # interface sheet charges: fixed oxide charge, traps
                 F = F + (Q * (s.qf - s.dit * (psi - phin)) * s.w_if).ravel()
                 dg = dg - Q * s.dit * s.w_if
+            if s.poly_n:
+                qp, dqp = poly_charge(psi[:, 0] - v_gate, s.poly_n, s.poly_type, s.vt, s.ni)
+                F.reshape(nx, ny)[:, 0] += qp * wg
+                dg[:, 0] += dqp * wg
             Jm = (s.A + sp.diags(dg.ravel())).tocsr()[free][:, free]
             d = spla.spsolve(Jm.tocsc(), -F[free])
             dm = np.max(np.abs(d))
@@ -549,5 +614,6 @@ class MOS2D:
         m = (s.x >= s.xs) & (s.x <= s.xd)
         k = np.argmin(s.psi[m, s.j0]); ik = np.where(m)[0][k]
         jsi = s.Y[ik] >= -1e-12
-        ns = np.trapezoid(s.ni * np.exp((s.psi[ik, jsi] - s.phin[ik, jsi]) / s.vt), s.y[jsi])
+        lam = s.lam_n[ik, jsi] if s.quantum else 0.0
+        ns = np.trapezoid(s.ni * np.exp((s.psi[ik, jsi] + lam - s.phin[ik, jsi]) / s.vt), s.y[jsi])
         return s.x[ik], s.psi[ik, s.j0], ns
