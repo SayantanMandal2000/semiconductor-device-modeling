@@ -271,7 +271,21 @@ def add_device_args(p: argparse.ArgumentParser) -> None:
                    help="SRH lifetime of electrons and holes in light doping, s (default 1e-5 and 3e-6)")
     g.add_argument("--tat", action=argparse.BooleanOptionalAction, default=True,
                    help="field-enhanced SRH by trap-assisted tunnelling (default on)")
-    g.add_argument("--T", type=positive, default=300.0, help="temperature, K (default 300)")
+    g.add_argument("--T", type=positive, default=300.0,
+                   help="temperature, K (default 300); with --self-heating that of the ambient")
+    g.add_argument("--self-heating", action=argparse.BooleanOptionalAction, default=False,
+                   help="the current heats the device: 2D heat equation solved together with the current "
+                        "(every command that solves the 2D device); 'pmmd heat' compares with and without")
+    g.add_argument("--rth", type=positive, default=None, metavar="R",
+                   help="self-heating: thermal resistance from the channel to the ambient, K um/mW (a measured "
+                        "value); default: heat spreading into a bulk wafer")
+    g.add_argument("--box", type=length, default=None, metavar="T",
+                   help="self-heating: buried oxide of this thickness under the simulated silicon (heat only, the "
+                        "device stays electrically bulk), e.g. 145nm")
+    g.add_argument("--heat-width", type=length, default=length("1um"), metavar="W",
+                   help="self-heating: device width that sets the spreading in the wafer (default 1um; wider = hotter)")
+    g.add_argument("--k-si", type=positive, default=1.48, metavar="K",
+                   help="self-heating: thermal conductivity of the silicon at 300 K, W/(cm K) (default 1.48)")
     g.add_argument("--vbs", type=float, default=0.0,
                    help="body-source voltage V_BS, V (default 0; negative = reverse body bias, raises V_t)")
     m = p.add_argument_group("model")
@@ -515,6 +529,26 @@ def gate_phi_m(a):
     return g if g is not None else p
 
 
+def heat_kwargs(a) -> dict:
+    """DD2D arguments of --self-heating."""
+    rth, box = getattr(a, "rth", None), getattr(a, "box", None)
+    if not getattr(a, "self_heating", False):
+        if rth is not None or box is not None:
+            raise ValueError("--rth and --box describe the self-heating: add --self-heating")
+        return {}
+    return dict(self_heating=True, heat_options=dict(width=getattr(a, "heat_width", 1e-4),
+                                                     k_si=getattr(a, "k_si", 1.48), box=box, rth=rth))
+
+
+def heat_point(d) -> dict:
+    """pmmd.heat.report of the present solution, with the map (x from the source junction and depth in nm) and
+    the heat released per nm along x."""
+    from .heat import report
+    th = d.thermal
+    return dict(report(d), T=d.T_map.copy(), x=(th.x - d.xs) * 1e7, y=th.y * 1e7,
+                line=0.1 * d.heat.sum(axis=1) / (th.wx * 1e7))
+
+
 def device_kwargs(a) -> dict:
     """MOS2D/DD2D keyword arguments for the device and doping options."""
     _no_templates(a)
@@ -536,7 +570,8 @@ def make_device(a, **override):
     from .doping import depletion_width_max
     from .solvers import DD2D
     resolve_type(a)
-    kw = dict(device_kwargs(a), mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid], mobility=a.mobility, ecrit=a.ecrit)
+    kw = dict(device_kwargs(a), mu0=a.mu0, vsat=a.vsat, hc=GRIDS[a.grid], mobility=a.mobility, ecrit=a.ecrit,
+              **heat_kwargs(a))
     vbs = override.pop("vbs", a.vbs)
     kw.update(override)
     d = DD2D(**kw)
@@ -569,6 +604,12 @@ def no_p_type(a, cmd: str) -> None:
                          "for electrons); use idvg, idvd, extract, sweep, compare or variation")
 
 
+def _heat_text(a) -> str:
+    if getattr(a, "rth", None) is not None:
+        return f", self-heating (R_th = {a.rth:g} K um/mW)"
+    return ", self-heating" + (f" ({a.box * 1e7:g} nm buried oxide)" if getattr(a, "box", None) else "")
+
+
 def describe(a) -> str:
     resolve_type(a)
     vs = "none" if a.vsat is None else f"{a.vsat:g} cm/s"
@@ -578,6 +619,7 @@ def describe(a) -> str:
              + (f", D_it = {a.dit:g} cm^-2 eV^-1" if getattr(a, "dit", 0) else "")
              + (f", poly gate {a.poly_doping:g} cm^-3" if getattr(a, "poly_doping", None) else "")
              + (", quantum" if getattr(a, "quantum", False) else "")
+             + (_heat_text(a) if getattr(a, "self_heating", False) else "")
              + (f", V_BS = {a.vbs:g} V" if a.vbs else "")
              + (f", depth = {a.depth * 1e7:g} nm" if abs(getattr(a, "depth", 120e-7) - 120e-7) > 1e-12 else "")
              + "".join(f", {lab} = {getattr(a, k) * 1e7:g} nm" for k, lab, dflt in
@@ -773,13 +815,13 @@ FC_PER_UM = 1e11            # C/cm (charge per cm of width) -> fC/um
 
 
 def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None, probe: dict | None = None,
-             ig: list | None = None, gen: list | None = None):
+             ig: list | None = None, gen: list | None = None, heat: list | None = None):
     """I_D (uA/um) along V_GS; appends the gate charge (fC/um) at each point to ``qg`` and whether
     the point is above the numerical current floor (continuity error below CONT_ERR_WARN) to ``ok``.
     With ``probe``, the depth profile of the current at V_GS = 0 (the off-state leakage path,
     DD2D.current_depth) and the L_met at its mean depth are stored in it. ``ig`` collects the gate
     leakage of each point (gate_leak) when --gate-leakage is on, ``gen`` GIDL and SRH (drain_leak)
-    when --gidl is on."""
+    when --gidl is on, ``heat`` the temperatures (heat_point) when --self-heating is on."""
     leak = ig is not None and getattr(a, "gate_leakage", False)
     d = make_device(a)
     out = []
@@ -796,10 +838,12 @@ def transfer(a, vgs, vds, qg: list | None = None, ok: list | None = None, probe:
             ig.append(gate_leak(d, a))
         if gen is not None and getattr(a, "gidl", False):
             gen.append(drain_leak(d, a))
+        if heat is not None and d.thermal is not None:
+            heat.append(heat_point(d))
     return np.array(out)
 
 
-def output(a, vds, vg, qg: list | None = None, ig: list | None = None):
+def output(a, vds, vg, qg: list | None = None, ig: list | None = None, heat: list | None = None):
     """I_D (uA/um) along V_DS; appends the gate charge (fC/um) at each point to ``qg`` if given."""
     d = make_device(a)
     out = []
@@ -809,6 +853,8 @@ def output(a, vds, vg, qg: list | None = None, ig: list | None = None):
             qg.append(d.gate_charge() * FC_PER_UM)
         if ig is not None and getattr(a, "gate_leakage", False):
             ig.append(gate_leak(d, a))
+        if heat is not None and d.thermal is not None:
+            heat.append(heat_point(d))
     return np.array(out)
 
 
@@ -848,22 +894,29 @@ def small_signal_table(vgs, id_, qg, vds):
 
 
 # ------------------------------------------------------------------ commands
+def _hot_text(heat) -> str:
+    if not heat:
+        return ""
+    q = max(heat, key=lambda u: u["t_peak"])
+    return f"; hottest bias: channel {q['t_channel']:.1f} K, peak {q['t_peak']:.1f} K, {q['power']:.3g} mW/um"
+
+
 def cmd_idvg(a) -> int:
     d = out_dir(a, "idvg"); start_log(d, "idvg", a)
     say(f"I_D-V_GS  |  {describe(a)}")
-    curves, charges, leak, born = {}, {}, {}, {}
+    curves, charges, leak, born, hot = {}, {}, {}, {}, {}
     if a.gate_leakage:
         tunnel_layers(a)                                # barriers known? before the simulation
     for vd in a.vds:
         t0 = time.perf_counter()
-        charges[vd], leak[vd], born[vd] = [], [], []
-        curves[vd] = transfer(a, a.vgs, vd, charges[vd], ig=leak[vd], gen=born[vd])
+        charges[vd], leak[vd], born[vd], hot[vd] = [], [], [], []
+        curves[vd] = transfer(a, a.vgs, vd, charges[vd], ig=leak[vd], gen=born[vd], heat=hot[vd])
         if a.gidl:
             write_csv(d / f"gidl_VDS_{vd:g}V.csv", ["VGS_V", "GIDL_uA_per_um", "SRH_uA_per_um"],
                       [[v, q["i_gidl"], q["i_srh"]] for v, q in zip(a.vgs, born[vd], strict=True)])
         if a.gate_leakage:
             write_gate_current(d, f"gate_current_VDS_{vd:g}V.csv", a.vgs, curves[vd], leak[vd])
-        say(f"  V_DS = {vd:g} V: {len(a.vgs)} points in {time.perf_counter() - t0:.1f} s")
+        say(f"  V_DS = {vd:g} V: {len(a.vgs)} points in {time.perf_counter() - t0:.1f} s" + _hot_text(hot[vd]))
     rows = [[v] + [curves[vd][k] for vd in a.vds] for k, v in enumerate(a.vgs)]
     hdr = ["VGS_V"] + [f"ID_uA_per_um_VDS_{vd:g}V" for vd in a.vds]
     write_csv(d / "idvg.csv", hdr, rows)
@@ -908,12 +961,13 @@ def cmd_idvd(a) -> int:
     curves = {}
     for vg in a.vgs:
         t0 = time.perf_counter()
-        leak = []
-        curves[vg] = output(a, a.vds, vg, ig=leak)
+        leak, hot = [], []
+        curves[vg] = output(a, a.vds, vg, ig=leak, heat=hot)
         if a.gate_leakage:
             write_gate_current(d, f"gate_current_VGS_{vg:g}V.csv", a.vds, curves[vg], leak, "VDS_V")
         say(f"  V_GS = {vg:g} V: {len(a.vds)} points in {time.perf_counter() - t0:.1f} s"
-            + (f"; I_G = {leak[-1]['ig']:.3g} uA/um at V_DS = {a.vds[-1]:g} V" if a.gate_leakage else ""))
+            + (f"; I_G = {leak[-1]['ig']:.3g} uA/um at V_DS = {a.vds[-1]:g} V" if a.gate_leakage else "")
+            + _hot_text(hot))
     rows = [[v] + [curves[vg][k] for vg in a.vgs] for k, v in enumerate(a.vds)]
     write_csv(d / "idvd.csv", ["VDS_V"] + [f"ID_uA_per_um_VGS_{vg:g}V" for vg in a.vgs], rows)
     if len(a.vds) >= 2:
@@ -1128,9 +1182,9 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
     leaking = getattr(a, "gate_leakage", False)
     if leaking:
         tunnel_layers(a)                                # barriers known? before the simulation
-    ig_lin, ig_sat, gen_sat = [], [], []
+    ig_lin, ig_sat, gen_sat, hot = [], [], [], []
     lin = transfer(a, vgs, a.vds_lin, ok=ok_lin, ig=ig_lin)
-    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat, probe=probe, ig=ig_sat, gen=gen_sat)
+    sat = transfer(a, vgs, a.vds_sat, qg_sat, ok=ok_sat, probe=probe, ig=ig_sat, gen=gen_sat, heat=hot)
     # a device that is still on at the lowest V_GS: extend the sweep down (0.1 V steps) until
     # both curves are below I_crit, or until --vg-floor
     floor = getattr(a, "vg_floor", -1.5)
@@ -1172,6 +1226,8 @@ def figures_of_merit(a, verbose: bool = True) -> tuple[dict, dict]:
         gen = [float(np.interp(0.0, vgs, [q[k] for q in gen_sat])) for k in ("i_gidl", "i_srh")]
         res.update(igidl_off=gen[0], isrh_off=gen[1], ib_off=sum(gen),
                    ioff_total=res.get("ioff_total", float(res["i_off"])) + sum(gen))
+    if hot:                                             # at V_on, saturation
+        res.update(p_on=hot[-1]["power"], t_channel=hot[-1]["t_channel"], t_peak=hot[-1]["t_peak"])
     res["phi_m"] = phi_m_of(a)                                         # the gate stack used
     for k in ("qf", "dit"):
         if getattr(a, k, 0.0):
@@ -1310,6 +1366,9 @@ FOM_ROWS = [("vt_lin", "V_t,lin (constant current)", "V", "{:.3f}", 1),
             ("isrh_off", "SRH off (V_GS = 0, saturation)", "uA/um", "{:.3g}", 1),
             ("ib_off", "body current off (GIDL + SRH)", "uA/um", "{:.3g}", 1),
             ("ioff_total", "I_off with the leakage added (drain)", "uA/um", "{:.3g}", 1),
+            ("p_on", "power at V_on (saturation)", "mW/um", "{:.3g}", 1),
+            ("t_channel", "channel temperature at V_on (saturation)", "K", "{:.1f}", 1),
+            ("t_peak", "peak temperature at V_on (saturation)", "K", "{:.1f}", 1),
             ("phi_m", "gate work function", "eV", "{:.3f}", 1),
             ("eot", "equivalent oxide thickness EOT", "nm", "{:.4g}", 1),
             ("qf", "fixed oxide charge Q_f", "cm^-2", "{:.3g}", 1),
@@ -2294,6 +2353,9 @@ def cmd_ac(a) -> int:
     say(f"AC small-signal (quasi-static) at V_DS = {a.vds:g} V, V_GS = {', '.join(f'{v:g}' for v in vgs)} V, "
         f"f = {a.fmin:.3g} to {a.fmax:.3g} Hz  |  {describe(a)}")
     dev = make_device(a)
+    if dev.thermal is not None:
+        say("  note: with --self-heating these are the low-frequency values: g_m and g_ds include the slow heating, "
+            "which cannot follow above ~1-10 MHz; f_T is better taken without it")
     for v in sorted({min(a.vds, 0.05), *np.arange(0.05, a.vds, 0.25), a.vds}):     # ramp the drain
         solve_point(dev, float(vgs[0]), float(v))
     rows, yrows, curves = [], [], []
@@ -3224,6 +3286,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="V_GS of the output curves (default 0.6,0.8,1.0)")
     s.add_argument("--vds-step", type=float, default=0.05, help="V_DS step of the output curves (default 0.05)")
     s.set_defaults(func=cmd_design)
+
+    from .heatcmd import cmd_heat
+    s = sub.add_parser("heat", help="self-heating: I_D-V_DS with and without, temperature against power, temperature "
+                                    "map, thermal resistance")
+    add_device_args(s)
+    s.add_argument("--vds", type=voltages, default=voltages("0:1.2:0.1"),
+                   help="V_DS values (default 0:1.2:0.1)")
+    s.add_argument("--vgs", type=voltages, default=voltages("0.8,1.0,1.2"), help="V_GS values (default 0.8,1.0,1.2)")
+    s.add_argument("-j", "--jobs", type=int, default=None,
+                   help="curves simulated at the same time (default: one per processor core)")
+    s.set_defaults(func=cmd_heat)
 
     from .leakcmd import cmd_leakage
     s = sub.add_parser("leakage", help="off-state drain current by mechanism: subthreshold, gate tunnelling, GIDL, "

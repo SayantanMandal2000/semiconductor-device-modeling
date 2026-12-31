@@ -37,6 +37,11 @@ Temperature (``T``, inherited from MOS2D): V_T, n_i(T) and E_g(T); the low-field
 scales as (T/300)^-1.5 (lattice scattering) and v_sat as 2.4e7 / (1 + 0.8 e^(T/600))
 normalised to the given 300 K value. At T = 300 K nothing changes.
 
+Self-heating (``self_heating=True``, pmmd.heat): the Joule heat of the solution gives the lattice temperature
+T(x, y) (``T_map``, silicon rows), which changes the solution, and so on until it is steady. The mobility and
+v_sat take the temperature of every edge; V_T, n_i and E_g, one value for the whole device, that of the channel
+surface at the source, where the barrier controls the current. No thermoelectric current (grad T).
+
 Robustness and speed
 - Bias extrapolation: in a sweep (V_G or V_DS stepping), each new point starts from a
   linear extrapolation of the last two solutions (about 15-20 % fewer Gummel
@@ -94,6 +99,8 @@ class DD2D(MOS2D):
     nu        exponent of the surface degradation
     extrapolate  start each sweep point from a linear extrapolation of the last two (default True)
     T, phi_m  temperature (K) and gate work function (eV), see MOS2D
+    self_heating  lattice heating by the device's own power; T is then the ambient temperature
+    heat_options  dict of pmmd.heat.Thermal: width, k_si, box (cm, cm), rth (K um/mW)
     """
 
     MOBILITY_MODELS = ("constant", "doping", "field", "full")
@@ -101,7 +108,7 @@ class DD2D(MOS2D):
 
     def __init__(self, *args, mu0: float = 300.0, vsat: float | None = None, beta: float | None = None,
                  mobility: str = "constant", ecrit: float = 1.5e6, nu: float = 1.5,
-                 extrapolate: bool = True, **kw):
+                 extrapolate: bool = True, self_heating: bool = False, heat_options: dict | None = None, **kw):
         super().__init__(*args, **kw)
         if beta is None:
             beta = 2.0 if self.polarity == "n" else 1.0          # electrons 2, holes 1
@@ -120,6 +127,12 @@ class DD2D(MOS2D):
         self.VB = None                 # body bias of the last converged point
         self._depth = 0
         self._recent: list = []
+        self.thermal = self.T_map = self.heat = self._T_edge = None
+        self._heating = False
+        if self_heating:
+            from ..heat import Thermal
+            self.thermal = Thermal(self, **(heat_options or {}))
+            self.T_map = np.full((self.nx, self.ny - self.j0), self.T)
 
     # ------------------------------------------------------------------ geometry for continuity
     def _build_continuity(self):
@@ -162,22 +175,24 @@ class DD2D(MOS2D):
 
     # ------------------------------------------------------------------ edge mobility
     def _temperature_factors(self):
-        """(mobility factor, v_sat factor) relative to 300 K; both 1 at 300 K."""
-        if self.T == 300.0:
+        """(mobility factor, v_sat factor) relative to 300 K; both 1 at 300 K. With self-heating, arrays
+        with the values of every edge."""
+        T = self.T if self._T_edge is None else self._T_edge
+        if self._T_edge is None and T == 300.0:
             return 1.0, 1.0
         f = lambda T: 2.4e7 / (1 + 0.8 * np.exp(T / 600.0))
-        return (self.T / 300.0) ** -1.5, f(self.T) / f(300.0)
+        return (T / 300.0) ** -1.5, f(T) / f(300.0)
 
     def _low_field_mobility(self):
         """Low-field mobility per edge: mu0, or Caughey-Thomas at the edge's total doping."""
         kT_mu = self._temperature_factors()[0]
         if self.mobility in ("constant", "field"):
-            return np.full(self._ea.size, self.mu0 * kT_mu)
+            return np.full(self._ea.size, self.mu0) * kT_mu
         if not hasattr(self, "_mu_ct"):
             from ..materials import mobility_ct
             total = self.dtot.ravel()                    # N_D + N_A from the doping profiles
-            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), self.carrier) * kT_mu
-        return self._mu_ct
+            self._mu_ct = mobility_ct(0.5 * (total[self._ea] + total[self._eb]), self.carrier)
+        return self._mu_ct * kT_mu
 
     def perpendicular_field(self, psi=None):
         """|E_y| (V/cm) on every silicon node: one-sided at the interface, central inside."""
@@ -356,6 +371,8 @@ class DD2D(MOS2D):
              Negative VBS reverse-biases the source/drain junctions and raises V_t (body effect).
         """
         s = self
+        if s.thermal is not None and not s._heating:
+            return s._solve_heated(VG, VDS, tol=tol, maxit=maxit, damp=damp, max_split=max_split, VBS=VBS)
         t0 = time.perf_counter()
         splits0 = s.splits
         VB = s.vb if VBS is None else float(VBS)
@@ -392,20 +409,70 @@ class DD2D(MOS2D):
         s.history.append(its)
         s.converged = ok
         s._recent = (s._recent + [(VG, VDS, psi.copy(), phin.copy())])[-2:]
-        if s._depth == 0:                     # one event per requested bias point
-            nsplit = s.splits - splits0
-            i_d = s.drain_current()
-            cerr = s.continuity_error()
-            level = (logging.ERROR if not ok else
-                     logging.WARNING if nsplit or cerr > s.CONT_ERR_WARN else logging.INFO)
-            event(LOG, level, "bias_point", vgs=round(VG, 6), vds=round(VDS, 6), vbs=round(VB, 6),
-                  id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
-                  qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
-                  converged=bool(ok), stalled=bool(getattr(s, "stalled", False)),
-                  below_floor=bool(getattr(s, "below_floor", False)), splits=nsplit,
-                  cont_err=float(f"{cerr:.3g}"),
-                  time_s=round(time.perf_counter() - t0, 3))
+        if s._depth == 0 and not s._heating:  # one event per requested bias point
+            s._log_point(its, s.splits - splits0, t0)
         return psi
+
+    def _log_point(self, its, nsplit, t0, **extra):
+        s = self
+        i_d = s.drain_current()
+        cerr = s.continuity_error()
+        level = (logging.ERROR if not s.converged else
+                 logging.WARNING if nsplit or cerr > s.CONT_ERR_WARN else logging.INFO)
+        event(LOG, level, "bias_point", vgs=round(s.VG, 6), vds=round(s.VDS, 6), vbs=round(s.VB, 6),
+              id_A_cm=float(f"{i_d:.6g}"), id_uA_um=float(f"{i_d * 1e2:.6g}"),
+              qg_C_cm=float(f"{s.gate_charge():.6g}"), gummel=its,
+              converged=bool(s.converged), stalled=bool(getattr(s, "stalled", False)),
+              below_floor=bool(getattr(s, "below_floor", False)), splits=nsplit,
+              cont_err=float(f"{cerr:.3g}"), **extra,
+              time_s=round(time.perf_counter() - t0, 3))
+
+    # ------------------------------------------------------------------ self-heating
+    HEAT_TOL = 1e-3            # K: largest change of the temperature map accepted as steady
+    HEAT_MAXIT = 25
+
+    def _use_temperature(self, T):
+        s = self
+        s.T_map = T
+        flat = np.full((s.nx, s.ny), s.thermal.T0)
+        flat[:, s.j0:] = T
+        flat = flat.ravel()
+        s._T_edge = 0.5 * (flat[s._ea] + flat[s._eb])
+        s.set_temperature(s.thermal.mean(T, s.thermal.src))
+
+    def _solve_heated(self, VG, VDS, **kw):
+        """Electrical and thermal solution in turn until the temperature is steady. The map moves by w times
+        its change, w from the last two changes (secant): the current falls when the device heats, so the plain
+        iteration overshoots."""
+        from ..heat import joule_heat
+        s = self
+        t0, splits0, recent, its = time.perf_counter(), s.splits, s._recent, 0
+        T, w, last = s.T_map, 1.0, None
+        s._heating = True
+        try:
+            for k in range(s.HEAT_MAXIT):  # noqa: B007
+                s._use_temperature(T)
+                s.solve_dd(VG, VDS, **kw)
+                its += s.history.pop()
+                s.heat = joule_heat(s)
+                d = s.thermal.solve(s.heat, T) - T
+                at = np.unravel_index(int(np.argmax(np.abs(d))), d.shape)
+                if abs(d[at]) < s.HEAT_TOL:
+                    break
+                if last is not None and abs(T[at] - last[0][at]) > 1e-9:
+                    m = (d[at] - last[1][at]) / (T[at] - last[0][at])          # slope of the change, < 0
+                    w = float(np.clip(-1.0 / m, 0.2, 1.5)) if m < 0 else 0.5
+                last = (T, d)
+                T = T + w * d
+            else:
+                s.converged = False
+        finally:
+            s._heating = False
+        s.history.append(its)
+        s._recent = (recent + [(VG, VDS, s.psi.copy(), s.phin.copy())])[-2:]
+        s._log_point(its, s.splits - splits0, t0, heat_iter=k + 1, t_peak_K=round(float(s.T_map.max()), 3),
+                     t_source_K=round(s.T, 3))
+        return s.psi
 
     # ------------------------------------------------------------------ terminal quantities
     def _current(self, psi, n, mu, at: str = "source") -> float:

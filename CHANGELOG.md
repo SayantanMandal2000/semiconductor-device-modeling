@@ -25,6 +25,14 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: self-heating
+- `--self-heating` in every command that solves the 2D device: heat equation in the silicon with the Joule
+  heat of the solution, iterated with the current until steady. Local mobility and v_sat; V_T, n_i, E_g at
+  the source end of the channel. `extract` lists power, channel and peak temperature. Off by default.
+- Outside the simulated silicon: spreading into a bulk wafer (`--heat-width`), a buried oxide (`--box`) or
+  a measured thermal resistance (`--rth`); `--k-si` sets the conductivity of the silicon.
+- `pmmd heat`: I_D-V_DS with and without, temperature against power, temperature map, R_th.
+
 ### Added: GIDL and SRH leakage at the drain
 - `pmmd leakage`: the off-state drain current split into subthreshold, gate leakage, GIDL and SRH
   against V_GS, the V_GS of least leakage, the body current and a map of the generation.

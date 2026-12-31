@@ -152,8 +152,8 @@ def run_check(check: dict, res: dict, d: pathlib.Path):
 
 
 # ------------------------------------------------------------------ run one case
-OUT_COMMANDS = ("leakage", "ig", "quantum", "idvg", "idvd", "bands", "extract", "sweep", "maps", "profile", "mueff",
-                "ade", "rsd", "vsfit", "ac", "doping", "batch", "compare", "plot", "inverter", "cv")
+OUT_COMMANDS = ("heat", "leakage", "ig", "quantum", "idvg", "idvd", "bands", "extract", "sweep", "maps", "profile",
+                "mueff", "ade", "rsd", "vsfit", "ac", "doping", "batch", "compare", "plot", "inverter", "cv")
 
 
 def run_case(case: dict, run_dir: str) -> dict:

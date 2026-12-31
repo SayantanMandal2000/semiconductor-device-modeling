@@ -293,6 +293,7 @@ class MOS2D:
             raise ValueError(f"gate overlap ov must be between -L/2 and lsd, got {ov * 1e7:g} nm")
         s.T = float(T)
         s.vt, s.ni, s.eg = silicon_at(s.T)
+        s._phi_default = phi_m is None               # the default p+ poly gate follows E_g(T)
         s.phi_m_real = pol.default_phi_m(polarity, s.eg) if phi_m is None else float(phi_m)
         if not dit >= 0:
             raise ValueError(f"interface-trap density dit must be >= 0, got {dit}")
@@ -356,6 +357,19 @@ class MOS2D:
         s._build()
         if s.quantum:
             s._build_quantum()
+
+    def set_temperature(self, T: float):
+        """Change the temperature of V_T, n_i and E_g (self-heating); the doping, grid and solution stay."""
+        from .. import polarity as pol
+        s = self
+        s.T = float(T)
+        s.vt, s.ni, s.eg = silicon_at(s.T)
+        if s._phi_default:
+            s.phi_m_real = pol.default_phi_m(s.polarity, s.eg)
+        s.phi_m = pol.mirror_phi_m(s.phi_m_real, s.eg) if s.polarity == "p" else s.phi_m_real
+        if s.quantum:
+            for dg in s._dg:
+                dg.vt = s.vt
 
     def _build_quantum(self):
         """Density-gradient lines for the solver's electrons and holes (of the mirrored device for a

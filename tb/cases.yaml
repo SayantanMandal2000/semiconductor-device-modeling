@@ -4414,6 +4414,37 @@ cases:
   checks:
   - exit_code: 2
   - stderr_contains: --ig-layer k22
+- id: heat_compare
+  tags:
+  - smoke
+  - heat
+  description: 'pmmd heat: I_D-V_DS with and without self-heating over a buried oxide, negative g_ds'
+  args:
+  - heat
+  - --box
+  - 145nm
+  - --vgs
+  - '1.2'
+  - --vds
+  - 0:1.2:0.3
+  checks:
+  - exit_code: 0
+  - stdout_contains: negative g_ds
+  - files:
+    - heat.png
+    - heat_summary.csv
+- id: heat_option_alone
+  tags:
+  - smoke
+  - heat
+  description: '--rth without --self-heating stops with a message'
+  args:
+  - idvd
+  - --rth
+  - '50'
+  checks:
+  - exit_code: 2
+  - stderr_contains: add --self-heating
 - id: leakage_mechanisms
   tags:
   - smoke

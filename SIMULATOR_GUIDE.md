@@ -1955,6 +1955,29 @@ pmmd extract --gate-leakage --gidl                                # all of it in
   calibrate A, B and tau before using the absolute values. Below 1e-7 uA/um the subthreshold current
   is extrapolated along its slope.
 
+### 5.17 `heat`: self-heating
+
+```bash
+pmmd heat --show                                       # bulk: a small effect
+pmmd heat --box 145nm --show                           # buried oxide: I_D falls at high V_DS
+pmmd heat --rth 50 --show                              # measured R_th, K um/mW
+pmmd extract --self-heating                            # specs of the warm device, power and temperatures
+```
+- `heat.png`: (a) I_D-V_DS with and without, (b) temperature against power (slope = R_th), (c) temperature
+  map and (d) temperature and released heat along the surface at the highest bias. `heat_VGS_*.csv`,
+  `heat_summary.csv`.
+- **Heat**: div(k grad T) = -J.F, k = 1.48 (T/300)^-1.3 W/(cm K) (`--k-si`); the heat released is I_D V_DS.
+  It is solved in turn with the current until the temperature changes by less than 1 mK.
+- **Effect**: mobility and v_sat fall with the local temperature (lower I_D); V_t falls too (higher I_D),
+  through V_T, n_i and E_g taken at the source end of the channel. At high V_GS the mobility wins.
+- **Below the simulated silicon**: bulk, R' = ln(4W/l) / (pi k) for a device of width W (`--heat-width`, 1 um)
+  and simulated length l; `--box T`, the buried oxide plus source and drain as cooling fins (Su et al., IEEE TED
+  41, 69, 1994), for source and drain regions much longer than the fins need. `--rth` replaces both.
+- **Limits**: no heat through the contacts, the gate or neighbouring devices; Fourier's law, which is too
+  cool at the hot spot (smaller than the phonon mean free path); `--box` changes the heat only, the device
+  stays electrically bulk. Steady state: g_m, g_ds and f_T are low-frequency values, since the heating
+  cannot follow a fast signal. Use a measured `--rth` for absolute numbers.
+
 ## 6. ADE-style session
 
 A Cadence ADE-L flavour: design variables, analyses and outputs with specs, kept in a
