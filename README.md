@@ -17,11 +17,11 @@ or against an independent numerical solution.
 
 | | |
 |---|---|
-| **15 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
+| **19 chapters** | MOS gate → long-channel MOSFET → short-channel MOSFET → FinFET → real-device effects |
 | **`pmmd` package** | tested analytical models and 1D / 2D Poisson solvers |
 | **`pmmd` simulator** | 2D drift-diffusion device simulator: [user guide](SIMULATOR_GUIDE.md) with diagrams and sample output |
 | **Derivation pages** | every chapter as a GitHub page with full derivation and plots |
-| **105 figures** | IEEE-style |
+| **120 figures** | IEEE-style |
 
 ## The MOSFET story
 
@@ -31,7 +31,7 @@ or against an independent numerical solution.
 | [2 Long-channel MOSFET](notebooks/2_long_channel_mosfet/) | 14–17 | How much current flows, and how fast can the device switch? |
 | [3 Short-channel MOSFET](notebooks/3_short_channel_mosfet/) | 18–21 | What breaks when the channel gets short? |
 | [4 Multi-gate MOSFETs](notebooks/4_multigate_mosfet/) | 22 | How do more gates restore control? |
-| [5 Real-device effects](notebooks/5_real_device_effects/) | 23–24 | Why are two identical transistors never identical, and how do they age? |
+| [5 Real-device effects](notebooks/5_real_device_effects/) | 23–28 | What does a real transistor do that the ideal one does not: spread, aging, confinement, leakage, heat? |
 
 ## Device simulator: `pmmd`
 

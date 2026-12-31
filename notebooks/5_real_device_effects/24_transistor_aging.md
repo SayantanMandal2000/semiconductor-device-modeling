@@ -198,6 +198,32 @@ nMOS lifetime (years): 1.0 V: 4.9e+03, 1.2 V: 5.6e+02, 1.4 V: 79, 1.6 V: 12, 1.8
 pMOS lifetime (years): 1.0 V: 6.7e+02, 1.2 V: 50, 1.4 V: 3.6, 1.6 V: 0.23, 1.8 V: 0.013 -> highest V_DD 1.32 V
 ```
 
+## Worked example: a pMOS that must last 10 years at 1.2 V
+
+**The worst case** is not a switching transistor but one whose gate stays on with no drain current, as in an inverter with a constant input or an SRAM cell that keeps its bit. The oxide field is then high along the *whole* channel. The pMOS suffers most, so if it passes, the others do.
+
+**The question:** which oxide thickness and temperature give 10 years at 1.2 V, and what does it cost in current?
+
+![Transistor Aging: Design study: highest supply voltage and on-current for five oxide and temperature choices.](../../figures/transistor_aging_06.png)
+
+**Computed output.**
+
+```
+ t_ox    T      after 10 years at 1.2 V      highest V_DD    I_on (uA/um)
+ (nm)   (°C)   V_t shift    current loss    for 10 years    new    aged
+ 2.0    125        56 mV        13.5 %          1.08 V       332    291
+ 2.3    125        43 mV         9.9 %          1.20 V       275    249
+ 2.0     85        41 mV        10.1 %          1.19 V       365    331
+ 2.1     85        37 mV         9.0 %          1.24 V       341    313
+ 2.3     85        31 mV         7.4 %          1.33 V       301    280
+```
+
+**What we learn.**
+- The original device fails. A thicker oxide lowers the field, and traps depend *exponentially* on the field, so 0.3 nm is enough to reach 1.2 V. The price is paid from the first day: about 17 % less current.
+- Cooling helps as much and makes the device *faster*. The weak activation energy (0.1 eV) is amplified by the exponent: 28 % fewer traps mean a life $`0.72^{-6}\approx7`$ times longer.
+- A supply varies by up to 10 %, so the limit should be near 1.32 V. That needs both.
+- The order of the steps is general: find the worst case, try each lever alone, look at its price, combine. The voltages are not: they follow from the typical constants of section 4.
+
 ## Limits of this model
 
 - **Magnitudes.** $`N_B`$, $`N_i`$ and $`\phi_i`$ are typical values, not those of a given process. The slope of the HCI lifetime with voltage depends on $`\phi_i`$ and must be fitted too.
@@ -212,7 +238,8 @@ pMOS lifetime (years): 1.0 V: 6.7e+02, 1.2 V: 50, 1.4 V: 3.6, 1.6 V: 0.23, 1.8 V
 2. **BTI** needs the oxide field and heat. The diffusion of hydrogen limits it, which gives $`t^{1/6}`$. It acts on the whole channel, moves $`V_t`$, and partly recovers.
 3. **HCI** needs current and energy. The carriers' energy follows the field with a delay of $`\ell_e\approx65`$ nm, so the damage sits at the drain. It costs current rather than $`V_t`$, and grows as $`t^{1/2}`$.
 4. In this model the pMOS is limited by BTI. In the nMOS both contribute, with HCI catching up over the years.
-5. Because $`n`$ is small, lifetimes react extremely strongly to voltage and field. Absolute lifetimes need stress data of the real process.
+5. The worst case is a pMOS whose gate stays on. Oxide thickness and temperature buy lifetime, each at its own price.
+6. Because $`n`$ is small, lifetimes react extremely strongly to voltage and field. Absolute lifetimes need stress data of the real process.
 
 **Try it:** `pmmd aging --show`, `pmmd aging --type p --show`, `pmmd aging --stress-vds 0 --show` (BTI alone), `pmmd aging --vdd 1.5 --show`.
 

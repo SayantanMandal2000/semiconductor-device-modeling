@@ -25,6 +25,10 @@ by `pmmd plot`.
 - `cv --variant` figure: solid = QS and dashed = HF in every panel; "quantum" is listed as a common
   setting only when all variants use it. Accumulation also checked against Schroedinger-Poisson.
 
+### Added: notebook chapters 25-28
+- 25 quantum confinement and poly depletion, 26 gate leakage, 27 GIDL and SRH, 28 self-heating: derivations, checks
+  against exact or independent results, figures. Chapter 24: worked example, a p-MOSFET that lasts 10 years.
+
 ### Added: aging by BTI and hot carriers
 - `pmmd aging`: interface traps along the channel after years of operation, V_t shift and loss of current against
   time, fresh and aged I_D-V_GS, lifetime against the supply voltage and the highest V_DD for `--years`.

@@ -1873,6 +1873,8 @@ stacks distort measured C–V), no deep depletion, a uniform D_it neutral at mid
 
 ### 5.14 `quantum`: everything with and without
 
+Derivation: [chapter 25](notebooks/5_real_device_effects/25_quantum_confinement.md).
+
 ```bash
 pmmd quantum --show                          # classical against quantum
 pmmd quantum --poly-doping 1e20 --show       # ... and quantum + poly depletion
@@ -1907,6 +1909,8 @@ holes are lighter normal to the oxide and sit deeper.
 
 ### 5.15 `ig`: gate leakage
 
+Derivation: [chapter 26](notebooks/5_real_device_effects/26_gate_leakage.md).
+
 Through a thin oxide electrons tunnel: the gate draws a current I_G.
 
 ```bash
@@ -1934,6 +1938,8 @@ pmmd extract --gate-leakage                                     # I_G on / off i
 
 ### 5.16 `leakage`: what limits the off current
 
+Derivation: [chapter 27](notebooks/5_real_device_effects/27_gidl_srh.md).
+
 ```bash
 pmmd leakage --show                                               # 2 nm SiO2
 pmmd leakage --gate-stack SiO2:0.5nm,HfO2:8nm --show              # without gate leakage: GIDL and SRH appear
@@ -1956,6 +1962,8 @@ pmmd extract --gate-leakage --gidl                                # all of it in
   is extrapolated along its slope.
 
 ### 5.17 `heat`: self-heating
+
+Derivation: [chapter 28](notebooks/5_real_device_effects/28_self_heating.md).
 
 ```bash
 pmmd heat --show                                       # bulk: a small effect

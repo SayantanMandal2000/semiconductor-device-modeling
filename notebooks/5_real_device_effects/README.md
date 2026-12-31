@@ -1,13 +1,17 @@
 # Part 5: Real-Device Effects
 
-What the ideal transistor leaves out. The dopants are atoms at random places, so no two transistors are the same; and bonds at the oxide break, so every transistor ages. Inversion-layer mobility, series resistance, quantum confinement and high-k/metal gates will be added here.
+What the ideal transistor leaves out. The dopants are atoms at random places, so no two transistors are the same; and bonds at the oxide break, so every transistor ages. Carriers are confined at the oxide, tunnel through it, are generated at the drain, and heat the device. Inversion-layer mobility and series resistance will be added here.
 
 Each chapter below has a summary and its key figure. The linked page has the complete step-by-step derivation, the computed results and every plot; the notebook reproduces them with the tested `pmmd` package.
 
 | # | Derivation | Figures | Notebook |
 |---|---|---|---|
 | 23 | [Random Dopant Fluctuation](23_random_dopant_fluctuation.md) | 5 | [`23_random_dopant_fluctuation.ipynb`](23_random_dopant_fluctuation.ipynb) |
-| 24 | [Transistor Aging: BTI and Hot Carriers](24_transistor_aging.md) | 5 | [`24_transistor_aging.ipynb`](24_transistor_aging.ipynb) |
+| 24 | [Transistor Aging: BTI and Hot Carriers](24_transistor_aging.md) | 6 | [`24_transistor_aging.ipynb`](24_transistor_aging.ipynb) |
+| 25 | [Quantum Confinement and Poly-Gate Depletion](25_quantum_confinement.md) | 4 | [`25_quantum_confinement.ipynb`](25_quantum_confinement.ipynb) |
+| 26 | [Gate Leakage: Tunnelling Through the Oxide and Why High-k Helps](26_gate_leakage.md) | 4 | [`26_gate_leakage.ipynb`](26_gate_leakage.ipynb) |
+| 27 | [GIDL and SRH: Leakage Generated Inside the Silicon](27_gidl_srh.md) | 3 | [`27_gidl_srh.ipynb`](27_gidl_srh.ipynb) |
+| 28 | [Self-Heating: the Transistor Warms Itself](28_self_heating.md) | 3 | [`28_self_heating.ipynb`](28_self_heating.ipynb) |
 
 ---
 
@@ -36,13 +40,61 @@ Si-H bonds at the interface break during operation. The traps hold charge, $`\De
 - **BTI**, driven by the oxide field and heat, over the whole channel. The hydrogen has to diffuse away, which gives $`N_{it}\propto t^{1/6}`$.
 - **Hot carriers**, driven by the energy the carriers gain on their way to the drain, $`N_{it}\propto t^{1/2}`$, at the drain end only.
 
-The chapter derives both laws, checks the first by solving the diffusion equation (with recovery), puts the traps into the 2D device, and extrapolates to a 10-year lifetime against the supply voltage. The magnitudes are typical constants, to be calibrated to stress data.
+The chapter derives both laws, checks the first by solving the diffusion equation (with recovery), puts the traps into the 2D device, and extrapolates to a 10-year lifetime against the supply voltage. A worked example designs a pMOS that lasts 10 years. The magnitudes are typical constants, to be calibrated to stress data.
 
 **Builds on:** Chapter 10 (MOS Capacitor), Chapter 14 (MOSFET I–V: Charge-Sheet and GCA), Chapter 21 (Velocity Saturation), Chapter 23 (Random Dopant Fluctuation).
 
 ![Transistor Aging](../../figures/transistor_aging_02.png)
 
-**[Full derivation with all 5 figures →](24_transistor_aging.md)**  ·  [Notebook](24_transistor_aging.ipynb)
+**[Full derivation with all 6 figures →](24_transistor_aging.md)**  ·  [Notebook](24_transistor_aging.ipynb)
+
+---
+
+## 25. Quantum Confinement and Poly-Gate Depletion
+
+The inversion layer is a well only a few nm wide, so its electrons have discrete levels and sit about 1 nm below the oxide. $`|V_t|`$ rises and the oxide looks thicker. The chapter solves Schrödinger's and Poisson's equations together, derives the density-gradient correction $`\Lambda=(\hbar^2/2mq)(\sqrt n)''/\sqrt n`$ that `pmmd --quantum` uses, and the depletion of a poly-silicon gate.
+
+**Builds on:** Chapter 10 (MOS Capacitor), Chapter 11 (Exact MOS Electrostatics), Chapter 12 (MOS Capacitances).
+
+![Quantum Confinement and Poly-Gate Depletion](../../figures/quantum_confinement_01.png)
+
+**[Full derivation with all 4 figures →](25_quantum_confinement.md)**  ·  [Notebook](25_quantum_confinement.ipynb)
+
+---
+
+## 26. Gate Leakage: Tunnelling Through the Oxide and Why High-k Helps
+
+Electrons tunnel through a thin oxide: $`T=\exp(-2\int\kappa\,dy)`$, about ten times more for every 0.2 nm less. The chapter derives the transmission and checks it against the exact solution, counts the electrons (Tsu–Esaki), compares with the BSIM4 formula, and shows why a high-k layer leaks far less at the same capacitance.
+
+**Builds on:** Chapter 10 (MOS Capacitor), Chapter 14 (MOSFET I–V: Charge-Sheet and GCA), Chapter 25.
+
+![Gate Leakage: Tunnelling Through the Oxide and Why High-k Helps](../../figures/gate_leakage_02.png)
+
+**[Full derivation with all 4 figures →](26_gate_leakage.md)**  ·  [Notebook](26_gate_leakage.ipynb)
+
+---
+
+## 27. GIDL and SRH: Leakage Generated Inside the Silicon
+
+The off-current has a minimum: to its right the channel leaks, to its left the drain junction generates carriers. The chapter derives band-to-band tunnelling, $`G=AF^{5/2}e^{-B/F}`$, and Shockley–Read–Hall generation, and splits the off-current into its mechanisms at 300 K and 400 K.
+
+**Builds on:** Chapter 16 (Subthreshold Conduction), Chapter 19 (Short-Channel Effects), Chapter 26.
+
+![GIDL and SRH: Leakage Generated Inside the Silicon](../../figures/gidl_srh_03.png)
+
+**[Full derivation with all 3 figures →](27_gidl_srh.md)**  ·  [Notebook](27_gidl_srh.ipynb)
+
+---
+
+## 28. Self-Heating: the Transistor Warms Itself
+
+The power $`I_DV_{DS}`$ heats the channel and the current falls. The chapter derives the thermal resistance of a wafer, $`R'=\ln(4W/\ell)/(\pi k)`$, and of a buried oxide, the feedback on the current with the condition for a negative output conductance, and the time it takes to warm up.
+
+**Builds on:** Chapter 14 (MOSFET I–V: Charge-Sheet and GCA), Chapter 15, Chapter 21 (Velocity Saturation).
+
+![Self-Heating: the Transistor Warms Itself](../../figures/self_heating_01.png)
+
+**[Full derivation with all 3 figures →](28_self_heating.md)**  ·  [Notebook](28_self_heating.ipynb)
 
 
 Run this part: `python scripts/run_notebooks.py 5_real_device_effects`
